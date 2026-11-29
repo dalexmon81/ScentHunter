@@ -57,6 +57,19 @@ def record_gtin_observation(
 
     for row in evidence_rows:
         if row.product_variant_id == product_variant_id:
+            evidence = dict(row.evidence or {})
+            observations = list(evidence.get("observations") or [])
+            observation = {
+                "source": source_name,
+                "market": market_code,
+                "source_value": parsed.source_value,
+                "retailer_product_id": retailer_product_id,
+            }
+            if observation not in observations:
+                observations.append(observation)
+                evidence["observations"] = observations[-25:]
+                row.evidence = evidence
+                session.flush()
             return row
 
     row = ProductVariantGtin(
