@@ -26,9 +26,9 @@ class OfferRankingTests(unittest.TestCase):
     def test_declared_shipping_is_compared_as_part_of_the_price(self):
         lower_product_price = self.offer("Shop A", "40.00", shipping_cost="15.00")
         lower_comparable_cost = self.offer("Shop B", "50.00", shipping_cost="2.00")
-        self.assertEqual(
+        self.assertGreater(
             comparison_price("40.00", "15.00"),
-            comparison_price("50.00", "5.00"),
+            comparison_price("50.00", "2.00"),
         )
         self.assertEqual(
             rank_offers([lower_product_price, lower_comparable_cost]),
