@@ -51,7 +51,8 @@ class GtinEvidenceTests(unittest.TestCase):
         self.assertEqual(row.verification_status, "pending")
         self.assertFalse(row.is_primary)
         self.assertEqual(row.evidence["source_value"], "3 348901 368247")
-        self.assertEqual(row.evidence["retailer_product_id"], "SKU-001")\n        self.assertEqual(row.evidence["observations"][0]["source"], "notino")
+        self.assertEqual(row.evidence["retailer_product_id"], "SKU-001")
+        self.assertEqual(row.evidence["observations"][0]["source"], "notino")
 
     def test_repeated_observation_does_not_duplicate_gtin_evidence(self):
         first = record_gtin_observation(
@@ -64,6 +65,26 @@ class GtinEvidenceTests(unittest.TestCase):
         )
         self.assertEqual(first.id, second.id)
         self.assertEqual(self.session.query(ProductVariantGtin).count(), 1)
+        self.assertEqual(len(first.evidence["observations"]), 1)
+
+    def test_existing_legacy_evidence_keeps_status_and_appends_retailer_provenance(self):
+        existing = ProductVariantGtin(
+            product_variant_id=self.variant.id, gtin="3348901368247",
+            normalized_gtin="3348901368247", source="product_catalog.json",
+            verification_status="legacy", is_primary=True,
+            evidence={"source_file": "product_catalog.json"},
+        )
+        self.session.add(existing)
+        self.session.flush()
+        row = record_gtin_observation(
+            self.session, product_variant_id=self.variant.id,
+            value="3348901368247", source="notino", market="FR",
+            retailer_product_id="SKU-42",
+        )
+        self.assertEqual(row.verification_status, "legacy")
+        self.assertEqual(row.source, "product_catalog.json")
+        self.assertEqual(row.evidence["source_file"], "product_catalog.json")
+        self.assertEqual(row.evidence["observations"][0]["source"], "notino")
 
     def test_invalid_gtin_is_not_persisted(self):
         row = record_gtin_observation(
