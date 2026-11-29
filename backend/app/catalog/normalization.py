@@ -194,7 +194,7 @@ def extract_concentration(value: str | None, *, market: str | None = None) -> st
             _MARKET_CONCENTRATION_ALIASES[market_code].items(),
             key=lambda item: len(item[0]), reverse=True,
         ):
-            if re.search(rf"(?<!\\w){re.escape(phrase)}(?!\\w)", normalized):
+            if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", normalized):
                 return concentration
     for phrase in _CONCENTRATION_PATTERNS:
         if phrase == "parfum":
