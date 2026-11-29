@@ -51,7 +51,7 @@ class GtinEvidenceTests(unittest.TestCase):
         self.assertEqual(row.verification_status, "pending")
         self.assertFalse(row.is_primary)
         self.assertEqual(row.evidence["source_value"], "3 348901 368247")
-        self.assertEqual(row.evidence["retailer_product_id"], "SKU-001")
+        self.assertEqual(row.evidence["retailer_product_id"], "SKU-001")\n        self.assertEqual(row.evidence["observations"][0]["source"], "notino")
 
     def test_repeated_observation_does_not_duplicate_gtin_evidence(self):
         first = record_gtin_observation(
