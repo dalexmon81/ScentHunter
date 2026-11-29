@@ -98,9 +98,13 @@ def _gtin_metadata_conflicts(session: Session, variant: ProductVariant, record: 
     )
     conflicts: list[str] = []
     if identity.brand and identity.brand != normalize_brand(brand.name):
-        conflicts.append("brand")
+        if brand.id not in _brand_ids_for_alias(session, str(brand_value)):
+            conflicts.append("brand")
     if identity.fragrance and identity.fragrance != normalize_fragrance_name(fragrance.name):
-        conflicts.append("fragrance")
+        if fragrance.id not in _fragrance_ids_for_alias(
+            session, brand_ids={brand.id}, fragrance_value=str(fragrance_value or ""),
+        ):
+            conflicts.append("fragrance")
     canonical_concentration = extract_concentration(variant.concentration)
     if identity.concentration and identity.concentration != canonical_concentration:
         conflicts.append("concentration")
@@ -222,24 +226,6 @@ def resolve_canonical_variant(
             ), "matched")
 
     external_id = str(external_product_id or record.get("external_product_id") or "").strip()
-    title = record.get("title") or record.get("raw_name")
-    if title:
-        alias_result = _verified_variant_alias_match(
-            session, store_id=store_id, title=str(title),
-        )
-        if alias_result is not None:
-            if alias_result.match is None:
-                return alias_result
-            variant = session.get(ProductVariant, alias_result.match.product_variant_id)
-            if variant is None:
-                return CanonicalMatchResult(None, "product_variant_alias_target_missing")
-            conflicts = _gtin_metadata_conflicts(session, variant, record)
-            if conflicts:
-                return CanonicalMatchResult(
-                    None, "variant_alias_metadata_conflict:" + ",".join(conflicts)
-                )
-            return alias_result
-
     if external_id:
         retailer_product = session.scalar(select(StoreProduct).where(
             StoreProduct.store_id == store_id,
@@ -267,6 +253,25 @@ def resolve_canonical_variant(
                 known_variant_id, "store_external_id",
                 Decimal("0.990"), "known_store_external_product_association"
             ), "matched")
+
+    if title:
+        alias_result = _verified_variant_alias_match(
+            session, store_id=store_id, title=str(title),
+        )
+        if alias_result is not None:
+            if alias_result.match is None:
+                return alias_result
+            variant = session.get(ProductVariant, alias_result.match.product_variant_id)
+            if variant is None:
+                return CanonicalMatchResult(None, "product_variant_alias_target_missing")
+            conflicts = _gtin_metadata_conflicts(session, variant, record)
+            if not record.get("fragrance"):
+                conflicts = [item for item in conflicts if item != "fragrance"]
+            if conflicts:
+                return CanonicalMatchResult(
+                    None, "variant_alias_metadata_conflict:" + ",".join(conflicts)
+                )
+            return alias_result
 
     title = record.get("title") or record.get("raw_name")
     brand_value = record.get("brand") or record.get("brand_raw")
