@@ -301,6 +301,20 @@ class CanonicalMatchingTests(unittest.TestCase):
         })
         self.assertEqual(len({offer.store_product_id for offer in offers}), 2)
 
+    def test_market_country_applies_local_concentration_aliases(self):
+        self.store.country = "IT"
+        self.session.commit()
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="ITALIAN-TITLE-1",
+            record={
+                "brand_raw": "Dior",
+                "raw_name": "Sauvage Acqua di profumo 100 ml",
+                "size_ml": 100,
+            },
+        )
+        self.assertIsNotNone(result.match)
+        self.assertEqual(result.match.product_variant_id, self.variant.id)
+
     def test_multipack_never_matches_a_single_bottle_variant(self):
         result = resolve_canonical_variant(
             self.session, store_id=self.store.id, external_product_id="MULTIPACK-1",
