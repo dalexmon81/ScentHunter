@@ -64,8 +64,26 @@ _CONCENTRATION_ALIASES = {
     "extrait": "extrait",
     "parfum": "parfum",
 }
+_MARKET_CONCENTRATION_ALIASES = {
+    "LU": {"eau fraiche": "eau_fraiche", "eau fraiche parfumee": "eau_fraiche"},
+    "BE": {"eau fraiche": "eau_fraiche", "eau fraiche parfumee": "eau_fraiche"},
+    "FR": {"eau fraiche": "eau_fraiche", "eau fraiche parfumee": "eau_fraiche"},
+    "DE": {"parfum extrakt": "extrait"},
+    "IT": {
+        "estratto di profumo": "extrait",
+        "acqua di profumo": "edp",
+        "acqua di toilette": "edt",
+        "acqua di colonia": "edc",
+    },
+    "NL": {"parfum extract": "extrait"},
+}
+_ALL_CONCENTRATION_ALIASES = {
+    **_CONCENTRATION_ALIASES,
+    **{phrase: code for aliases in _MARKET_CONCENTRATION_ALIASES.values()
+       for phrase, code in aliases.items()},
+}
 _CONCENTRATION_PATTERNS = tuple(
-    sorted(_CONCENTRATION_ALIASES, key=len, reverse=True)
+    sorted(_ALL_CONCENTRATION_ALIASES, key=len, reverse=True)
 )
 _FORMAT_PATTERNS = {
     "is_tester": ("tester", "testeur", "probiergroesse"),
@@ -170,17 +188,21 @@ def extract_concentration(value: str | None, *, market: str | None = None) -> st
     normalized = normalize_text(value)
     if not normalized:
         return None
-    # French/English concentration labels are common across all six markets;
-    # explicit Italian, German and Dutch variants are included above. The market
-    # code is normalized for callers and diagnostics, never used to guess a value.
-    _market_code = market.strip().upper() if isinstance(market, str) else None
+    market_code = market.strip().upper() if isinstance(market, str) else None
+    if market_code in _MARKET_CONCENTRATION_ALIASES:
+        for phrase, concentration in sorted(
+            _MARKET_CONCENTRATION_ALIASES[market_code].items(),
+            key=lambda item: len(item[0]), reverse=True,
+        ):
+            if re.search(rf"(?<!\\w){re.escape(phrase)}(?!\\w)", normalized):
+                return concentration
     for phrase in _CONCENTRATION_PATTERNS:
         if phrase == "parfum":
             if normalized == "parfum" or re.search(r"(?<!\w)parfum(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?$", normalized):
                 return "parfum"
             continue
         if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", normalized):
-            return _CONCENTRATION_ALIASES[phrase]
+            return _ALL_CONCENTRATION_ALIASES[phrase]
     return None
 
 
