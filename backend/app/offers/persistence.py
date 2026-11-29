@@ -51,7 +51,7 @@ def resolve_legacy_ids(
     )
 
 
-def _ensure_store_product(
+def ensure_store_product_identity(
     session: Session, *, store_id: UUID, external_product_id: str | None,
     raw_payload: dict,
 ) -> StoreProduct | None:
@@ -123,7 +123,7 @@ def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
     normalized_external_id = (
         str(external_product_id).strip() if external_product_id is not None else ""
     ) or None
-    store_product = _ensure_store_product(
+    store_product = ensure_store_product_identity(
         session, store_id=store_id,
         external_product_id=normalized_external_id, raw_payload=raw_payload,
     )
