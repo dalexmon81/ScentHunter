@@ -20,15 +20,15 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-_SPACE_RE = re.compile(r"\\s+")
+_SPACE_RE = re.compile(r"\s+")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
-_NUMBER_RE = r"(?:\\d+(?:[.,]\\d+)?)"
+_NUMBER_RE = r"(?:\d+(?:[.,]\d+)?)"
 _VOLUME_RE = re.compile(
-    rf"(?<!\\w)({_NUMBER_RE})\\s*(fl\\s*oz|fluid\\s*ounces?|millilit(?:er|re)s?|ml|cl|lit(?:er|re)s?|l|oz)(?!\\w)",
+    rf"(?<!\w)({_NUMBER_RE})\s*(fl\s*oz|fluid\s*ounces?|millilit(?:er|re)s?|ml|cl|lit(?:er|re)s?|l|oz)(?!\w)",
     re.I,
 )
 _MULTI_PACK_RE = re.compile(
-    rf"(?<!\\w)(\\d+)\\s*[x×]\\s*({_NUMBER_RE})\\s*(ml|cl|l|millilit(?:er|re)s?)(?!\\w)",
+    rf"(?<!\w)(\d+)\s*[x×]\s*({_NUMBER_RE})\s*(ml|cl|l|millilit(?:er|re)s?)(?!\w)",
     re.I,
 )
 
@@ -137,9 +137,9 @@ def parse_gtin(value: Any) -> GtinNormalization:
     raw = str(value).strip()
     if not raw:
         return GtinNormalization(raw, None, False, "empty_gtin")
-    if not re.fullmatch(r"[0-9\\s-]+", raw):
+    if not re.fullmatch(r"[0-9\s-]+", raw):
         return GtinNormalization(raw, None, False, "gtin_contains_non_numeric_characters")
-    digits = re.sub(r"[\\s-]", "", raw)
+    digits = re.sub(r"[\s-]", "", raw)
     if len(digits) not in {8, 12, 13, 14}:
         return GtinNormalization(raw, None, False, "unsupported_gtin_length")
     body = digits[:-1]
@@ -173,10 +173,10 @@ def extract_concentration(value: str | None, *, market: str | None = None) -> st
     _ = market.upper() if isinstance(market, str) else None
     for phrase in _CONCENTRATION_PATTERNS:
         if phrase == "parfum":
-            if normalized == "parfum" or re.search(r"(?<!\\w)parfum$", normalized):
+            if normalized == "parfum" or re.search(r"(?<!\w)parfum$", normalized):
                 return "parfum"
             continue
-        if re.search(rf"(?<!\\w){re.escape(phrase)}(?!\\w)", normalized):
+        if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", normalized):
             return _CONCENTRATION_ALIASES[phrase]
     return None
 
@@ -219,7 +219,7 @@ def extract_format_flags(value: str | None) -> dict[str, bool]:
     normalized = normalize_text(value)
     result = {
         field: any(
-            re.search(rf"(?<!\\w){re.escape(alias)}(?!\\w)", normalized)
+            re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", normalized)
             for alias in aliases
         )
         for field, aliases in _FORMAT_PATTERNS.items()
@@ -242,7 +242,7 @@ def normalize_fragrance_name(value: str | None) -> str:
         if phrase == "parfum":
             continue
         normalized = re.sub(
-            rf"(?<!\\w){re.escape(phrase)}(?!\\w)", " ", normalized
+            rf"(?<!\w){re.escape(phrase)}(?!\w)", " ", normalized
         )
     tokens = normalized.split()
     removable = {
@@ -259,11 +259,11 @@ def normalize_fragrance_name(value: str | None) -> str:
             continue
         if token == "parfum" and (
             index == len(tokens) - 1
-            or (index + 1 < len(tokens) and re.fullmatch(r"\\d+(?:[.,]\\d+)?", tokens[index + 1]))
+            or (index + 1 < len(tokens) and re.fullmatch(r"\d+(?:[.,]\d+)?", tokens[index + 1]))
         ):
             index += 1
             continue
-        if re.fullmatch(r"\\d+(?:[.,]\\d+)?", token) and index + 1 < len(tokens):
+        if re.fullmatch(r"\d+(?:[.,]\d+)?", token) and index + 1 < len(tokens):
             if tokens[index + 1] in {"ml", "cl", "l", "oz", "vap"}:
                 index += 2
                 continue
