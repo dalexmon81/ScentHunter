@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import Base, IngestionRun, Store
+from app.models import Base, DiscoveryRun, ExtractionRun, IngestionRun, Store, StoreProduct
 from app.connectors.base import ConnectorUnavailable, DiscoveredProduct
 from app.offers.ingestion import ConnectorIngestionResult
 from app.workers import notino_runtime
@@ -84,6 +84,16 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
             self.assertEqual(run.status, "completed")
             self.assertEqual(run.products_discovered, 1)
+            discovery = session.query(DiscoveryRun).one()
+            self.assertEqual(discovery.ingestion_run_id, run.id)
+            self.assertEqual(discovery.status, "completed")
+            self.assertEqual(discovery.products_seen, 1)
+            self.assertEqual(discovery.products_new, 1)
+            self.assertEqual(discovery.products_existing, 0)
+            product = session.query(StoreProduct).filter_by(
+                store_id=self.store_id, external_product_id="CJ-123"
+            ).one()
+            self.assertEqual(product.canonical_url, "https://www.notino.fr/product/cj-123")
 
     def test_discovery_reports_products_that_failed_to_queue(self):
         with patch.object(notino_runtime, "enqueue_offer_fetch", side_effect=RuntimeError("queue unavailable")):
@@ -115,6 +125,12 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(run.products_discovered, 1)
             self.assertEqual(run.offers_created, 1)
             self.assertEqual(run.offers_rejected, 0)
+            extraction = session.query(ExtractionRun).one()
+            self.assertEqual(extraction.ingestion_run_id, run.id)
+            self.assertEqual(extraction.status, "completed")
+            self.assertEqual(extraction.requested_url, "https://www.notino.fr/product/cj-123")
+            self.assertEqual(len(extraction.response_sha256), 64)
+            self.assertIn("title", extraction.extracted_fields)
 
     def test_unknown_store_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "active notino-fr"):
