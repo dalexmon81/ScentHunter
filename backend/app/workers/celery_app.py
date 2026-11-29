@@ -16,6 +16,7 @@ TASK_ROUTES = {
     "app.workers.tasks.discover_store_products": {"queue": "discovery"},
     "app.workers.tasks.fetch_store_offers": {"queue": "offers"},
     "app.workers.tasks.refresh_price_and_stock": {"queue": "refresh"},
+    "app.workers.tasks.worker_health_probe": {"queue": "offers"},
 }
 celery_app = Celery("scenthunter_catalog", broker=BROKER_URL, backend=RESULT_BACKEND, include=["app.workers.tasks"])
 celery_app.conf.update(
