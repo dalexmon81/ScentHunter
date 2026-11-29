@@ -373,3 +373,46 @@ Questa sezione registra due controlli read-only eseguiti su macchine Fly.io di p
 **Nota sullo stato macchina:** nei log storici della macchina Worker compare un'uscita con `exit_code=1` il 2026-11-27 05:08:03 UTC, seguita da restart e stato `started` alle 05:08:04 UTC. Al controllo del 2026-11-29 la macchina risulta `started` e HostStatus `ok`. Il run non ha esaminato i log applicativi correnti né certificato la salute funzionale del loop worker; questo evento storico va tenuto presente e approfondito con log applicativi read-only se necessario.
 
 **Nessuna prova di backup DB:** questi run non eseguono dump, snapshot o restore. La verifica indipendente di backup e ripristino PostgreSQL resta un gate aperto e non viene considerata completata.
+
+
+## 13. Diagnostica log Worker — quota Neon esaurita (2026-11-29)
+
+### Run e artifact
+
+- Workflow run: https://github.com/dalexmon81/ScentHunter/actions/runs/46225645226
+- Job: `worker-diagnostics`, job ID `141229977696`, conclusione `success`.
+- Artifact: `phase0-worker-diagnostics`, ID `15295917269`, 2 file, retention 30 giorni.
+- Artifact URL: https://github.com/dalexmon81/ScentHunter/actions/runs/46225645226/artifacts/15295917269
+- Il workflow ha acquisito 100 righe disponibili (non 500) e ha caricato correttamente i file diagnostici. La conclusione success del workflow indica che raccolta e upload sono riusciti; non significa che il Worker applicativo sia sano.
+
+### Errore applicativo effettivamente osservato
+
+Nei log Fly del 2026-11-29 alle 04:37:49 UTC, sulla macchina Worker `78455def0d0368`, compare:
+
+- `psycopg.OperationalError` / `sqlalchemy.exc.OperationalError`.
+- Il server PostgreSQL risponde esplicitamente: `Your account or project has exceeded the quota. Upgrade your plan to increase limits.`
+- Host interessato: endpoint Neon già identificato per il runtime, `ep-aged-thunder-ba5bz2vz.c-8.eu-central-1.aws.neon.tech`.
+- Punto del codice: `backend/app/workers/postgres_worker.py:118`, chiamata `claim_next(worker_id)`; il tentativo di connessione fallisce in `backend/app/workers/postgres_queue.py:160`, entrando in `engine.begin()`.
+- Non è un errore di parsing prodotto, SQLite o di autenticazione dimostrato dai log: la causa riportata dal server è il superamento della quota del progetto/account Neon.
+
+### Comportamento del worker secondo il codice versionato
+
+In `backend/app/workers/postgres_worker.py`, se `claim_next()` fallisce prima che un job sia acquisito (`job is None`), il worker registra `PostgreSQL worker loop error` e attende 5 secondi prima di riprovare. Quindi il log è compatibile con un processo Worker che resta avviato ma non riesce a prelevare job dalla coda finché Neon rifiuta le connessioni. Non prova che i job siano processati; al contrario, il tentativo di claim è bloccato dal mancato accesso al database.
+
+### Impatto e confini della prova
+
+- **Confermato:** il Worker non riesce a collegarsi al database e a prelevare job al timestamp del log per quota Neon esaurita.
+- **Probabile ma non verificato qui:** anche le funzioni API che richiedono connessioni allo stesso database possono fallire per la medesima quota. Non è stato eseguito un test API in questa diagnostica.
+- Lo stato macchina `started` e `HostStatus=ok` rilevato nel precedente run non equivale a salute applicativa: il processo può essere vivo mentre il database è irraggiungibile per quota.
+- Nessuna evidenza raccolta dimostra perdita o corruzione di dati; nessuna operazione di scrittura o migrazione è stata eseguita da questa diagnostica.
+- Non acquistare crediti, non cambiare piano e non modificare endpoint/secret: l'utente ha esplicitamente escluso spese Neon.
+
+### Decisione operativa aggiornata
+
+1. Sospendere qualsiasi migrazione, seed, import, cutover, deploy o test che richieda Neon.
+2. Non avviare retry manuali ripetuti contro Neon: il rifiuto è una condizione di quota esplicita.
+3. Conservare l'artifact diagnostico e questo rapporto.
+4. Quando la quota torna disponibile senza acquisto, eseguire prima un controllo read-only e controllato di connettività/identità DB; solo dopo valutare una procedura di dump indipendente e restore su database isolato.
+5. Prima di dichiarare il Worker operativo, verificare dai log che `claim_next` riesca e che vengano registrati job acquisiti/completati. Il solo stato macchina non basta.
+
+**Stato Fase 0:** la diagnostica runtime ha identificato una causa bloccante reale (quota Neon esaurita). La verifica indipendente backup/restore resta non eseguita. Fase 0 non chiusa.
