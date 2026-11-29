@@ -416,3 +416,30 @@ In `backend/app/workers/postgres_worker.py`, se `claim_next()` fallisce prima ch
 5. Prima di dichiarare il Worker operativo, verificare dai log che `claim_next` riesca e che vengano registrati job acquisiti/completati. Il solo stato macchina non basta.
 
 **Stato Fase 0:** la diagnostica runtime ha identificato una causa bloccante reale (quota Neon esaurita). La verifica indipendente backup/restore resta non eseguita. Fase 0 non chiusa.
+
+
+## 14. Diagnostica API dedicata — workflow aggiunto (2026-11-29)
+
+Per separare i log API da quelli del Worker è stato aggiunto il workflow
+`.github/workflows/phase-0-api-log-diagnostics.yml`.
+
+- PR: https://github.com/dalexmon81/ScentHunter/pull/1002
+- PR integrata con squash; merge commit: `2c07ccf2b043f94c6b85531b83fd1179b7cffda4`.
+- Workflow: https://github.com/dalexmon81/ScentHunter/blob/main/.github/workflows/phase-0-api-log-diagnostics.yml
+- Macchina target: API `2861625cd341d8`; non include il Worker.
+- Operazioni: `flyctl machine status` e `flyctl logs --instance`; acquisizione massima 500 righe e upload artifact per 30 giorni.
+- Nessuna query DB, SSH, scrittura, deploy, restart, modifica secret o modifica del runtime applicativo.
+- Trigger: push su `main` limitato al solo file workflow e dispatch manuale.
+- Il workflow Fly Deploy esclude `.github/workflows/**` tramite `paths-ignore`; il merge di questo file non avvia il deploy applicativo.
+
+**Limite della verifica:** gli strumenti GitHub disponibili in questa sessione non espongono l'elenco delle run generate da un push né consentono il dispatch manuale. Il workflow è stato verificato nel branch `main` dopo il merge, ma non è stato possibile recuperare un run ID, il relativo artifact o i log API prodotti. Non dichiarare quindi la diagnosi API completata finché il run non risulta concluso con artifact disponibile.
+
+### Stato operativo aggiornato
+
+- API e Worker sono confermati come due macchine Fly distinte, entrambe configurate sullo stesso endpoint Neon.
+- Il Worker ha una prova diretta di errore per quota Neon esaurita (sezione 13).
+- La causa e l'impatto applicativo sull'API restano da verificare tramite il workflow API dedicato.
+- Backup logico PostgreSQL indipendente e restore su database isolato non sono eseguibili finché la quota Neon impedisce l'accesso al database sorgente.
+- Nessun acquisto crediti o upgrade Neon è stato eseguito o proposto come prerequisito.
+
+**Decisione:** Fase 0 resta aperta per due gate esterni non completati: (1) recupero e valutazione dell'artifact API; (2) backup indipendente e restore verificato del database PostgreSQL dopo il ripristino naturale dell'accesso Neon. La Fase 1 non deve iniziare prima della chiusura documentata di questi gate, salvo autorizzazione esplicita a procedere con rischio database formalmente accettato.
