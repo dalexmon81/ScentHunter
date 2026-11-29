@@ -276,8 +276,9 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
             raise PromotionRejected("retailer product is linked to a different canonical variant")
         store_product.product_variant_id = row.product_variant_id
         store_product.status = "active"
-        store_product.last_seen_at = captured_at
-        store_product.updated_at = captured_at
+        observed_at = datetime.now(timezone.utc)
+        store_product.last_seen_at = observed_at
+        store_product.updated_at = observed_at
 
     existing = None
     if row.external_product_id:
