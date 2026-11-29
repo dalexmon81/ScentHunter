@@ -6,7 +6,7 @@ on:
       - phase4-approved-retailer-contract-20261129
     paths:
       - "backend/app/connectors/**"
-      - "backend/workers/**"
+      - "backend/app/workers/**"
       - "backend/scrapers/**"
       - "backend/tests/test_*connector*.py"
       - "backend/tests/test_deloox_*.py"
@@ -54,11 +54,11 @@ jobs:
           PYTHONPATH: .
         run: |
           python -m unittest discover -s tests -p 'test_*connector*.py' -v
-          python -m unittest tests.test_deloox_incomplete_hydration -v
-          python -m unittest tests.test_deloox_out_of_stock -v
-          python -m unittest tests.test_deloox_variant_integrity -v
-          python -m unittest tests.test_easycosmetic_currency_evidence -v
-          python -m unittest tests.test_parfumzentrum_hydration -v
-          python -m unittest tests.test_sabina_availability -v
-          python -m unittest tests.test_bplatz_live_discovery_readonly -v
-          python -m unittest tests.test_bplatz_live_offer_check -v
+          python -m unittest discover -s tests -p 'test_deloox_incomplete_hydration.py' -v
+          python -m unittest discover -s tests -p 'test_deloox_out_of_stock.py' -v
+          python -m unittest discover -s tests -p 'test_deloox_variant_integrity.py' -v
+          python -m unittest discover -s tests -p 'test_easycosmetic_currency_evidence.py' -v
+          python -m unittest discover -s tests -p 'test_parfumzentrum_hydration.py' -v
+          python -m unittest discover -s tests -p 'test_sabina_availability.py' -v
+          python -m unittest discover -s tests -p 'test_bplatz_live_discovery_readonly.py' -v
+          python -m unittest discover -s tests -p 'test_bplatz_live_offer_check.py' -v
