@@ -117,6 +117,11 @@ class LegacyScraperConnector(StoreConnector):
         self._cached_at = 0.0
         self._snapshot: tuple[dict[str, Any], ...] = ()
         self._snapshot_lock = asyncio.Lock()
+        # Keep parser completeness alongside the cached snapshot so the worker
+        # can publish valid partial results without reporting a false success.
+        self.discovery_status = "success"
+        self.discovery_verified = True
+        self.discovery_errors: tuple[str, ...] = ()
 
     def _queries(self) -> tuple[str, ...]:
         key = f"SCENTHUNTER_DISCOVERY_QUERIES_{self.store_key.upper()}"
@@ -129,6 +134,9 @@ class LegacyScraperConnector(StoreConnector):
     def _search_snapshot(self) -> tuple[dict[str, Any], ...]:
         rows: list[dict[str, Any]] = []
         seen: set[str] = set()
+        partial = False
+        verified = True
+        partial_errors: list[str] = []
         search_stream = getattr(self._scraper, "search_stream", None)
         search = getattr(self._scraper, "search", None)
         for query in self._queries():
@@ -152,6 +160,32 @@ class LegacyScraperConnector(StoreConnector):
                                 )
                             unavailable.retry_after_seconds = retry_after
                         raise unavailable
+
+                    # Partial reports may contain usable products. Preserve those
+                    # rows, but carry the incomplete status to worker orchestration.
+                    if status == "partial" or report.get("verified") is False:
+                        partial = True
+                        if report.get("verified") is False:
+                            verified = False
+                        report_error = report.get("error")
+                        if report_error:
+                            partial_errors.append(str(report_error))
+                        for error_key in ("discovery_errors", "fetch_errors"):
+                            failures = details.get(error_key) or []
+                            if isinstance(failures, Sequence) and not isinstance(failures, (str, bytes)):
+                                for failure in failures:
+                                    if isinstance(failure, Mapping):
+                                        description = failure.get("error") or failure.get("status") or "unknown error"
+                                        source = failure.get("source") or failure.get("url")
+                                        partial_errors.append(
+                                            f"{source}: {description}" if source else str(description)
+                                        )
+                                    elif failure:
+                                        partial_errors.append(str(failure))
+                        if not report_error and not partial_errors:
+                            partial_errors.append(
+                                f"{self.store_key} discovery was partial for query {query!r}"
+                            )
                     batch = report.get("results") or []
                 elif callable(search):
                     batch = search(query)
@@ -190,6 +224,9 @@ class LegacyScraperConnector(StoreConnector):
                 record["external_product_id"] = external_id
                 record["product_url"] = url
                 rows.append(record)
+        self.discovery_status = "partial" if partial else "success"
+        self.discovery_verified = verified
+        self.discovery_errors = tuple(dict.fromkeys(partial_errors))
         return tuple(rows)
 
     @staticmethod
