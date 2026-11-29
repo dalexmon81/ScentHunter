@@ -19,7 +19,7 @@ on:
       - phase5-redis-worker-smoke-20261129
     paths:
       - "backend/app/connectors/**"
-      - "backend/workers/**"
+      - "backend/app/workers/**"
       - "backend/scrapers/**"
       - "backend/tests/test_*connector*.py"
       - "backend/tests/test_deloox_*.py"
