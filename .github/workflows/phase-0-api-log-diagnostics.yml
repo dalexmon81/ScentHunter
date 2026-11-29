@@ -1,0 +1,59 @@
+name: Phase 0 - API-only log diagnostics
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/phase-0-api-log-diagnostics.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  api-log-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Install Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Capture logs from the API machine only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${FLY_API_TOKEN:-}" || {
+            echo "::error::Repository secret FLY_API_TOKEN is missing."
+            exit 1
+          }
+
+          API_MACHINE_ID="2861625cd341d8"
+          APP="scenthunter"
+
+          echo "=== API MACHINE STATUS (read-only) ==="
+          flyctl machine status "$API_MACHINE_ID" --app "$APP"
+
+          echo "=== API MACHINE LOGS (read-only; API instance only) ==="
+          timeout 60s flyctl logs --app "$APP" --instance "$API_MACHINE_ID" --no-tail 2>&1 \
+            | tail -n 500 > phase0-api-logs-last-500.txt
+
+          grep -Ein -i \
+            'postgres|neon|quota|OperationalError|InterfaceError|timeout|connection|Traceback|HTTPException|500|502|503|error|exception|failed|unavailable' \
+            phase0-api-logs-last-500.txt > phase0-api-logs-filtered.txt || true
+
+          echo "Captured API log lines: $(wc -l < phase0-api-logs-last-500.txt)"
+          echo "Filtered API diagnostic lines: $(wc -l < phase0-api-logs-filtered.txt)"
+          cat phase0-api-logs-filtered.txt
+
+      - name: Upload API diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase0-api-only-diagnostics
+          path: |
+            phase0-api-logs-last-500.txt
+            phase0-api-logs-filtered.txt
+          if-no-files-found: error
+          retention-days: 30
