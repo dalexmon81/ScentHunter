@@ -1,8 +1,10 @@
 """Database-native, conservative matching for canonical fragrance variants.
 
-Matching order is exact GTIN, an existing retailer-item association, then a
-fully specified deterministic identity. Missing variant attributes never act
-as wildcards: they remain unresolved for review.
+Matching order is exact GTIN, an existing retailer-item association, a trusted
+exact retailer-title alias, then a fully specified deterministic identity.
+Missing variant attributes never act as wildcards: they remain unresolved for
+review. Ambiguous aliases stop matching; absent aliases preserve the legacy
+fallback boundary.
 """
 from __future__ import annotations
 
