@@ -6,9 +6,9 @@ from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from decimal import Decimal
 from urllib.parse import urlparse
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -72,16 +72,13 @@ def _ensure_store_product(
     ), None)
 
     values = {
-        "id": UUID(int=0),  # replaced below with a generated UUID
+        "id": uuid4(),
         "store_id": store_id,
         "external_product_id": external_id,
         "canonical_url": canonical_url,
         "raw_title": raw_title,
         "status": "discovered",
     }
-    from uuid import uuid4
-    values["id"] = uuid4()
-
     dialect = session.get_bind().dialect.name
     if dialect == "postgresql":
         from sqlalchemy.dialects.postgresql import insert as dialect_insert
@@ -123,13 +120,16 @@ def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
         raise TypeError("raw_payload must be a dict")
     if session.get(Store, store_id) is None:
         raise ValueError("unknown store_id")
+    normalized_external_id = (
+        str(external_product_id).strip() if external_product_id is not None else ""
+    ) or None
     store_product = _ensure_store_product(
         session, store_id=store_id,
-        external_product_id=external_product_id, raw_payload=raw_payload,
+        external_product_id=normalized_external_id, raw_payload=raw_payload,
     )
     row = IngestionRaw(
         store_id=store_id, raw_payload=raw_payload,
-        external_product_id=str(external_product_id).strip() if external_product_id else None,
+        external_product_id=normalized_external_id,
         store_product_id=store_product.id if store_product else None,
         status="pending",
     )
@@ -296,6 +296,12 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         raise PromotionRejected(
             "external product identity is already linked to a different canonical variant"
         )
+    if (
+        existing is not None and existing.store_product_id is not None
+        and row.store_product_id is not None
+        and existing.store_product_id != row.store_product_id
+    ):
+        raise PromotionRejected("offer is linked to a different retailer product identity")
 
     if existing is None:
         offer = Offer(
