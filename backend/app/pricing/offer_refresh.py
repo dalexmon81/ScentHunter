@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.models import IngestionRaw, Offer, PriceHistory, Store, StoreProduct
-from app.offers.persistence import _ensure_store_product
+from app.offers.persistence import ensure_store_product_identity
 
 
 def refresh_offer_observation(
@@ -74,7 +74,7 @@ def refresh_offer_observation(
     ):
         raise ValueError("retailer product identity does not belong to offer store")
     if store_product is None and offer.external_product_id:
-        store_product = _ensure_store_product(
+        store_product = ensure_store_product_identity(
             session, store_id=offer.store_id,
             external_product_id=offer.external_product_id,
             raw_payload={
