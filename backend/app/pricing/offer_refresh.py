@@ -86,6 +86,7 @@ def refresh_offer_observation(
         observed_at = datetime.now(timezone.utc)
         store_product.last_seen_at = observed_at
         store_product.updated_at = observed_at
+        store_product.status = "active"
         if store_product.product_variant_id is None:
             store_product.product_variant_id = offer.product_variant_id
         elif store_product.product_variant_id != offer.product_variant_id:
