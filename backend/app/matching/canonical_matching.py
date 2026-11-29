@@ -85,6 +85,7 @@ def _gtin_metadata_conflicts(session: Session, variant: ProductVariant, record: 
         is_refill=record.get("is_refill"),
         is_gift_set=record.get("is_gift_set"),
         is_mini=record.get("is_mini"),
+        is_multi_pack=record.get("is_multi_pack"),
         market=record.get("market") or record.get("country"),
     )
     conflicts: list[str] = []
@@ -302,6 +303,7 @@ def resolve_canonical_variant(
         title=str(title), concentration=str(concentration), size_ml=size_ml,
         is_tester=record.get("is_tester"), is_refill=record.get("is_refill"),
         is_gift_set=record.get("is_gift_set"), is_mini=record.get("is_mini"),
+        is_multi_pack=record.get("is_multi_pack"),
         market=record.get("market") or record.get("country"),
     )
     if identity.is_multi_pack is True:
