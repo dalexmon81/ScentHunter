@@ -6,7 +6,7 @@ from uuid import uuid4
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.models import Base, Brand, Fragrance, Offer, PriceHistory, ProductVariant, ProductVariantGtin, Store, StoreProduct
+from app.models import Base, Brand, Fragrance, Offer, PriceHistory, ProductVariant, ProductVariantGtin, Store, StoreProduct, IngestionRaw
 from decimal import Decimal
 from app.offers.persistence import promote_offer, record_match, stage_raw_offer
 from app.matching.canonical_matching import _gtin, resolve_canonical_variant
@@ -130,7 +130,7 @@ class CanonicalMatchingTests(unittest.TestCase):
             2,
         )
         offer = self.session.get(Offer, first_offer_id)
-        raw = self.session.get(__import__("app.models", fromlist=["IngestionRaw"]).IngestionRaw, second_raw_id)
+        raw = self.session.get(IngestionRaw, second_raw_id)
         self.assertIsNotNone(offer.store_product_id)
         self.assertEqual(offer.store_product_id, raw.store_product_id)
         store_product = self.session.get(StoreProduct, offer.store_product_id)
