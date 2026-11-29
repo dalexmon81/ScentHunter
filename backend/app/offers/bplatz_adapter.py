@@ -12,6 +12,7 @@ from app.offers.persistence import (
     promote_offer, record_legacy_match, record_match, stage_raw_offer,
 )
 from app.matching.legacy_fallback import LegacyOfferMatcher, resolve_legacy_catalog_match
+from app.catalog.normalization import normalize_retailer_product_id
 from app.offers.normalization import normalize_offer
 
 
@@ -43,10 +44,18 @@ def persist_bplatz_record(
             raw_record, retailer="Bplatz", currency_default=currency_default,
         )
     except (TypeError, ValueError) as exc:
-        stable_id = raw_record.get("sku") or raw_record.get("gtin") or raw_record.get("product_url") or raw_record.get("url")
+        stable_id = (
+            raw_record.get("external_product_id")
+            or raw_record.get("retailer_product_id")
+            or raw_record.get("sku")
+            or raw_record.get("product_id")
+            or raw_record.get("productId")
+            or raw_record.get("product_url")
+            or raw_record.get("url")
+        )
         raw_id = stage_raw_offer(
             session, store_id=store_id, raw_payload=raw_record,
-            external_product_id=str(stable_id) if stable_id else None,
+            external_product_id=normalize_retailer_product_id(stable_id),
         )
         reason = f"normalization_failed:{type(exc).__name__}:{exc}"
         record_match(
@@ -56,7 +65,15 @@ def persist_bplatz_record(
         )
         return BplatzPhase2Result(raw_id, "pending", reason=reason)
 
-    stable_id = raw_record.get("sku") or raw_record.get("gtin") or raw_record.get("product_url") or raw_record.get("url")
+    stable_id = (
+            raw_record.get("external_product_id")
+            or raw_record.get("retailer_product_id")
+            or raw_record.get("sku")
+            or raw_record.get("product_id")
+            or raw_record.get("productId")
+            or raw_record.get("product_url")
+            or raw_record.get("url")
+        )
     raw_id = stage_raw_offer(
         session, store_id=store_id, raw_payload=raw_record,
         external_product_id=str(stable_id) if stable_id else None,
