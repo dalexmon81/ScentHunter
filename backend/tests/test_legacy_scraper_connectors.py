@@ -369,5 +369,57 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
                 "https://example.com/products/liquid-brun?variant=301"
             )
 
+    async def test_partial_report_keeps_valid_products_and_exposes_errors(self):
+        raw = {
+            "name": "Example Eau de Parfum 100 ml",
+            "brand": "Example",
+            "url": "https://shop.example/product/partial-123",
+        }
+        self.scraper.search_stream = lambda query: {
+            "status": "partial",
+            "verified": True,
+            "results": [raw],
+            "error": None,
+            "details": {
+                "discovery_errors": [
+                    {"source": "product_page", "error": "one product page timed out"}
+                ]
+            },
+        }
+        with patch.dict(os.environ, {
+            "SCENTHUNTER_DISCOVERY_QUERIES_DELOOX": "Example"
+        }):
+            products = await self.connector.discover_products(limit=10)
+
+        self.assertEqual(len(products), 1)
+        self.assertEqual(
+            products[0].external_product_id,
+            "https://shop.example/product/partial-123",
+        )
+        self.assertEqual(self.connector.discovery_status, "partial")
+        self.assertTrue(self.connector.discovery_verified)
+        self.assertIn("one product page timed out", self.connector.discovery_errors)
+
+    async def test_unverified_empty_partial_report_is_not_a_success(self):
+        self.scraper.search_stream = lambda query: {
+            "status": "partial",
+            "verified": False,
+            "results": [],
+            "error": None,
+            "details": {
+                "fetch_errors": [{"url": "https://shop.example/search", "error": "HTTP 503"}]
+            },
+        }
+        with patch.dict(os.environ, {
+            "SCENTHUNTER_DISCOVERY_QUERIES_DELOOX": "Example"
+        }):
+            products = await self.connector.discover_products(limit=10)
+
+        self.assertEqual(products, ())
+        self.assertEqual(self.connector.discovery_status, "partial")
+        self.assertFalse(self.connector.discovery_verified)
+        self.assertTrue(any("HTTP 503" in item for item in self.connector.discovery_errors))
+
+
 if __name__ == "__main__":
     unittest.main()
