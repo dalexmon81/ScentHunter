@@ -111,8 +111,30 @@ def normalize_offer(
     retailer_product_id = normalize_retailer_product_id(
         _first_value(record, _ID_FIELDS)
     )
-    gtin_raw = _text(_first_value(record, _GTIN_FIELDS))
-    gtin_result = parse_gtin(gtin_raw) if gtin_raw is not None else None
+    gtin_values = [
+        _text(record.get(field))
+        for field in _GTIN_FIELDS
+        if _text(record.get(field)) is not None
+    ]
+    gtin_raw = gtin_values[0] if gtin_values else None
+    parsed_gtins = [parse_gtin(value) for value in gtin_values]
+    normalized_gtins = {
+        result.normalized_gtin for result in parsed_gtins if result.valid
+    }
+    if len(normalized_gtins) > 1:
+        gtin_normalized = None
+        gtin_validation_reason = "conflicting_gtin_values"
+    elif parsed_gtins and any(not result.valid for result in parsed_gtins):
+        gtin_normalized = None
+        gtin_validation_reason = next(
+            result.reason for result in parsed_gtins if not result.valid
+        )
+    elif normalized_gtins:
+        gtin_normalized = next(iter(normalized_gtins))
+        gtin_validation_reason = "valid_gs1_gtin"
+    else:
+        gtin_normalized = None
+        gtin_validation_reason = None
     availability = _availability(_first_value(record, _AVAILABILITY_FIELDS))
     retailer_image_url = _http_url(_first_value(record, _IMAGE_FIELDS))
 
