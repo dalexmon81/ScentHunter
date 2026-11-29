@@ -97,7 +97,7 @@ def test_catalog_resource_endpoints_validate_filters_and_pagination(monkeypatch)
 
     assert client.get("/api/offers", params={"variant_id": "not-a-uuid"}).status_code == 422
     assert client.get("/api/brands", params={"limit": 101}).status_code == 422
-    assert client.get("/api/products", params={"q": "   "}).status_code == 200
+    assert client.get("/api/products", params={"q": "   "}).status_code == 422
 
 
 def test_catalog_resource_routes_are_registered():
