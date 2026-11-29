@@ -367,5 +367,8 @@ def build_identity(
         is_refill=flags["is_refill"] if is_refill is None and title_is_authoritative else is_refill,
         is_gift_set=flags["is_gift_set"] if is_gift_set is None and title_is_authoritative else is_gift_set,
         is_mini=flags["is_mini"] if is_mini is None and title_is_authoritative else is_mini,
-        is_multi_pack=(\n            True if flags["is_multi_pack"] else is_multi_pack\n            if is_multi_pack is not None else False if title_is_authoritative else None\n        ),
+        is_multi_pack=(
+            True if flags["is_multi_pack"] else is_multi_pack
+            if is_multi_pack is not None else False if title_is_authoritative else None
+        ),
     )
