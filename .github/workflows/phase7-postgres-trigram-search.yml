@@ -1,0 +1,67 @@
+name: Phase 7 PostgreSQL trigram catalog search
+
+on:
+  push:
+    branches:
+      - phase7-postgres-trigram-search-20261129
+    paths:
+      - "backend/alembic/versions/0008_catalog_search_trgm.py"
+      - "backend/app/search/catalog.py"
+      - "backend/tests/test_catalog_search_trigram_postgres.py"
+      - "backend/tests/test_catalog_search_token_tolerance.py"
+      - ".github/workflows/phase7-postgres-trigram-search.yml"
+  pull_request:
+    branches:
+      - phase5-postgres-worker-runtime-20261129
+    paths:
+      - "backend/alembic/versions/0008_catalog_search_trgm.py"
+      - "backend/app/search/catalog.py"
+      - "backend/tests/test_catalog_search_trigram_postgres.py"
+      - "backend/tests/test_catalog_search_token_tolerance.py"
+      - ".github/workflows/phase7-postgres-trigram-search.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-trigram-search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: search_ci
+          POSTGRES_PASSWORD: search_ci_only
+          POSTGRES_DB: catalog_search_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U search_ci -d catalog_search_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PYTHONPATH: backend
+      SCENTHUNTER_CATALOG_DATABASE_URL: postgresql+psycopg://search_ci:search_ci_only@127.0.0.1:5432/catalog_search_test
+      SCENTHUNTER_TEST_POSTGRES_URL: postgresql+psycopg://search_ci:search_ci_only@127.0.0.1:5432/catalog_search_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt pytest
+      - name: Upgrade disposable PostgreSQL to current Alembic head
+        working-directory: backend
+        run: alembic upgrade head
+      - name: Compile search package
+        run: python -m compileall -q backend/app/search
+      - name: Verify pg_trgm indexes and typo-tolerant search on PostgreSQL
+        run: pytest -q backend/tests/test_catalog_search_trigram_postgres.py
+      - name: Verify existing catalog search behavior on SQLite
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+        run: pytest -q tests/test_catalog_search_token_tolerance.py

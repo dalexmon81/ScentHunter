@@ -17,6 +17,16 @@ def _utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
+def _fuzzy_token_condition(session: Session, fields, token: str):
+    """Build a conservative PostgreSQL-only typo fallback for longer tokens."""
+    if session.get_bind().dialect.name != "postgresql" or len(token) < 4:
+        return None
+    return or_(*(
+        func.word_similarity(token, func.lower(field)) >= 0.72
+        for field in fields
+    ))
+
+
 def _display_fragrance_name(name: str, concentration: str | None) -> str:
     """Avoid repeating a concentration already embedded in the fragrance name."""
     display = " ".join((name or "").split())
@@ -170,6 +180,20 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
                 .join(ProductVariant, ProductVariant.fragrance_id == Fragrance.id)
                 .where(token_condition)
             )))
+            # Only attempt typo matching when no exact substring exists. This
+            # keeps normal searches index-friendly and avoids widening a
+            # token that already has an exact catalog match.
+            if not token_exists:
+                fuzzy_condition = _fuzzy_token_condition(session, text_fields, token)
+                if fuzzy_condition is not None:
+                    token_exists = session.scalar(select(exists(
+                        select(1).select_from(Brand)
+                        .join(Fragrance, Fragrance.brand_id == Brand.id)
+                        .join(ProductVariant, ProductVariant.fragrance_id == Fragrance.id)
+                        .where(fuzzy_condition)
+                    )))
+                    if token_exists:
+                        token_condition = fuzzy_condition
             # Ignore incidental words not represented in the catalog; keep
             # every recognized brand/name token as a required search term.
             if token_exists:
@@ -187,6 +211,7 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
             "edp", "edt", "tester", "refill", "gift", "set", "mini", "miniature"
         }:
             continue
+        identity_fields = (Brand.name, Fragrance.name)
         identity_condition = or_(
             func.lower(Brand.name).contains(token, autoescape=True),
             func.lower(Fragrance.name).contains(token, autoescape=True),
@@ -196,6 +221,16 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
             .join(Fragrance, Fragrance.brand_id == Brand.id)
             .where(identity_condition)
         )))
+        if not identity_exists:
+            fuzzy_identity_condition = _fuzzy_token_condition(session, identity_fields, token)
+            if fuzzy_identity_condition is not None:
+                identity_exists = session.scalar(select(exists(
+                    select(1).select_from(Brand)
+                    .join(Fragrance, Fragrance.brand_id == Brand.id)
+                    .where(fuzzy_identity_condition)
+                )))
+                if identity_exists:
+                    identity_condition = fuzzy_identity_condition
         if identity_exists:
             identity_statement = identity_statement.where(identity_condition)
     # Identity-only rows cannot satisfy explicit commercial variant selectors
