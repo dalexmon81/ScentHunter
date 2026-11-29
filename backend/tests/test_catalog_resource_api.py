@@ -1,9 +1,9 @@
 from datetime import datetime, timezone
 from decimal import Decimal
-from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import Session
 
 import postgres_main
@@ -12,7 +12,11 @@ from app.models import Base, Brand, Fragrance, IngestionRaw, MatchAudit, Offer, 
 
 
 def _client_with_catalog(monkeypatch):
-    engine = create_engine("sqlite+pysqlite:///:memory:")
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(engine)
     monkeypatch.setattr(catalog_resources, "_session_engine", lambda: engine)
 
