@@ -199,7 +199,12 @@ def list_offers(
                     "is_gift_set": variant.is_gift_set,
                     "is_mini": variant.is_mini,
                 },
-                "store": {"name": store_row.name, "slug": store_row.slug},
+                "store": store_row.name,
+                "store_slug": store_row.slug,
+                "store_reliability_score": (
+                    str(store_row.reliability_score)
+                    if store_row.reliability_score is not None else None
+                ),
                 "url": offer.url,
                 "price": str(offer.price),
                 "currency": offer.currency,
