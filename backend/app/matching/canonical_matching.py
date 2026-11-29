@@ -15,7 +15,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Brand, Fragrance, Offer, ProductVariant
+from app.models import Brand, Fragrance, Offer, ProductVariant, ProductVariantGtin, StoreProduct
 from app.catalog.normalization import (
     build_identity, extract_concentration, normalize_brand, normalize_fragrance_name, normalize_text,
 )
@@ -122,29 +122,58 @@ def resolve_canonical_variant(
     if raw_gtin not in (None, "") and gtin is None:
         return CanonicalMatchResult(None, "invalid_gtin_or_check_digit")
     if gtin:
-        rows = session.scalars(select(ProductVariant).where(ProductVariant.gtin == gtin)).all()
-        if len(rows) > 1:
+        evidence_variant_ids = set(session.scalars(
+            select(ProductVariantGtin.product_variant_id).where(
+                ProductVariantGtin.normalized_gtin == gtin,
+                ProductVariantGtin.verification_status.in_(("verified", "legacy")),
+            )
+        ).all())
+        # Keep the legacy column as a compatibility source while the evidence
+        # table becomes authoritative for newly verified GTIN mappings.
+        evidence_variant_ids.update(session.scalars(
+            select(ProductVariant.id).where(ProductVariant.gtin == gtin)
+        ).all())
+        if len(evidence_variant_ids) > 1:
             return CanonicalMatchResult(None, "ambiguous_gtin")
-        if len(rows) == 1:
-            conflicts = _gtin_metadata_conflicts(session, rows[0], record)
+        if len(evidence_variant_ids) == 1:
+            variant = session.get(ProductVariant, next(iter(evidence_variant_ids)))
+            if variant is None:
+                return CanonicalMatchResult(None, "gtin_canonical_variant_missing")
+            conflicts = _gtin_metadata_conflicts(session, variant, record)
             if conflicts:
                 return CanonicalMatchResult(
                     None, "gtin_metadata_conflict:" + ",".join(conflicts)
                 )
             return CanonicalMatchResult(CanonicalMatch(
-                rows[0].id, "gtin_exact", Decimal("1.000"), "exact_gtin_match"
+                variant.id, "gtin_exact", Decimal("1.000"), "exact_gtin_match"
             ), "matched")
 
     external_id = str(external_product_id or record.get("external_product_id") or "").strip()
     if external_id:
-        existing = session.scalar(select(Offer).where(
+        retailer_product = session.scalar(select(StoreProduct).where(
+            StoreProduct.store_id == store_id,
+            StoreProduct.external_product_id == external_id,
+        ).limit(1))
+        existing_offer = session.scalar(select(Offer).where(
             Offer.store_id == store_id,
             Offer.external_product_id == external_id,
             Offer.product_variant_id.is_not(None),
-        ).limit(2))
-        if existing is not None:
+        ).limit(1))
+        retailer_variant_id = (
+            retailer_product.product_variant_id if retailer_product is not None else None
+        )
+        offer_variant_id = (
+            existing_offer.product_variant_id if existing_offer is not None else None
+        )
+        if (
+            retailer_variant_id is not None and offer_variant_id is not None
+            and retailer_variant_id != offer_variant_id
+        ):
+            return CanonicalMatchResult(None, "retailer_identity_conflict")
+        known_variant_id = retailer_variant_id or offer_variant_id
+        if known_variant_id is not None:
             return CanonicalMatchResult(CanonicalMatch(
-                existing.product_variant_id, "store_external_id",
+                known_variant_id, "store_external_id",
                 Decimal("0.990"), "known_store_external_product_association"
             ), "matched")
 
