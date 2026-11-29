@@ -226,6 +226,23 @@ Nel runtime locale non sono presenti \`psql\`, \`postgres\`, Docker o Podman. No
 
 **Conclusione:** backup del codice e dei JSON legacy verificabile; backup/ripristino del database operativo resta un gate aperto prima di migrazioni o cutover.
 
+### Procedura logica PostgreSQL da usare su un target isolato
+
+La procedura seguente è una traccia operativa da validare in CI su un database usa-e-getta prima di considerarla procedura di ripristino approvata. Non è stata eseguita e non contiene URL o credenziali.
+
+1. Definire \`SCENTHUNTER_CATALOG_DATABASE_URL\` solo per il database sorgente autorizzato e \`RESTORE_DATABASE_URL\` solo per un database vuoto e isolato. Non stampare le variabili.
+2. Creare un dump custom con client PostgreSQL compatibile:
+   \`pg_dump --format=custom --no-owner --no-acl --dbname="$SCENTHUNTER_CATALOG_DATABASE_URL" --file="$BACKUP_FILE"\`.
+3. Verificare che il file esista, registrare dimensione e SHA-256 e controllare la leggibilità con \`pg_restore --list "$BACKUP_FILE"\`.
+4. Creare un database di ripristino dedicato e vuoto. Verificare nome, host e ruolo prima di procedere.
+5. Ripristinare esclusivamente sul target isolato:
+   \`pg_restore --no-owner --no-acl --dbname="$RESTORE_DATABASE_URL" "$BACKUP_FILE"\`.
+6. Verificare revisione Alembic, conteggi delle tabelle principali, vincoli FK, offerte e price history; confrontare i risultati con il manifest del dump.
+7. Eseguire soltanto smoke test read-only API; tenere worker, scheduler, discovery e refresh disabilitati.
+8. Conservare dump, checksum, manifest, log senza segreti e durata del test secondo una retention approvata.
+
+Non usare \`--clean\`, \`--create\` o un URL non verificato in un ambiente condiviso o produttivo. Per un restore ripetibile, il target deve essere sacrificabile e identificato in modo indipendente dal sorgente.
+
 ## 9. Criteri di arresto
 
 Interrompere immediatamente l'operazione e non tentare retry automatici se si verifica uno dei casi seguenti:
