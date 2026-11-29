@@ -80,6 +80,7 @@ def _gtin_metadata_conflicts(session: Session, variant: ProductVariant, record: 
     if fragrance is None or brand is None:
         return ["canonical_identity_missing"]
 
+    title = record.get("title") or record.get("raw_name")
     brand_value = record.get("brand") or record.get("brand_raw")
     fragrance_value = record.get("fragrance")
     if not fragrance_value and title:
