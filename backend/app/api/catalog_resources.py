@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.models import Brand, Fragrance, Offer, ProductVariant, Store
@@ -40,12 +40,19 @@ def _page(limit: int, offset: int) -> dict:
     return {"limit": limit, "offset": offset}
 
 
+def _enforce_read_only(session: Session) -> None:
+    """Make PostgreSQL reject accidental writes in every public resource request."""
+    if session.get_bind().dialect.name == "postgresql":
+        session.execute(text("SET TRANSACTION READ ONLY"))
+
+
 @router.get("/brands")
 def list_brands(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
     with Session(_session_engine()) as session:
+        _enforce_read_only(session)
         total = session.scalar(select(func.count()).select_from(Brand)) or 0
         rows = session.scalars(
             select(Brand).order_by(Brand.name, Brand.id).offset(offset).limit(limit)
@@ -66,6 +73,7 @@ def list_stores(
     offset: int = Query(default=0, ge=0),
 ):
     with Session(_session_engine()) as session:
+        _enforce_read_only(session)
         scope = Store.slug.in_(APPROVED_STORE_SLUGS)
         total = session.scalar(select(func.count()).select_from(Store).where(scope)) or 0
         rows = session.scalars(
@@ -127,6 +135,7 @@ def list_products(
         statement = statement.where(Brand.slug == normalized_brand)
 
     with Session(_session_engine()) as session:
+        _enforce_read_only(session)
         total_statement = select(func.count()).select_from(statement.order_by(None).subquery())
         total = session.scalar(total_statement) or 0
         rows = session.execute(
@@ -169,6 +178,7 @@ def list_offers(
     from app.search.catalog import _eligible_offer_rows
 
     with Session(_session_engine()) as session:
+        _enforce_read_only(session)
         now = datetime.now(timezone.utc)
         eligible = _eligible_offer_rows(
             session, now, [parsed_variant_id] if parsed_variant_id is not None else None
