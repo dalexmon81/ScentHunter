@@ -112,22 +112,9 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
                 limit=limit,
             )
         )
+        products_new = 0
+        products_existing = 0
         with _sessions()() as session, session.begin():
-            record_connector_success(session, store_id=store_id)
-        # Discovery dispatch never filters on canonical matching. Every
-        # reference reaches the shared fetch/offer gate for a consistent decision.
-        dispatch = dispatch_discovered_products(
-            store_id, products, cursor=str(cursor) if cursor is not None else None,
-            limit=limit, enqueue_fetch=enqueue_offer_fetch,
-            enqueue_next_page=enqueue_discovery,
-        )
-        queued = dispatch.fetch_jobs_queued
-        next_cursor = dispatch.next_cursor
-        errors = list(dispatch.errors)
-
-        with _sessions()() as session, session.begin():
-            products_new = 0
-            products_existing = 0
             for product in products:
                 existing_product_id = session.scalar(select(StoreProduct.id).where(
                     StoreProduct.store_id == store_id,
@@ -144,6 +131,20 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
                     products_new += 1
                 else:
                     products_existing += 1
+        with _sessions()() as session, session.begin():
+            record_connector_success(session, store_id=store_id)
+        # Discovery dispatch never filters on canonical matching. Every
+        # reference reaches the shared fetch/offer gate for a consistent decision.
+        dispatch = dispatch_discovered_products(
+            store_id, products, cursor=str(cursor) if cursor is not None else None,
+            limit=limit, enqueue_fetch=enqueue_offer_fetch,
+            enqueue_next_page=enqueue_discovery,
+        )
+        queued = dispatch.fetch_jobs_queued
+        next_cursor = dispatch.next_cursor
+        errors = list(dispatch.errors)
+
+        with _sessions()() as session, session.begin():
             discovery_status = "partial" if errors else "completed"
             finish_discovery_run(
                 session, run_id=discovery_run_id, status=discovery_status,
