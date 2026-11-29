@@ -63,7 +63,7 @@ class ImportGraphAuditTests(unittest.TestCase):
             (root / "pkg").mkdir()
             (root / "pkg" / "__init__.py").write_text("", encoding="utf-8")
             (root / "pkg" / "worker.py").write_text(
-                "from .runtime import start\\n", encoding="utf-8"
+                "from .runtime import start\n", encoding="utf-8"
             )
             graph = build_import_graph(root)
         self.assertEqual(
