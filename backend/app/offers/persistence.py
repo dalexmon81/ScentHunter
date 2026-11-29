@@ -6,14 +6,14 @@ from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from decimal import Decimal
 from urllib.parse import urlparse
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import (
     Fragrance, IngestionRaw, LegacyProductIdMap, LegacyVariantIdMap,
-    MatchAudit, Offer, PriceHistory, ProductVariant, Store,
+    MatchAudit, Offer, PriceHistory, ProductVariant, Store, StoreProduct,
 )
 
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
@@ -51,15 +51,88 @@ def resolve_legacy_ids(
     )
 
 
+def ensure_store_product_identity(
+    session: Session, *, store_id: UUID, external_product_id: str | None,
+    raw_payload: dict,
+) -> StoreProduct | None:
+    """Get or create the stable retailer identity without inventing an ID."""
+    external_id = str(external_product_id or "").strip()
+    if not external_id:
+        return None
+
+    product_url = raw_payload.get("product_url")
+    canonical_url = (
+        product_url.strip()
+        if isinstance(product_url, str) and product_url.strip()
+        else None
+    )
+    raw_title = next((
+        value.strip() for key in ("title", "name", "raw_name")
+        if isinstance((value := raw_payload.get(key)), str) and value.strip()
+    ), None)
+
+    values = {
+        "id": uuid4(),
+        "store_id": store_id,
+        "external_product_id": external_id,
+        "canonical_url": canonical_url,
+        "raw_title": raw_title,
+        "status": "discovered",
+    }
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as dialect_insert
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert as dialect_insert
+    else:
+        dialect_insert = None
+
+    if dialect_insert is not None:
+        statement = dialect_insert(StoreProduct).values(**values).on_conflict_do_nothing(
+            index_elements=["store_id", "external_product_id"]
+        )
+        session.execute(statement)
+
+    product = session.scalar(select(StoreProduct).where(
+        StoreProduct.store_id == store_id,
+        StoreProduct.external_product_id == external_id,
+    ).limit(1))
+    if product is None:
+        product = StoreProduct(**values)
+        session.add(product)
+        session.flush()
+    else:
+        from datetime import datetime, timezone
+        product.last_seen_at = datetime.now(timezone.utc)
+        product.updated_at = product.last_seen_at
+        if not product.canonical_url and canonical_url:
+            product.canonical_url = canonical_url
+        if not product.raw_title and raw_title:
+            product.raw_title = raw_title
+        session.flush()
+    return product
+
+
 def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
                     external_product_id: str | None = None) -> UUID:
-    """Persist original retailer payload as pending. Caller owns transaction."""
+    """Persist original retailer payload and link its stable store identity."""
     if not isinstance(raw_payload, dict):
         raise TypeError("raw_payload must be a dict")
     if session.get(Store, store_id) is None:
         raise ValueError("unknown store_id")
-    row = IngestionRaw(store_id=store_id, raw_payload=raw_payload,
-                       external_product_id=external_product_id, status="pending")
+    normalized_external_id = (
+        str(external_product_id).strip() if external_product_id is not None else ""
+    ) or None
+    store_product = ensure_store_product_identity(
+        session, store_id=store_id,
+        external_product_id=normalized_external_id, raw_payload=raw_payload,
+    )
+    row = IngestionRaw(
+        store_id=store_id, raw_payload=raw_payload,
+        external_product_id=normalized_external_id,
+        store_product_id=store_product.id if store_product else None,
+        status="pending",
+    )
     session.add(row)
     session.flush()
     return row.id
@@ -96,6 +169,16 @@ def record_match(session: Session, *, ingestion_raw_id: UUID,
         row.match_method = method
         row.match_confidence = confidence
         row.rejection_reason = None
+        if row.store_product_id is not None:
+            store_product = session.get(StoreProduct, row.store_product_id)
+            if store_product is None or store_product.store_id != row.store_id:
+                raise ValueError("store product identity does not belong to ingestion store")
+            if (
+                store_product.product_variant_id is not None
+                and store_product.product_variant_id != variant.id
+            ):
+                raise ValueError("retailer product is already linked to a different canonical variant")
+            store_product.product_variant_id = variant.id
     session.flush()
     return row.status
 
@@ -177,26 +260,54 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
     elif store.slug == "notino-fr":
         raise PromotionRejected("missing_retailer_source_updated_at")
 
+    store_product = (
+        session.get(StoreProduct, row.store_product_id)
+        if row.store_product_id is not None else None
+    )
+    if row.store_product_id is not None and (
+        store_product is None or store_product.store_id != row.store_id
+    ):
+        raise PromotionRejected("retailer product identity does not belong to ingestion store")
+    if store_product is not None:
+        if (
+            store_product.product_variant_id is not None
+            and store_product.product_variant_id != row.product_variant_id
+        ):
+            raise PromotionRejected("retailer product is linked to a different canonical variant")
+        store_product.product_variant_id = row.product_variant_id
+        store_product.status = "active"
+        observed_at = datetime.now(timezone.utc)
+        store_product.last_seen_at = observed_at
+        store_product.updated_at = observed_at
+
     existing = None
     if row.external_product_id:
         existing = session.scalar(select(Offer).where(
             Offer.store_id == row.store_id,
             Offer.external_product_id == row.external_product_id,
         ).order_by(Offer.captured_at.desc()).limit(1))
-    if existing is None:
+    elif row.external_product_id is None:
+        # Compatibility fallback only for legacy observations without a retailer ID.
         existing = session.scalar(select(Offer).where(
             Offer.store_id == row.store_id,
             Offer.product_variant_id == row.product_variant_id,
+            Offer.external_product_id.is_(None),
         ).order_by(Offer.captured_at.desc()).limit(1))
     if existing is not None and existing.product_variant_id != row.product_variant_id:
         raise PromotionRejected(
             "external product identity is already linked to a different canonical variant"
         )
+    if (
+        existing is not None and existing.store_product_id is not None
+        and row.store_product_id is not None
+        and existing.store_product_id != row.store_product_id
+    ):
+        raise PromotionRejected("offer is linked to a different retailer product identity")
 
     if existing is None:
         offer = Offer(
-            ingestion_raw_id=row.id, store_id=row.store_id,
-            product_variant_id=row.product_variant_id,
+            ingestion_raw_id=row.id, store_product_id=row.store_product_id,
+            store_id=row.store_id, product_variant_id=row.product_variant_id,
             external_product_id=row.external_product_id, url=url, price=price,
             currency=currency, availability=availability, source=source,
             confidence=confidence if confidence is not None else row.match_confidence,
@@ -211,6 +322,7 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         offer_id = offer.id
     else:
         existing.ingestion_raw_id = row.id
+        existing.store_product_id = row.store_product_id or existing.store_product_id
         existing.external_product_id = row.external_product_id or existing.external_product_id
         existing.product_variant_id = row.product_variant_id
         existing.url = url

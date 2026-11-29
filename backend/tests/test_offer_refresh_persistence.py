@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
-from app.models import Base, Brand, Fragrance, Offer, PriceHistory, ProductVariant, Store, IngestionRaw
+from app.models import Base, Brand, Fragrance, Offer, PriceHistory, ProductVariant, Store, IngestionRaw, StoreProduct
 from app.pricing.offer_refresh import refresh_offer_observation
 
 
@@ -69,6 +69,12 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
             self.assertEqual(history[0].price, Decimal("79.90"))
             self.assertEqual(raw.status, "promoted")
             self.assertIs(raw.raw_payload["currency_explicit"], True)
+            self.assertIsNotNone(offer.store_product_id)
+            self.assertEqual(raw.store_product_id, offer.store_product_id)
+            store_product = session.get(StoreProduct, offer.store_product_id)
+            self.assertEqual(store_product.external_product_id, "CJ-123")
+            self.assertEqual(store_product.product_variant_id, offer.product_variant_id)
+            self.assertEqual(store_product.status, "active")
 
     def test_refresh_rejects_currency_not_explicit_in_source(self):
         with self.sessions() as session, session.begin():

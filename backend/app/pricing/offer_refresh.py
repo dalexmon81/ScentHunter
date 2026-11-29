@@ -8,7 +8,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.models import IngestionRaw, Offer, PriceHistory, Store
+from app.models import IngestionRaw, Offer, PriceHistory, Store, StoreProduct
+from app.offers.persistence import ensure_store_product_identity
 
 
 def refresh_offer_observation(
@@ -60,12 +61,42 @@ def refresh_offer_observation(
         captured_at = parsed_source_time.astimezone(timezone.utc)
         if captured_at > datetime.now(timezone.utc):
             raise ValueError("retailer source_updated_at cannot be in the future")
+    raw_payload = {
+        "refresh_observation": observation, "source": source,
+        "source_updated_at": source_updated_at, "currency_explicit": True,
+    }
+    store_product = (
+        session.get(StoreProduct, offer.store_product_id)
+        if offer.store_product_id is not None else None
+    )
+    if offer.store_product_id is not None and (
+        store_product is None or store_product.store_id != offer.store_id
+    ):
+        raise ValueError("retailer product identity does not belong to offer store")
+    if store_product is None and offer.external_product_id:
+        store_product = ensure_store_product_identity(
+            session, store_id=offer.store_id,
+            external_product_id=offer.external_product_id,
+            raw_payload={
+                "product_url": observation.get("product_url"),
+                "title": observation.get("title"),
+            },
+        )
+    if store_product is not None:
+        observed_at = datetime.now(timezone.utc)
+        store_product.last_seen_at = observed_at
+        store_product.updated_at = observed_at
+        store_product.status = "active"
+        if store_product.product_variant_id is None:
+            store_product.product_variant_id = offer.product_variant_id
+        elif store_product.product_variant_id != offer.product_variant_id:
+            raise ValueError("retailer product is linked to a different canonical variant")
+
     raw = IngestionRaw(
         store_id=offer.store_id,
         external_product_id=offer.external_product_id,
-        raw_payload={"refresh_observation": observation, "source": source,
-                     "source_updated_at": source_updated_at,
-                     "currency_explicit": True},
+        store_product_id=store_product.id if store_product else None,
+        raw_payload=raw_payload,
         status="promoted",
         product_variant_id=offer.product_variant_id,
         match_method="existing_offer_identity_refresh",
@@ -75,6 +106,7 @@ def refresh_offer_observation(
     session.flush()
 
     offer.ingestion_raw_id = raw.id
+    offer.store_product_id = store_product.id if store_product else offer.store_product_id
     offer.url = url
     offer.price = price
     offer.currency = currency

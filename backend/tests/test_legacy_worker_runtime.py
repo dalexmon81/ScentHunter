@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.connectors.base import DiscoveredProduct
-from app.models import Base, IngestionRun, Store
+from app.models import Base, DiscoveryRun, ExtractionRun, IngestionRun, Store, StoreProduct
 from app.offers.ingestion import ConnectorIngestionResult
 from app.workers import legacy_runtime, notino_runtime
 
@@ -81,6 +81,16 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
             self.assertEqual(run.status, "completed")
             self.assertEqual(run.products_discovered, 1)
+            discovery = session.query(DiscoveryRun).one()
+            self.assertEqual(discovery.ingestion_run_id, run.id)
+            self.assertEqual(discovery.status, "completed")
+            self.assertEqual(discovery.products_seen, 1)
+            self.assertEqual(discovery.products_new, 1)
+            product = session.query(StoreProduct).filter_by(
+                store_id=self.store_id,
+                external_product_id="https://www.deloox.be/product/123",
+            ).one()
+            self.assertEqual(product.canonical_url, "https://www.deloox.be/product/123")
 
     def test_legacy_fetch_uses_shared_catalog_persistence_gate(self):
         fake_result = ConnectorIngestionResult(
@@ -110,6 +120,31 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
             self.assertEqual(run.status, "completed")
             self.assertEqual(run.offers_created, 1)
+            extraction = session.query(ExtractionRun).one()
+            self.assertEqual(extraction.ingestion_run_id, run.id)
+            self.assertEqual(extraction.status, "completed")
+            self.assertEqual(extraction.requested_url, "https://www.deloox.be/product/123")
+            self.assertEqual(len(extraction.response_sha256), 64)
+
+    def test_discovery_closes_runs_when_connector_initialization_fails(self):
+        with patch.object(notino_runtime, "_sessions", return_value=self.sessions), \
+             patch.object(
+                 legacy_runtime, "build_legacy_connector",
+                 side_effect=RuntimeError("connector initialization failed"),
+             ):
+            with self.assertRaisesRegex(RuntimeError, "connector initialization failed"):
+                legacy_runtime.handle_legacy_discovery({
+                    "store_id": str(self.store_id), "limit": 10,
+                })
+
+        with self.sessions() as session:
+            ingestion = session.query(IngestionRun).one()
+            discovery = session.query(DiscoveryRun).one()
+            self.assertEqual(ingestion.status, "failed")
+            self.assertIsNotNone(ingestion.finished_at)
+            self.assertEqual(discovery.status, "failed")
+            self.assertIsNotNone(discovery.finished_at)
+            self.assertEqual(discovery.pages_scanned, 0)
 
 
 if __name__ == "__main__":

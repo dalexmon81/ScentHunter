@@ -1,8 +1,10 @@
 """Database-native, conservative matching for canonical fragrance variants.
 
-Matching order is exact GTIN, an existing retailer-item association, then a
-fully specified deterministic identity. Missing variant attributes never act
-as wildcards: they remain unresolved for review.
+Matching order is exact GTIN, an existing retailer-item association, a trusted
+exact retailer-title alias, then a fully specified deterministic identity.
+Missing variant attributes never act as wildcards: they remain unresolved for
+review. Ambiguous aliases stop matching; absent aliases preserve the legacy
+fallback boundary.
 """
 from __future__ import annotations
 
@@ -15,7 +17,10 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Brand, Fragrance, Offer, ProductVariant
+from app.models import (
+    Brand, BrandAlias, Fragrance, FragranceAlias, Offer,
+    ProductVariant, ProductVariantAlias, ProductVariantGtin, StoreProduct,
+)
 from app.catalog.normalization import (
     build_identity, extract_concentration, normalize_brand, normalize_fragrance_name, normalize_text,
 )
@@ -96,9 +101,13 @@ def _gtin_metadata_conflicts(session: Session, variant: ProductVariant, record: 
     )
     conflicts: list[str] = []
     if identity.brand and identity.brand != normalize_brand(brand.name):
-        conflicts.append("brand")
+        if _brand_ids_for_alias(session, str(brand_value)) != {brand.id}:
+            conflicts.append("brand")
     if identity.fragrance and identity.fragrance != normalize_fragrance_name(fragrance.name):
-        conflicts.append("fragrance")
+        if _fragrance_ids_for_alias(
+            session, brand_ids={brand.id}, fragrance_value=str(fragrance_value or ""),
+        ) != {fragrance.id}:
+            conflicts.append("fragrance")
     canonical_concentration = extract_concentration(variant.concentration)
     if identity.concentration and identity.concentration != canonical_concentration:
         conflicts.append("concentration")
@@ -112,6 +121,77 @@ def _gtin_metadata_conflicts(session: Session, variant: ProductVariant, record: 
     return conflicts
 
 
+_TRUSTED_ALIAS_STATES = ("verified", "legacy")
+
+
+def _brand_ids_for_alias(session: Session, brand_value: str) -> set[UUID]:
+    normalized = normalize_brand(brand_value)
+    ids = set(session.scalars(
+        select(Brand.id).where(Brand.normalized_name == normalized)
+    ).all())
+    alias_forms = {normalized, normalize_text(brand_value)}
+    ids.update(session.scalars(
+        select(BrandAlias.brand_id).where(
+            BrandAlias.normalized_alias.in_(alias_forms),
+            BrandAlias.verification_status.in_(_TRUSTED_ALIAS_STATES),
+        )
+    ).all())
+    return ids
+
+
+def _fragrance_ids_for_alias(
+    session: Session, *, brand_ids: set[UUID], fragrance_value: str,
+) -> set[UUID]:
+    if not brand_ids:
+        return set()
+    normalized = normalize_fragrance_name(fragrance_value)
+    alias_forms = {normalized, normalize_text(fragrance_value)}
+    ids = set()
+    for fragrance in session.scalars(
+        select(Fragrance).where(Fragrance.brand_id.in_(brand_ids))
+    ).all():
+        if normalize_fragrance_name(fragrance.name) == normalized:
+            ids.add(fragrance.id)
+    ids.update(session.scalars(
+        select(FragranceAlias.fragrance_id).where(
+            FragranceAlias.normalized_alias.in_(alias_forms),
+            FragranceAlias.verification_status.in_(_TRUSTED_ALIAS_STATES),
+        )
+    ).all())
+    return set(session.scalars(
+        select(Fragrance.id).where(
+            Fragrance.id.in_(ids),
+            Fragrance.brand_id.in_(brand_ids),
+        )
+    ).all()) if ids else set()
+
+
+def _verified_variant_alias_match(
+    session: Session, *, store_id: UUID, title: str,
+) -> CanonicalMatchResult | None:
+    normalized = normalize_text(title)
+    if not normalized:
+        return None
+    variant_ids = set(session.scalars(
+        select(ProductVariantAlias.product_variant_id).where(
+            ProductVariantAlias.normalized_alias == normalized,
+            ProductVariantAlias.verification_status.in_(_TRUSTED_ALIAS_STATES),
+            (ProductVariantAlias.store_id == store_id) | ProductVariantAlias.store_id.is_(None),
+        )
+    ).all())
+    if len(variant_ids) > 1:
+        return CanonicalMatchResult(None, "ambiguous_product_variant_alias")
+    if len(variant_ids) == 1:
+        variant = session.get(ProductVariant, next(iter(variant_ids)))
+        if variant is None:
+            return CanonicalMatchResult(None, "product_variant_alias_target_missing")
+        return CanonicalMatchResult(CanonicalMatch(
+            variant.id, "verified_variant_alias", Decimal("0.990"),
+            "exact_verified_retailer_title_alias",
+        ), "matched")
+    return None
+
+
 def resolve_canonical_variant(
     session: Session, *, store_id: UUID, external_product_id: str | None,
     record: dict,
@@ -122,33 +202,81 @@ def resolve_canonical_variant(
     if raw_gtin not in (None, "") and gtin is None:
         return CanonicalMatchResult(None, "invalid_gtin_or_check_digit")
     if gtin:
-        rows = session.scalars(select(ProductVariant).where(ProductVariant.gtin == gtin)).all()
-        if len(rows) > 1:
+        evidence_variant_ids = set(session.scalars(
+            select(ProductVariantGtin.product_variant_id).where(
+                ProductVariantGtin.normalized_gtin == gtin,
+                ProductVariantGtin.verification_status.in_(("verified", "legacy")),
+            )
+        ).all())
+        # Keep the legacy column as a compatibility source while the evidence
+        # table becomes authoritative for newly verified GTIN mappings.
+        evidence_variant_ids.update(session.scalars(
+            select(ProductVariant.id).where(ProductVariant.gtin == gtin)
+        ).all())
+        if len(evidence_variant_ids) > 1:
             return CanonicalMatchResult(None, "ambiguous_gtin")
-        if len(rows) == 1:
-            conflicts = _gtin_metadata_conflicts(session, rows[0], record)
+        if len(evidence_variant_ids) == 1:
+            variant = session.get(ProductVariant, next(iter(evidence_variant_ids)))
+            if variant is None:
+                return CanonicalMatchResult(None, "gtin_canonical_variant_missing")
+            conflicts = _gtin_metadata_conflicts(session, variant, record)
             if conflicts:
                 return CanonicalMatchResult(
                     None, "gtin_metadata_conflict:" + ",".join(conflicts)
                 )
             return CanonicalMatchResult(CanonicalMatch(
-                rows[0].id, "gtin_exact", Decimal("1.000"), "exact_gtin_match"
+                variant.id, "gtin_exact", Decimal("1.000"), "exact_gtin_match"
             ), "matched")
 
     external_id = str(external_product_id or record.get("external_product_id") or "").strip()
+    title = record.get("title") or record.get("raw_name")
     if external_id:
-        existing = session.scalar(select(Offer).where(
+        retailer_product = session.scalar(select(StoreProduct).where(
+            StoreProduct.store_id == store_id,
+            StoreProduct.external_product_id == external_id,
+        ).limit(1))
+        existing_offer = session.scalar(select(Offer).where(
             Offer.store_id == store_id,
             Offer.external_product_id == external_id,
             Offer.product_variant_id.is_not(None),
-        ).limit(2))
-        if existing is not None:
+        ).limit(1))
+        retailer_variant_id = (
+            retailer_product.product_variant_id if retailer_product is not None else None
+        )
+        offer_variant_id = (
+            existing_offer.product_variant_id if existing_offer is not None else None
+        )
+        if (
+            retailer_variant_id is not None and offer_variant_id is not None
+            and retailer_variant_id != offer_variant_id
+        ):
+            return CanonicalMatchResult(None, "retailer_identity_conflict")
+        known_variant_id = retailer_variant_id or offer_variant_id
+        if known_variant_id is not None:
             return CanonicalMatchResult(CanonicalMatch(
-                existing.product_variant_id, "store_external_id",
+                known_variant_id, "store_external_id",
                 Decimal("0.990"), "known_store_external_product_association"
             ), "matched")
 
-    title = record.get("title") or record.get("raw_name")
+    if title:
+        alias_result = _verified_variant_alias_match(
+            session, store_id=store_id, title=str(title),
+        )
+        if alias_result is not None:
+            if alias_result.match is None:
+                return alias_result
+            variant = session.get(ProductVariant, alias_result.match.product_variant_id)
+            if variant is None:
+                return CanonicalMatchResult(None, "product_variant_alias_target_missing")
+            conflicts = _gtin_metadata_conflicts(session, variant, record)
+            if not record.get("fragrance"):
+                conflicts = [item for item in conflicts if item != "fragrance"]
+            if conflicts:
+                return CanonicalMatchResult(
+                    None, "variant_alias_metadata_conflict:" + ",".join(conflicts)
+                )
+            return alias_result
+
     brand_value = record.get("brand") or record.get("brand_raw")
     fragrance_value = record.get("fragrance")
     if not fragrance_value and title:
@@ -181,18 +309,27 @@ def resolve_canonical_variant(
 
     # Fragrance slugs are not guaranteed to use the same tokenizer. Filter
     # normalized names in Python after narrowing by the exact normalized brand.
+    brand_ids = _brand_ids_for_alias(session, str(brand_value))
+    if len(brand_ids) > 1:
+        return CanonicalMatchResult(None, "ambiguous_brand_alias")
+    if not brand_ids:
+        return CanonicalMatchResult(None, "no_canonical_variant_match")
+    fragrance_ids = _fragrance_ids_for_alias(
+        session, brand_ids=brand_ids, fragrance_value=str(fragrance_value),
+    )
+    if not fragrance_ids:
+        return CanonicalMatchResult(None, "no_canonical_variant_match")
     candidates = session.scalars(
-        select(ProductVariant)
-        .join(Fragrance, ProductVariant.fragrance_id == Fragrance.id)
-        .join(Brand, Fragrance.brand_id == Brand.id)
-        .where(Brand.normalized_name == normalize_brand(str(brand_value)))
+        select(ProductVariant).where(
+            ProductVariant.fragrance_id.in_(fragrance_ids)
+        )
     ).all()
     matched = []
     for variant in candidates:
         fragrance = session.get(Fragrance, variant.fragrance_id)
         if fragrance is None:
             continue
-        if normalize_fragrance_name(fragrance.name) != identity.fragrance:
+        if fragrance.id not in fragrance_ids:
             continue
         if extract_concentration(variant.concentration) != identity.concentration:
             continue

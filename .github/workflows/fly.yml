@@ -1,27 +1,17 @@
 name: Fly Deploy
 
 on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      # Workflow maintenance must not trigger an application deployment.
-      - .github/workflows/**
-      # Documentation-only changes must not rebuild or redeploy the production app.
-      - docs/**
-      - README.md
-      - .github/workflows/phase-0-live-baseline.yml
-      - .github/workflows/phase2-sql-verification.yml
-      - backend/scenthunter_next_engine/baseline_report.py
-      - .github/workflows/notino-cj-production-feed-monitor.yml
-      # Read-only production inventory workflows must never trigger an app deploy.
-      - .github/workflows/scenthunter-production-db-inventory.yml
-      - .github/workflows/scenthunter-postgres-precutover-backup.yml
-      # Deploy workflow changes are production changes and must run through this workflow.
+  workflow_dispatch:
+    inputs:
+      confirm_production_deploy:
+        description: "Type DEPLOY_PRODUCTION to authorize a production deploy"
+        required: true
+        type: string
 
 jobs:
   deploy:
-    if: ${{ true }} # Release explicitly authorized on 2026-11-24.
+    # Manual dispatch only, from main, with an explicit typed confirmation.
+    if: ${{ github.ref == 'refs/heads/main' && inputs.confirm_production_deploy == 'DEPLOY_PRODUCTION' }}
     name: Deploy ScentHunter
     runs-on: ubuntu-latest
     timeout-minutes: 20

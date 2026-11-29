@@ -6,6 +6,8 @@ background discovery/fetch/refresh work through the catalog persistence gates.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
@@ -19,14 +21,19 @@ from app.connectors.legacy_scrapers import (
     build_legacy_connector,
     connector_key_for_store_slug,
 )
-from app.models import Offer, Store
+from app.models import ExtractionRun, Offer, Store, StoreProduct
 from app.monitoring.connector_health import record_connector_failure, record_connector_success
 from app.offers.ingestion import persist_connector_record
+from app.offers.persistence import ensure_store_product_identity
 from app.pricing.offer_refresh import refresh_offer_observation
 from app.workers import notino_runtime
 from app.repositories.ingestion_runs import (
+    finish_discovery_run,
+    finish_extraction_run,
     finish_ingestion_run,
     record_ingestion_progress,
+    start_discovery_run,
+    start_extraction_run,
     start_ingestion_run,
 )
 from app.workers.queueing import enqueue_discovery, enqueue_offer_fetch
@@ -58,6 +65,17 @@ def _connector_for(store_slug: str):
     return build_legacy_connector(connector_key)
 
 
+def _extraction_evidence(raw_record: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    encoded = json.dumps(dict(raw_record), sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    digest = hashlib.sha256(encoded).hexdigest()
+    allowed = ("title", "name", "brand", "brand_raw", "gtin", "sku", "size_ml", "concentration", "product_url", "url")
+    fields = {
+        key: value for key in allowed
+        if isinstance((value := raw_record.get(key)), (str, int, float, bool)) or value is None
+    }
+    return digest, fields
+
+
 def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
     store_id = _store_id(payload)
     store, connector_key = _active_store(store_id)
@@ -70,13 +88,36 @@ def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     with notino_runtime._sessions()() as session, session.begin():
         run_id = start_ingestion_run(session, store_id=store_id)
+        discovery_run_id = start_discovery_run(
+            session, store_id=store_id, ingestion_run_id=run_id,
+            discovery_method=connector_key,
+        )
 
-    connector = build_legacy_connector(connector_key)
     try:
+        connector = build_legacy_connector(connector_key)
         products = asyncio.run(connector.discover_products(
             cursor=str(cursor) if cursor is not None else None,
             limit=limit,
         ))
+        products_new = 0
+        products_existing = 0
+        with notino_runtime._sessions()() as session, session.begin():
+            for product in products:
+                existing_product_id = session.scalar(select(StoreProduct.id).where(
+                    StoreProduct.store_id == store_id,
+                    StoreProduct.external_product_id == product.external_product_id,
+                ).limit(1))
+                raw_payload = dict(product.raw_payload)
+                raw_payload["product_url"] = product.product_url
+                ensure_store_product_identity(
+                    session, store_id=store_id,
+                    external_product_id=product.external_product_id,
+                    raw_payload=raw_payload,
+                )
+                if existing_product_id is None:
+                    products_new += 1
+                else:
+                    products_existing += 1
         with notino_runtime._sessions()() as session, session.begin():
             record_connector_success(session, store_id=store_id)
 
@@ -92,12 +133,19 @@ def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
         errors = list(dispatch.errors)
 
         with notino_runtime._sessions()() as session, session.begin():
+            discovery_status = "partial" if errors else "completed"
+            finish_discovery_run(
+                session, run_id=discovery_run_id, status=discovery_status,
+                products_seen=len(products), products_new=products_new,
+                products_existing=products_existing,
+                error="; ".join(errors) if errors else None,
+            )
             record_ingestion_progress(
                 session, run_id=run_id, products_discovered=len(products),
                 error="; ".join(errors) if errors else None,
             )
             finish_ingestion_run(
-                session, run_id=run_id, status="partial" if errors else "completed"
+                session, run_id=run_id, status=discovery_status
             )
         return {
             "status": "partial" if errors else "completed",
@@ -115,6 +163,10 @@ def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
             record_ingestion_progress(
                 session, run_id=run_id, error=f"{type(exc).__name__}:{exc}"
             )
+            finish_discovery_run(
+                session, run_id=discovery_run_id, status="failed", pages_scanned=0,
+                error=f"{type(exc).__name__}:{exc}",
+            )
             finish_ingestion_run(session, run_id=run_id, status="failed")
         raise
 
@@ -128,12 +180,31 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     with notino_runtime._sessions()() as session, session.begin():
         run_id = start_ingestion_run(session, store_id=store_id)
+        store_product = session.scalar(select(StoreProduct).where(
+            StoreProduct.store_id == store_id,
+            StoreProduct.external_product_id == external_id,
+        ).limit(1))
+        extraction_run_id = None
+        if store_product is not None and store_product.canonical_url:
+            extraction_run_id = start_extraction_run(
+                session, store_id=store_id, ingestion_run_id=run_id,
+                store_product_id=store_product.id,
+                requested_url=store_product.canonical_url,
+                parser_version=f"{connector_key}-connector-v1",
+            )
 
-    connector = build_legacy_connector(connector_key)
     try:
+        connector = build_legacy_connector(connector_key)
         extracted = asyncio.run(extract_product_record(connector, external_id))
         record = extracted.raw_payload if extracted is not None else None
         if not isinstance(record, Mapping):
+            with notino_runtime._sessions()() as session, session.begin():
+                if extraction_run_id is not None:
+                    finish_extraction_run(
+                        session, run_id=extraction_run_id, status="rejected",
+                        error_code="product_not_found",
+                        error_detail=f"{store.slug} product parser returned no product",
+                    )
             raise LookupError(f"{store.slug}_product_not_found")
         with notino_runtime._sessions()() as session, session.begin():
             record_connector_success(session, store_id=store_id)
@@ -141,6 +212,21 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
                 session, connector=connector, store_id=store_id,
                 raw_record=dict(record), matcher=notino_runtime._matcher(),
             )
+            active_extraction_run_id = extraction_run_id
+            if active_extraction_run_id is None:
+                direct_url = record.get("product_url") or record.get("url")
+                if isinstance(direct_url, str) and direct_url.startswith(("https://", "http://")):
+                    active_extraction_run_id = start_extraction_run(
+                        session, store_id=store_id, ingestion_run_id=run_id,
+                        requested_url=direct_url,
+                        parser_version=f"{connector_key}-connector-v1",
+                    )
+            if active_extraction_run_id is not None:
+                digest, fields = _extraction_evidence(record)
+                finish_extraction_run(
+                    session, run_id=active_extraction_run_id, status="completed",
+                    response_sha256=digest, extracted_fields=fields,
+                )
             record_ingestion_progress(
                 session, run_id=run_id, products_discovered=1,
                 offers_created=1 if result.status == "promoted" else 0,
@@ -162,6 +248,13 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
         with notino_runtime._sessions()() as session, session.begin():
             if isinstance(exc, ConnectorUnavailable):
                 record_connector_failure(session, store_id=store_id, error=str(exc))
+            if extraction_run_id is not None:
+                extraction = session.get(ExtractionRun, extraction_run_id)
+                if extraction is not None and extraction.status == "running":
+                    finish_extraction_run(
+                        session, run_id=extraction_run_id, status="failed",
+                        error_code=type(exc).__name__, error_detail=str(exc),
+                    )
             record_ingestion_progress(
                 session, run_id=run_id, offers_rejected=1,
                 error=f"{type(exc).__name__}:{exc}",
@@ -180,8 +273,8 @@ def handle_legacy_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
     with notino_runtime._sessions()() as session, session.begin():
         run_id = start_ingestion_run(session, store_id=store_id)
 
-    connector = build_legacy_connector(connector_key)
     try:
+        connector = build_legacy_connector(connector_key)
         observation = asyncio.run(extract_price_stock_observation(connector, external_id))
         raw_record = observation.get("raw_record")
         parsed = connector.parse_raw(raw_record if isinstance(raw_record, Mapping) else observation)
