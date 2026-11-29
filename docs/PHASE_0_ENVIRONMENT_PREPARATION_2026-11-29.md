@@ -334,3 +334,42 @@ Sono presenti sette revisioni, da `0001_initial_catalog_schema` a `0007_catalog_
 4. Non considerare la presenza di Celery/Redis nelle dipendenze come prova di un'infrastruttura Redis attiva.
 5. La baseline live è progettata come read-only e protetta da token, ma il suo output contiene dati dettagliati di catalogo/offerte: conservarlo come dato operativo e non pubblicarlo in repository.
 
+
+
+## 12. Verifica runtime live — API e Worker (2026-11-29)
+
+Questa sezione registra due controlli read-only eseguiti su macchine Fly.io di produzione. Non sono stati eseguiti deploy, restart, migrazioni, import, aggiornamenti di secret o scritture sul database.
+
+### 12.1 API — run GitHub Actions #46224887993
+
+- Run: https://github.com/dalexmon81/ScentHunter/actions/runs/46224887993
+- Macchina API: `2861625cd341d8`, stato `started`, regione `ams`.
+- Immagine: `scenthunter:deployment-01M8DP2T64RQ4SK9V22ATSPZQZ`.
+- Configurazione runtime DB: backend `postgresql`, driver `postgresql+psycopg`.
+- Host DB: `ep-aged-thunder-ba5bz2vz.c-8.eu-central-1.aws.neon.tech`.
+- Nome DB: `scenthunter_offerfirst`.
+- `POSTGRES_REQUIRED=1`; URL catalog configurata; URL generale non configurata.
+- `STORE_DB_PATH` non impostato.
+- I due percorsi SQLite controllati non esistono: `/data/catalog/catalog.sqlite3` e `/data/store_catalog.sqlite3`.
+
+### 12.2 Worker — run GitHub Actions #46225414378
+
+- Run: https://github.com/dalexmon81/ScentHunter/actions/runs/46225414378
+- Job: `Inspect production worker without changing it`, job ID `141229260972`, conclusione `success`; tutti i 7 step completati.
+- Macchina Worker: `78455def0d0368`, stato attuale `started`, HostStatus `ok`, regione `ams`, process group `worker`.
+- Comando runtime: `/app/.venv/bin/python -m app.workers.postgres_worker`.
+- Immagine: `scenthunter:deployment-01M8DP2T64RQ4SK9V22ATSPZQZ`.
+- Configurazione runtime DB: backend `postgresql`, driver `postgresql+psycopg`.
+- Host DB: `ep-aged-thunder-ba5bz2vz.c-8.eu-central-1.aws.neon.tech`.
+- Nome DB: `scenthunter_offerfirst`.
+- `POSTGRES_REQUIRED=1`; URL catalog configurata; URL generale non configurata.
+- `STORE_DB_PATH` non impostato.
+- I due percorsi SQLite controllati non esistono: `/data/catalog/catalog.sqlite3` e `/data/store_catalog.sqlite3`.
+
+### 12.3 Confronto e limiti
+
+**Confermato:** API e Worker sono configurati per usare lo stesso endpoint PostgreSQL Neon e lo stesso database `scenthunter_offerfirst`. Entrambi richiedono PostgreSQL e nessuno dei due mostra i file SQLite controllati. Questo controllo legge configurazione e presenza file; non esegue una query SQL e non prova autenticazione, raggiungibilità o integrità dei dati nel database.
+
+**Nota sullo stato macchina:** nei log storici della macchina Worker compare un'uscita con `exit_code=1` il 2026-11-27 05:08:03 UTC, seguita da restart e stato `started` alle 05:08:04 UTC. Al controllo del 2026-11-29 la macchina risulta `started` e HostStatus `ok`. Il run non ha esaminato i log applicativi correnti né certificato la salute funzionale del loop worker; questo evento storico va tenuto presente e approfondito con log applicativi read-only se necessario.
+
+**Nessuna prova di backup DB:** questi run non eseguono dump, snapshot o restore. La verifica indipendente di backup e ripristino PostgreSQL resta un gate aperto e non viene considerata completata.
