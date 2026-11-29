@@ -6,10 +6,14 @@ from uuid import uuid4
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.models import Base, Store, IngestionRun
+from app.models import Base, Store, IngestionRun, DiscoveryRun, ExtractionRun, StoreProduct
 from app.repositories.ingestion_runs import (
+    finish_discovery_run,
+    finish_extraction_run,
     finish_ingestion_run,
     record_ingestion_progress,
+    start_discovery_run,
+    start_extraction_run,
     start_ingestion_run,
 )
 
@@ -92,6 +96,88 @@ class IngestionRunLifecycleTests(unittest.TestCase):
         self.assertEqual(len(row.errors), 100)
         self.assertEqual(row.errors[0], "error-5")
         self.assertEqual(row.errors[-1], "error-104")
+
+
+    def test_discovery_run_records_page_counts_and_parent_ingestion(self):
+        ingestion_id = start_ingestion_run(self.session, store_id=self.store.id)
+        discovery_id = start_discovery_run(
+            self.session, store_id=self.store.id,
+            ingestion_run_id=ingestion_id, discovery_method="fixture_connector",
+        )
+        finish_discovery_run(
+            self.session, run_id=discovery_id, status="partial",
+            pages_scanned=1, products_seen=5, products_new=3,
+            products_existing=2, error="one enqueue failed",
+        )
+        row = self.session.get(DiscoveryRun, discovery_id)
+        self.assertEqual(row.ingestion_run_id, ingestion_id)
+        self.assertEqual(row.status, "partial")
+        self.assertEqual(row.pages_scanned, 1)
+        self.assertEqual(row.products_seen, 5)
+        self.assertEqual(row.products_new, 3)
+        self.assertEqual(row.products_existing, 2)
+        self.assertEqual(row.errors, ["one enqueue failed"])
+        self.assertIsNotNone(row.finished_at)
+
+    def test_discovery_run_rejects_parent_from_another_store(self):
+        other_store = Store(name="Other", slug="other", currency="EUR", status="active")
+        self.session.add(other_store)
+        self.session.flush()
+        parent_id = start_ingestion_run(self.session, store_id=other_store.id)
+        with self.assertRaisesRegex(ValueError, "does not belong to store"):
+            start_discovery_run(
+                self.session, store_id=self.store.id,
+                ingestion_run_id=parent_id, discovery_method="fixture",
+            )
+
+    def test_extraction_run_records_hash_and_bounded_fields(self):
+        product = StoreProduct(
+            store_id=self.store.id, external_product_id="SKU-1",
+            canonical_url="https://shop.example/product/1",
+        )
+        self.session.add(product)
+        self.session.flush()
+        parent_id = start_ingestion_run(self.session, store_id=self.store.id)
+        extraction_id = start_extraction_run(
+            self.session, store_id=self.store.id, ingestion_run_id=parent_id,
+            store_product_id=product.id, requested_url=product.canonical_url,
+            parser_version="fixture-v1",
+        )
+        digest = "a" * 64
+        finish_extraction_run(
+            self.session, run_id=extraction_id, status="completed",
+            http_status=200, response_sha256=digest,
+            extracted_fields={"title": "Example", "size_ml": 100},
+        )
+        row = self.session.get(ExtractionRun, extraction_id)
+        self.assertEqual(row.status, "completed")
+        self.assertEqual(row.http_status, 200)
+        self.assertEqual(row.response_sha256, digest)
+        self.assertEqual(row.parser_version, "fixture-v1")
+        self.assertEqual(row.extracted_fields, {"title": "Example", "size_ml": 100})
+        self.assertIsNotNone(row.finished_at)
+
+    def test_extraction_run_rejects_non_http_locator_and_foreign_store_product(self):
+        with self.assertRaisesRegex(ValueError, "absolute HTTP"):
+            start_extraction_run(
+                self.session, store_id=self.store.id, requested_url="SKU-1",
+            )
+        other_store = Store(
+            name="Other", slug="other-store", currency="EUR", status="active",
+        )
+        self.session.add(other_store)
+        self.session.flush()
+        product = StoreProduct(
+            store_id=other_store.id, external_product_id="OTHER-1",
+            canonical_url="https://other.example/product/1",
+        )
+        self.session.add(product)
+        self.session.flush()
+        with self.assertRaisesRegex(ValueError, "does not belong to store"):
+            start_extraction_run(
+                self.session, store_id=self.store.id,
+                requested_url=product.canonical_url, store_product_id=product.id,
+            )
 
 
 if __name__ == "__main__":
