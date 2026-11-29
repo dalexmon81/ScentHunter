@@ -99,12 +99,12 @@ def _gtin_metadata_conflicts(session: Session, variant: ProductVariant, record: 
     )
     conflicts: list[str] = []
     if identity.brand and identity.brand != normalize_brand(brand.name):
-        if brand.id not in _brand_ids_for_alias(session, str(brand_value)):
+        if _brand_ids_for_alias(session, str(brand_value)) != {brand.id}:
             conflicts.append("brand")
     if identity.fragrance and identity.fragrance != normalize_fragrance_name(fragrance.name):
-        if fragrance.id not in _fragrance_ids_for_alias(
+        if _fragrance_ids_for_alias(
             session, brand_ids={brand.id}, fragrance_value=str(fragrance_value or ""),
-        ):
+        ) != {fragrance.id}:
             conflicts.append("fragrance")
     canonical_concentration = extract_concentration(variant.concentration)
     if identity.concentration and identity.concentration != canonical_concentration:
