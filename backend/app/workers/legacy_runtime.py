@@ -164,7 +164,7 @@ def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
                 session, run_id=run_id, error=f"{type(exc).__name__}:{exc}"
             )
             finish_discovery_run(
-                session, run_id=discovery_run_id, status="failed",
+                session, run_id=discovery_run_id, status="failed", pages_scanned=0,
                 error=f"{type(exc).__name__}:{exc}",
             )
             finish_ingestion_run(session, run_id=run_id, status="failed")
