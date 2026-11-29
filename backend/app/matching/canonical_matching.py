@@ -85,8 +85,11 @@ def _gtin_metadata_conflicts(session: Session, variant: ProductVariant, record: 
         is_refill=record.get("is_refill"),
         is_gift_set=record.get("is_gift_set"),
         is_mini=record.get("is_mini"),
+        market=record.get("market") or record.get("country"),
     )
     conflicts: list[str] = []
+    if identity.is_multi_pack is True:
+        conflicts.append("multi_pack_requires_distinct_variant")
     if identity.brand and identity.brand != normalize_brand(brand.name):
         if _brand_ids_for_alias(session, str(brand_value)) != {brand.id}:
             conflicts.append("brand")
