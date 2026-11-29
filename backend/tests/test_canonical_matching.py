@@ -353,7 +353,7 @@ class CanonicalMatchingTests(unittest.TestCase):
             },
         )
         self.assertIsNone(result.match)
-        self.assertEqual(result.reason, "brand_alias_not_found")
+        self.assertEqual(result.reason, "no_canonical_variant_match")
 
     def test_ambiguous_brand_alias_is_rejected(self):
         other_brand = Brand(
