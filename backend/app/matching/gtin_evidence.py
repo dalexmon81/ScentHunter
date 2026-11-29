@@ -84,6 +84,12 @@ def record_gtin_observation(
             "source_value": parsed.source_value,
             "validation": parsed.reason,
             "retailer_product_id": retailer_product_id,
+            "observations": [{
+                "source": source_name,
+                "market": market_code,
+                "source_value": parsed.source_value,
+                "retailer_product_id": retailer_product_id,
+            }],
         },
     )
     session.add(row)
