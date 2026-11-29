@@ -6,7 +6,7 @@ from uuid import uuid4
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.models import Base, Brand, Fragrance, Offer, PriceHistory, ProductVariant, Store
+from app.models import Base, Brand, Fragrance, Offer, PriceHistory, ProductVariant, ProductVariantGtin, Store, StoreProduct
 from decimal import Decimal
 from app.offers.persistence import promote_offer, record_match, stage_raw_offer
 from app.matching.canonical_matching import _gtin, resolve_canonical_variant
@@ -129,6 +129,13 @@ class CanonicalMatchingTests(unittest.TestCase):
             self.session.query(PriceHistory).filter_by(offer_id=first_offer_id).count(),
             2,
         )
+        offer = self.session.get(Offer, first_offer_id)
+        raw = self.session.get(__import__("app.models", fromlist=["IngestionRaw"]).IngestionRaw, second_raw_id)
+        self.assertIsNotNone(offer.store_product_id)
+        self.assertEqual(offer.store_product_id, raw.store_product_id)
+        store_product = self.session.get(StoreProduct, offer.store_product_id)
+        self.assertEqual(store_product.product_variant_id, self.variant.id)
+        self.assertEqual(store_product.external_product_id, "REDELIVERED-1")
 
     def test_valid_gtin_accepts_standard_spacing_and_hyphen_formatting(self):
         self.variant.gtin = "3348901486392"
@@ -191,6 +198,75 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertIsNone(result.match)
         self.assertIn("concentration", result.reason)
         self.assertIn("size_ml", result.reason)
+
+    def test_verified_gtin_evidence_table_participates_in_canonical_matching(self):
+        self.variant.gtin = None
+        self.session.add(ProductVariantGtin(
+            product_variant_id=self.variant.id,
+            gtin="3348901486392",
+            normalized_gtin="3348901486392",
+            source="reviewed_test_fixture",
+            verification_status="verified",
+        ))
+        self.session.commit()
+
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="GTIN-EVIDENCE-1",
+            record={"gtin": "3348901486392"},
+        )
+        self.assertIsNotNone(result.match)
+        self.assertEqual(result.match.product_variant_id, self.variant.id)
+        self.assertEqual(result.match.method, "gtin_exact")
+
+    def test_store_product_identity_reuses_canonical_association_without_offer(self):
+        retailer_product = StoreProduct(
+            store_id=self.store.id,
+            external_product_id="RETAILER-PRODUCT-1",
+            product_variant_id=self.variant.id,
+            status="active",
+        )
+        self.session.add(retailer_product)
+        self.session.commit()
+
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id,
+            external_product_id="RETAILER-PRODUCT-1", record={},
+        )
+        self.assertIsNotNone(result.match)
+        self.assertEqual(result.match.product_variant_id, self.variant.id)
+        self.assertEqual(result.match.method, "store_external_id")
+
+    def test_stage_match_and_promotion_link_one_stable_store_product(self):
+        raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={
+                "product_url": "https://notino.fr/p/stable-1",
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "source_updated_at": "2026-11-24T04:00:00+00:00",
+            },
+            external_product_id="  STABLE-1  ",
+        )
+        raw = self.session.get(__import__("app.models", fromlist=["IngestionRaw"]).IngestionRaw, raw_id)
+        self.assertEqual(raw.external_product_id, "STABLE-1")
+        self.assertIsNotNone(raw.store_product_id)
+        store_product = self.session.get(StoreProduct, raw.store_product_id)
+        self.assertEqual(store_product.canonical_url, "https://notino.fr/p/stable-1")
+        self.assertEqual(store_product.raw_title, "Dior Sauvage Eau de Parfum 100 ml")
+
+        record_match(
+            self.session, ingestion_raw_id=raw_id,
+            product_variant_id=self.variant.id, method="deterministic_variant",
+        )
+        offer_id = promote_offer(
+            self.session, ingestion_raw_id=raw_id, price=Decimal("89.90"),
+            currency="EUR", url="https://notino.fr/p/stable-1",
+            availability="in_stock", source="fixture",
+        )
+        offer = self.session.get(Offer, offer_id)
+        store_product = self.session.get(StoreProduct, raw.store_product_id)
+        self.assertEqual(offer.store_product_id, store_product.id)
+        self.assertEqual(store_product.product_variant_id, self.variant.id)
+        self.assertEqual(store_product.status, "active")
 
     def test_known_store_external_id_reuses_existing_canonical_association(self):
         offer = Offer(
