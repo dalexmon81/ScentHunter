@@ -12,7 +12,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.catalog.normalization import normalize_retailer_product_id\nfrom app.connectors.base import StoreConnector
+from app.catalog.normalization import normalize_retailer_product_id
+from app.connectors.base import StoreConnector
 from app.models import IngestionRaw, Store
 from app.matching.canonical_matching import resolve_canonical_variant
 from app.offers.persistence import (
