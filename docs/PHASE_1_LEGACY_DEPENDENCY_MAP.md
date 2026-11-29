@@ -175,13 +175,16 @@ CI evidence:
 - Audit code and tests are in `backend/scripts/audit_python_import_graph.py` and `backend/tests/test_import_graph_audit.py`.
 - The audit now reports strongly connected components and missing relative import targets. A cycle is a static dependency warning, not proof of a runtime crash.
 
-### Current validation status on the refreshed PR head
+### Final validation status on the Phase 1 PR code
 
-- Static import graph audit: passed.
-- Next Engine shadow integration: passed, including read-only catalog smoke/preflight.
-- Hydration queue and search regressions: passed.
-- Deloox offline completion checks: passed.
-- Backend parser regression: still running at the time of this update; live CJ feed checks were skipped by workflow conditions and are not counted as passed.
-- Bplatz isolated tests and PostgreSQL compatibility tests: still running at the time of this update. PostgreSQL compatibility uses a disposable CI database; it is not Neon and does not authorize production database changes.
+- Static import graph audit: passed — run `46226626896`.
+- Next Engine shadow integration, including read-only catalog smoke/preflight: passed — run `46226626900`.
+- Hydration queue and search regressions: passed — run `46226626948`.
+- Deloox offline completion checks: passed — run `46226536766`.
+- Bplatz Phase 2 isolated worker wiring tests using disposable SQLite: passed — run `46226626941`.
+- PostgreSQL schema and engine compatibility using disposable CI PostgreSQL: passed — run `46226626915`.
+- Backend parser regression: passed — run `46226536800`. Catalog hydration, Notino feed/staging seed, public Notino fallback smoke (read-only) and Notino persistence profiling passed.
 
-No production deployment, production database mutation, secret change, Fly machine restart or Neon operation was performed.
+Live PerfumeMarket, ParfumCity, Easycosmetic, Orioudh and CJ feed checks were skipped by workflow conditions; they are not counted as live retailer acceptance. The skipped live checks do not block the structural Phase 1 mapping because no retailer parser was replaced or removed in this phase. They remain part of later retailer-specific acceptance before any source retirement.
+
+PostgreSQL compatibility used a disposable CI database. It is not Neon and does not authorize production database changes. No production deployment, production database mutation, secret change, Fly machine restart or Neon operation was performed.
