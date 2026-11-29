@@ -1,6 +1,14 @@
 name: Celery worker runtime smoke
 
 on:
+  push:
+    branches:
+      - phase5-redis-worker-smoke-20261129
+    paths:
+      - "backend/app/workers/**"
+      - "backend/tests/test_catalog_worker_queue.py"
+      - ".github/workflows/celery-worker-runtime.yml"
+      - "backend/requirements.txt"
   pull_request:
     paths:
       - "backend/app/workers/**"
