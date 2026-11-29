@@ -43,16 +43,16 @@ class ImportGraphAuditTests(unittest.TestCase):
     def test_reports_static_import_cycles(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "alpha.py").write_text("import beta\\n", encoding="utf-8")
-            (root / "beta.py").write_text("from alpha import VALUE\\n", encoding="utf-8")
+            (root / "alpha.py").write_text("import beta\n", encoding="utf-8")
+            (root / "beta.py").write_text("from alpha import VALUE\n", encoding="utf-8")
             graph = build_import_graph(root)
         self.assertEqual(graph["import_cycles"], [["alpha", "beta"]])
 
     def test_does_not_report_acyclic_imports_as_cycles(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "alpha.py").write_text("VALUE = 1\\n", encoding="utf-8")
-            (root / "beta.py").write_text("import alpha\\n", encoding="utf-8")
+            (root / "alpha.py").write_text("VALUE = 1\n", encoding="utf-8")
+            (root / "beta.py").write_text("import alpha\n", encoding="utf-8")
             graph = build_import_graph(root)
         self.assertEqual(graph["import_cycles"], [])
 
