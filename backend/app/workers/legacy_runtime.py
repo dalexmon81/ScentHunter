@@ -88,12 +88,16 @@ def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
         discovery_partial = discovery_status != "success" or not discovery_verified
         with notino_runtime._sessions()() as session, session.begin():
             if discovery_partial:
-                record_connector_failure(
-                    session,
-                    store_id=store_id,
-                    error="; ".join(discovery_errors) or
-                    f"{store.slug} discovery report was not fully verified",
-                )
+                # A partial result must not clear an existing failure streak.
+                # Count a connector-wide outage only when the report is
+                # unverified and yielded no usable product references.
+                if not discovery_verified and not products:
+                    record_connector_failure(
+                        session,
+                        store_id=store_id,
+                        error="; ".join(discovery_errors) or
+                        f"{store.slug} discovery report was not fully verified",
+                    )
             else:
                 record_connector_success(session, store_id=store_id)
 
