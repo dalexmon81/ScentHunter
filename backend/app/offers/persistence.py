@@ -11,6 +11,8 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.catalog.normalization import normalize_retailer_product_id
+
 from app.models import (
     Fragrance, IngestionRaw, LegacyProductIdMap, LegacyVariantIdMap,
     MatchAudit, Offer, PriceHistory, ProductVariant, Store, StoreProduct,
@@ -56,7 +58,7 @@ def ensure_store_product_identity(
     raw_payload: dict,
 ) -> StoreProduct | None:
     """Get or create the stable retailer identity without inventing an ID."""
-    external_id = str(external_product_id or "").strip()
+    external_id = normalize_retailer_product_id(external_product_id) or ""
     if not external_id:
         return None
 
@@ -120,9 +122,7 @@ def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
         raise TypeError("raw_payload must be a dict")
     if session.get(Store, store_id) is None:
         raise ValueError("unknown store_id")
-    normalized_external_id = (
-        str(external_product_id).strip() if external_product_id is not None else ""
-    ) or None
+    normalized_external_id = normalize_retailer_product_id(external_product_id)
     store_product = ensure_store_product_identity(
         session, store_id=store_id,
         external_product_id=normalized_external_id, raw_payload=raw_payload,
