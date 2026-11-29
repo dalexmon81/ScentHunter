@@ -170,6 +170,143 @@ class PostgreSQLMigrationContractTests(unittest.TestCase):
                 connection.execute(text("DELETE FROM brands WHERE id=:id"), {"id": brand_id})
                 connection.execute(text("DELETE FROM stores WHERE id=:id"), {"id": store_id})
 
+    def test_catalog_identity_migration_downgrade_preserves_legacy_rows(self):
+        """Exercise 0007 upgrade/backfill/downgrade in a disposable PostgreSQL schema."""
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+        from uuid import uuid4
+        from sqlalchemy.engine import make_url
+
+        raw_url = os.environ.get("SCENTHUNTER_CATALOG_DATABASE_URL", "")
+        schema = "phase2_down_" + uuid4().hex
+        public_engine = create_engine(raw_url, pool_pre_ping=True)
+        scoped_engine = None
+        try:
+            with public_engine.begin() as connection:
+                connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+
+            parsed = make_url(raw_url)
+            query = dict(parsed.query)
+            query["options"] = f"-csearch_path={schema}"
+            scoped_url = parsed.set(query=query)
+            scoped_engine = create_engine(scoped_url, pool_pre_ping=True)
+
+            env = dict(os.environ)
+            env["SCENTHUNTER_CATALOG_DATABASE_URL"] = scoped_url.render_as_string(
+                hide_password=False
+            )
+            env["SCENTHUNTER_CATALOG_REQUIRE_POSTGRESQL"] = "1"
+            backend_root = Path(__file__).resolve().parents[1]
+
+            def migrate(action: str, revision: str) -> None:
+                result = subprocess.run(
+                    [sys.executable, "-m", "alembic", action, revision],
+                    cwd=backend_root, env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(
+                    result.returncode, 0,
+                    f"alembic {action} {revision} failed:\n{result.stdout}\n{result.stderr}",
+                )
+
+            migrate("upgrade", "0006_postgres_ingestion_queue")
+
+            brand_id, fragrance_id, variant_id, store_id, raw_id, offer_id = [
+                uuid4() for _ in range(6)
+            ]
+            suffix = uuid4().hex
+            external_id = "legacy-backfill-" + suffix
+            with scoped_engine.begin() as connection:
+                connection.execute(text(
+                    "INSERT INTO brands (id,name,slug,normalized_name) "
+                    "VALUES (:id,'Legacy Brand',:slug,:slug)"
+                ), {"id": brand_id, "slug": "legacy-brand-" + suffix})
+                connection.execute(text(
+                    "INSERT INTO fragrances (id,brand_id,name,slug) "
+                    "VALUES (:id,:brand,'Legacy Fragrance',:slug)"
+                ), {"id": fragrance_id, "brand": brand_id, "slug": "legacy-fragrance-" + suffix})
+                connection.execute(text(
+                    "INSERT INTO product_variants (id,fragrance_id,canonical_key) "
+                    "VALUES (:id,:fragrance,:key)"
+                ), {"id": variant_id, "fragrance": fragrance_id, "key": "legacy-variant-" + suffix})
+                connection.execute(text(
+                    "INSERT INTO stores (id,name,slug,domain,country,currency,status) "
+                    "VALUES (:id,'Legacy Store',:slug,'legacy.example','DE','EUR','active')"
+                ), {"id": store_id, "slug": "legacy-store-" + suffix})
+                connection.execute(text(
+                    "INSERT INTO ingestion_raw "
+                    "(id,store_id,raw_payload,external_product_id,status,product_variant_id) "
+                    "VALUES (:id,:store,CAST(:payload AS json),:external,'matched',:variant)"
+                ), {
+                    "id": raw_id, "store": store_id,
+                    "payload": json.dumps({
+                        "product_url": "https://legacy.example/product/1",
+                        "title": "Legacy Fragrance Eau de Parfum 100 ml",
+                    }),
+                    "external": external_id, "variant": variant_id,
+                })
+                connection.execute(text(
+                    "INSERT INTO offers "
+                    "(id,store_id,product_variant_id,external_product_id,ingestion_raw_id,"
+                    "url,price,currency,availability,source,status) "
+                    "VALUES (:id,:store,:variant,:external,:raw,"
+                    "'https://legacy.example/product/1',19.90,'EUR',"
+                    "'in_stock','legacy-fixture','active')"
+                ), {
+                    "id": offer_id, "store": store_id, "variant": variant_id,
+                    "external": external_id, "raw": raw_id,
+                })
+
+            migrate("upgrade", "0007_catalog_identity")
+            with scoped_engine.connect() as connection:
+                identity = connection.execute(text(
+                    "SELECT id,product_variant_id,status FROM store_products "
+                    "WHERE store_id=:store AND external_product_id=:external"
+                ), {"store": store_id, "external": external_id}).one()
+                self.assertEqual(identity.product_variant_id, variant_id)
+                self.assertEqual(identity.status, "active")
+                linked_ids = connection.execute(text(
+                    "SELECT r.store_product_id,o.store_product_id "
+                    "FROM ingestion_raw r JOIN offers o ON o.ingestion_raw_id=r.id "
+                    "WHERE r.id=:raw"
+                ), {"raw": raw_id}).one()
+                self.assertEqual(linked_ids[0], identity.id)
+                self.assertEqual(linked_ids[1], identity.id)
+
+            migrate("downgrade", "0006_postgres_ingestion_queue")
+            with scoped_engine.connect() as connection:
+                tables = set(inspect(connection).get_table_names())
+                self.assertNotIn("store_products", tables)
+                self.assertNotIn("brand_aliases", tables)
+                self.assertNotIn("fragrance_aliases", tables)
+                self.assertNotIn("product_variant_aliases", tables)
+                self.assertNotIn("product_variant_gtins", tables)
+                self.assertNotIn("discovery_runs", tables)
+                self.assertNotIn("extraction_runs", tables)
+                offer_columns = {column["name"] for column in inspect(connection).get_columns("offers")}
+                raw_columns = {column["name"] for column in inspect(connection).get_columns("ingestion_raw")}
+                self.assertNotIn("store_product_id", offer_columns)
+                self.assertNotIn("store_product_id", raw_columns)
+                self.assertEqual(
+                    connection.execute(text("SELECT count(*) FROM offers WHERE id=:id"), {"id": offer_id}).scalar_one(),
+                    1,
+                )
+                self.assertEqual(
+                    connection.execute(text("SELECT count(*) FROM ingestion_raw WHERE id=:id"), {"id": raw_id}).scalar_one(),
+                    1,
+                )
+                self.assertEqual(
+                    connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one(),
+                    "0006_postgres_ingestion_queue",
+                )
+        finally:
+            if scoped_engine is not None:
+                scoped_engine.dispose()
+            with public_engine.begin() as connection:
+                connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+            public_engine.dispose()
+
     def test_queue_cutover_claim_skips_legacy_backlog_without_mutating_it(self):
         from datetime import datetime, timedelta, timezone
         from uuid import uuid4
