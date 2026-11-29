@@ -77,8 +77,25 @@ def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
             cursor=str(cursor) if cursor is not None else None,
             limit=limit,
         ))
+        discovery_status = str(
+            getattr(connector, "discovery_status", "success") or "success"
+        ).lower()
+        discovery_verified = getattr(connector, "discovery_verified", True) is not False
+        discovery_errors = [
+            str(item) for item in (getattr(connector, "discovery_errors", ()) or ())
+            if str(item).strip()
+        ]
+        discovery_partial = discovery_status != "success" or not discovery_verified
         with notino_runtime._sessions()() as session, session.begin():
-            record_connector_success(session, store_id=store_id)
+            if discovery_partial:
+                record_connector_failure(
+                    session,
+                    store_id=store_id,
+                    error="; ".join(discovery_errors) or
+                    f"{store.slug} discovery report was not fully verified",
+                )
+            else:
+                record_connector_success(session, store_id=store_id)
 
         # Do not pre-filter discoveries with a retailer-specific matcher.
         # All references proceed to the shared canonical matching/publication gate.
@@ -89,7 +106,11 @@ def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
         )
         queued = dispatch.fetch_jobs_queued
         next_cursor = dispatch.next_cursor
-        errors = list(dispatch.errors)
+        # Keep valid products from partial reports, but never close the run
+        # as completed when the retailer parser reported incomplete coverage.
+        errors = discovery_errors + list(dispatch.errors)
+        if discovery_partial and not errors:
+            errors.append(f"{store.slug} discovery report was not fully verified")
 
         with notino_runtime._sessions()() as session, session.begin():
             record_ingestion_progress(
