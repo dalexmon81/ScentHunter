@@ -120,3 +120,57 @@ I workflow Bplatz isolato, compatibilità PostgreSQL usa-database-disposable e p
 **Non autorizzato:** merge della PR, deploy Fly, riavvio, modifica di segreti, migrazioni, seed, cutover o modifiche PostgreSQL.
 
 **Neon resta l'unico gate infrastrutturale sospeso per le attività successive.** La presenza del worker Offer Engine incompleto è una condizione legacy già classificata e non un'azione da risolvere con Neon; non viene nascosta né attivata.
+
+
+## Inventario diagnostica e parser — dettaglio verificato
+
+### Diagnostica e debug fuori dal runtime
+
+- `tools/diagnostics/`: 24 script Python più README.
+  - Trace/runtime: `diagnose_two_scrapers.py`, `diagnose_sabina_runtime.py`, `diagnose_easycosmetic_trace.py`.
+  - Deloox: `diagnose_deloox_scraper.py`, `diagnose_deloox_frontier_path.py`, `verify_deloox_discovery_patch.py`.
+  - Sabina: `diagnose_sabina_search.py`, `diagnose_sabina_search_stream.py`, `diagnose_sabina_legacy_crawl.py`, `diagnose_sabina_real_seeds.py`, `diagnose_sabina_legacy_sparam.py`, `diagnose_sabina_variants_readonly.py`, `diagnose_sabina_catalog_variants_read_only.py`, `diagnose_sabina_variant_queue_read_only.py`, `diagnose_sabina_refresh_parser_read_only.py`, `diagnose_sabina_variant_runtime_read_only.py`, `diagnose_sabina_persistence_path_read_only.py`, `diagnose_sabina_variant_callpath_read_only.py`.
+  - Easycosmetic: `diagnose_easycosmetic_variants_readonly.py`, `diagnose_easycosmetic_variant_discovery.py`, `diagnose_easycosmetic_de_variants_readonly.py`, `diagnose_easycosmetic_refresh_handoff.py`.
+  - Parfumzentrum: `diagnose_parfumzentrum_hawas_gap.py`.
+  - Recovery: `recover_stale_parser_errors.py`.
+- `tools/debug/`: `debug_deloox.py`, `debug_sabina.py`, più README.
+- Questi file sono strumenti manuali/operativi, non servizi da importare nel runtime PostgreSQL. Non sono stati cancellati né spostati.
+- Il vecchio `backend/main.py` aggiunge esplicitamente `tools/diagnostics` a `sys.path` e prova a montare i router diagnostici in un unico blocco `try/except`. La nuova API di produzione `postgres_main.py` non monta quei router: non considerarli endpoint del runtime attuale.
+
+### Parser e collegamenti dinamici
+
+- Il grafo AST contiene 13 moduli sotto `scrapers`: 11 moduli implementativi e 2 `__init__.py`, appartenenti a 9 gruppi di rivenditori.
+- `app.connectors.legacy_scrapers` seleziona dinamicamente i parser tramite `SCRAPER_MODULES` e `importlib.import_module`; tali collegamenti non sono tutti visibili come normali import statici.
+- Notino usa un adattatore dedicato `app.connectors.notino_feed` che riutilizza `scrapers.notino.affiliate_feed`; non è una seconda copia del parser.
+- `backend/main.py` ha anche il caricamento dinamico `importlib.import_module(f"scrapers.{store}.scraper")` per il vecchio percorso di ricerca.
+
+### Verifica dei percorsi di compatibilità
+
+I sette shim `app.services.*` e `app.models.normalization` re-esportano le implementazioni canoniche. Il grafo mostra che alcuni sono usati ancora da test e che altri hanno consumatori runtime; per esempio:
+- il vecchio percorso di normalizzazione è richiamato da un test;
+- il vecchio matching service è richiamato da un test;
+- gli shim di ingestion/persistence, refresh e health sono ancora usati dai test e re-esportati verso il nuovo dominio;
+- `app.services.bplatz_phase2_adapter` non ha importatori locali nel grafo attuale, ma resta uno shim economico da conservare fino alla verifica dei consumatori esterni.
+La presenza di un percorso di compatibilità non significa che la logica sia duplicata. Non rimuovere gli shim in questa fase.
+
+## Validazione CI aggiornata sul codice della PR
+
+Il controllo del codice della PR ha completato con successo:
+- Phase 1 Python import graph audit — run `46226626896`.
+- Next Engine Shadow Integration — run `46226626900`.
+- Hydration Regression Tests — run `46226626948`.
+- Bplatz Phase 2 worker wiring isolated tests, disposable SQLite — run `46226626941`.
+- Phase 2 PostgreSQL compatibility su database CI usa-e-getta — run `46226626915`.
+- Deloox offline completion checks — run `46226536766`.
+- Backend parser regression — run `46226536800`, job `parser-regression`, conclusione success.
+
+Nel workflow parser:
+- test catalog hydration: pass;
+- Notino feed e staging catalog seed regression: pass;
+- Notino public fallback smoke read-only: pass;
+- Notino persistence profiling test: pass;
+- verifiche live PerfumeMarket, ParfumCity, Easycosmetic e Orioudh: skipped per condizioni del workflow;
+- i due controlli live CJ feed: skipped.
+I controlli skipped non sono considerati prove di accettazione live dei rivenditori.
+
+Questi risultati non provano la connettività Neon o il funzionamento del DB di produzione: il test PostgreSQL usa un database isolato CI. Nessun deploy o test con scrittura sul database di produzione è stato eseguito.
