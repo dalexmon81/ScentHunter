@@ -81,20 +81,22 @@ class NormalizationTests(unittest.TestCase):
 
     def test_concentration_aliases_cover_six_markets_without_guessing(self):
         cases = {
-            "Eau de Parfum": "edp",
-            "Eau de Toilette": "edt",
-            "Eau de Cologne": "edc",
-            "Extrait de Parfum": "extrait",
-            "Estratto di profumo": "extrait",
-            "Acqua di profumo": "edp",
-            "Acqua di toilette": "edt",
-            "Acqua di colonia": "edc",
-            "Eau Fraîche": "eau_fraiche",
-            "Dior Sauvage Parfum 60 ml": "parfum",
+            "Eau de Parfum": ("edp", None),
+            "Eau de Toilette": ("edt", None),
+            "Eau de Cologne": ("edc", None),
+            "Extrait de Parfum": ("extrait", None),
+            "Estratto di profumo": ("extrait", "IT"),
+            "Acqua di profumo": ("edp", "IT"),
+            "Acqua di toilette": ("edt", "IT"),
+            "Acqua di colonia": ("edc", "IT"),
+            "Parfum Extrakt": ("extrait", "DE"),
+            "Parfum Extract": ("extrait", "NL"),
+            "Eau Fraîche": ("eau_fraiche", "FR"),
+            "Dior Sauvage Parfum 60 ml": ("parfum", None),
         }
-        for source, expected in cases.items():
-            with self.subTest(source=source):
-                self.assertEqual(extract_concentration(source), expected)
+        for source, (expected, market) in cases.items():
+            with self.subTest(source=source, market=market):
+                self.assertEqual(extract_concentration(source, market=market), expected)
         self.assertIsNone(extract_concentration("Parfum d'Empire"))
         self.assertIsNone(extract_concentration("Sauvage Intense"))
 
