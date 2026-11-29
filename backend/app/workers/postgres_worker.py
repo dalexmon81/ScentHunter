@@ -134,7 +134,7 @@ def process_next_job(worker_id: str, session_factory=None) -> str:
 
         status = fail_or_retry(
             str(job["id"]), int(job["attempts"]),
-            f"{type(exc).__name__}: {exc}\\n{traceback.format_exc()}",
+            f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}",
             retryable=not isinstance(exc, (ValueError, TypeError, LookupError)),
             retry_after_seconds=retry_after_seconds,
             cooldown_store_id=cooldown_store_id,
