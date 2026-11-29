@@ -12,7 +12,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.connectors.base import StoreConnector
+from app.catalog.normalization import normalize_retailer_product_id\nfrom app.connectors.base import StoreConnector
 from app.models import IngestionRaw, Store
 from app.matching.canonical_matching import resolve_canonical_variant
 from app.offers.persistence import (
@@ -43,10 +43,13 @@ def persist_connector_record(
     if not isinstance(raw_record, dict):
         raise TypeError("raw_record must be a dict")
 
-    external_id = (
+    external_id = normalize_retailer_product_id(
         raw_record.get("external_product_id")
+        or raw_record.get("retailer_product_id")
         or raw_record.get("sku")
-        or raw_record.get("gtin")
+        or raw_record.get("product_id")
+        or raw_record.get("productId")
+        or raw_record.get("id")
     )
     raw_payload = dict(raw_record)
     raw_payload["currency_explicit"] = bool(raw_record.get("currency_explicit", False))
@@ -55,7 +58,7 @@ def persist_connector_record(
     raw_payload["connector_store_key"] = connector.store_key
     raw_id = stage_raw_offer(
         session, store_id=store_id, raw_payload=raw_payload,
-        external_product_id=str(external_id) if external_id else None,
+        external_product_id=external_id,
     )
 
     source_store = session.get(Store, store_id)
