@@ -13,7 +13,9 @@ from app.catalog.normalization import (
     normalize_brand,
     normalize_fragrance_name,
     normalize_gtin,
+    normalize_retailer_product_id,
     normalize_text,
+    parse_gtin,
 )
 
 
@@ -75,6 +77,77 @@ class NormalizationTests(unittest.TestCase):
         from app.catalog.normalization import build_identity as catalog_build_identity
         self.assertIs(legacy_build_identity, catalog_build_identity)
 
+
+
+    def test_concentration_aliases_cover_six_markets_without_guessing(self):
+        cases = {
+            "Eau de Parfum": "edp",
+            "Eau de Toilette": "edt",
+            "Eau de Cologne": "edc",
+            "Extrait de Parfum": "extrait",
+            "Estratto di profumo": "extrait",
+            "Acqua di profumo": "edp",
+            "Acqua di toilette": "edt",
+            "Acqua di colonia": "edc",
+            "Eau Fraîche": "eau_fraiche",
+            "Dior Sauvage Parfum 60 ml": "parfum",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(extract_concentration(source), expected)
+        self.assertIsNone(extract_concentration("Parfum d'Empire"))
+        self.assertIsNone(extract_concentration("Sauvage Intense"))
+
+    def test_fragrance_names_keep_eau_and_parfum_brand_phrases(self):
+        self.assertEqual(normalize_fragrance_name("L'Eau d'Issey Eau de Toilette 100ml"), "l eau d issey")
+        self.assertEqual(normalize_fragrance_name("Parfum d'Empire Ambre Russe"), "parfum d empire ambre russe")
+        self.assertEqual(normalize_fragrance_name("No. 5 EDP 50ml"), "no 5")
+
+    def test_metric_size_units_are_converted_only_when_exact(self):
+        self.assertEqual(extract_size_from_text("Sauvage 100ml"), 100)
+        self.assertEqual(extract_size_from_text("Sauvage 10 cl"), 100)
+        self.assertEqual(extract_size_from_text("Sauvage 0.1 L"), 100)
+        self.assertIsNone(extract_size_from_text("Sauvage 3.4 fl oz"))
+        self.assertIsNone(extract_size_from_text("Sauvage 50 ml + 50 ml"))
+
+    def test_multipacks_are_not_collapsed_into_single_bottle_sizes(self):
+        flags = extract_format_flags("Dior Sauvage 2 x 50 ml gift set")
+        self.assertTrue(flags["is_multi_pack"])
+        self.assertTrue(flags["is_gift_set"])
+        identity = build_identity(
+            brand="Dior", fragrance_name="Sauvage",
+            title="Dior Sauvage EDP 2x50ml",
+        )
+        self.assertIsNone(identity.size_ml)
+        self.assertTrue(identity.is_multi_pack)
+        self.assertIn("multi_pack", identity.canonical_key)
+
+    def test_canonical_key_is_versioned_and_unknowns_remain_explicit(self):
+        identity = build_identity(
+            brand="Christian Dior", fragrance_name="Sauvage",
+            title="Sauvage Eau de Parfum 100 ml",
+        )
+        self.assertTrue(identity.canonical_key.startswith("v2|dior|sauvage|edp|100|"))
+        unknown = build_identity(brand="Dior", fragrance_name="Sauvage")
+        self.assertIn("|unknown|unknown|", unknown.canonical_key)
+
+    def test_gtin_parser_preserves_source_and_explains_invalid_values(self):
+        valid = parse_gtin("3 348901 368247")
+        self.assertTrue(valid.valid)
+        self.assertEqual(valid.source_value, "3 348901 368247")
+        self.assertEqual(valid.normalized_gtin, "3348901368247")
+        invalid = parse_gtin("3348901368248")
+        self.assertFalse(invalid.valid)
+        self.assertEqual(invalid.reason, "invalid_gtin_check_digit")
+
+    def test_retailer_ids_are_opaque_case_sensitive_and_not_gtins(self):
+        self.assertEqual(normalize_retailer_product_id("  AbC-001  "), "AbC-001")
+        self.assertEqual(normalize_retailer_product_id("000123"), "000123")
+        self.assertIsNone(normalize_retailer_product_id(True))
+        self.assertNotEqual(
+            normalize_retailer_product_id("000123"),
+            normalize_gtin("00000000000123"),
+        )
 
 if __name__ == "__main__":
     unittest.main()
