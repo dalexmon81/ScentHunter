@@ -311,14 +311,14 @@ def resolve_canonical_variant(
     if len(brand_ids) > 1:
         return CanonicalMatchResult(None, "ambiguous_brand_alias")
     if not brand_ids:
-        return CanonicalMatchResult(None, "brand_alias_not_found")
+        return CanonicalMatchResult(None, "no_canonical_variant_match")
     fragrance_ids = _fragrance_ids_for_alias(
         session, brand_ids=brand_ids, fragrance_value=str(fragrance_value),
     )
     if len(fragrance_ids) > 1:
         return CanonicalMatchResult(None, "ambiguous_fragrance_alias")
     if not fragrance_ids:
-        return CanonicalMatchResult(None, "fragrance_alias_not_found")
+        return CanonicalMatchResult(None, "no_canonical_variant_match")
     candidates = session.scalars(
         select(ProductVariant).where(
             ProductVariant.fragrance_id.in_(fragrance_ids)
