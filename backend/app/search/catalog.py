@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Brand, Fragrance, IngestionRaw, MatchAudit, Offer, ProductVariant, Store
 from app.connectors.notino_links import validated_cj_offer_url
+from app.pricing.offer_ranking import comparison_price, offer_ranking_key
 
 
 def _utc(value: datetime) -> datetime:
@@ -231,6 +232,14 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
             "variant_id": str(offer.product_variant_id),
             "captured_at": _utc(offer.captured_at).isoformat(),
             "shipping_cost": str(offer.shipping_cost) if offer.shipping_cost is not None else None,
+            "comparison_price": (
+                str(comparison_price(offer.price, offer.shipping_cost))
+                if comparison_price(offer.price, offer.shipping_cost) is not None else None
+            ),
+            "store_reliability_score": (
+                str(store.reliability_score) if store.reliability_score is not None else None
+            ),
+            "match_confidence": str(offer.confidence) if offer.confidence is not None else None,
         })
 
     # One public result represents one fragrance + concentration + packaging
@@ -300,8 +309,7 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
         group["offers"].sort(key=lambda item: (
             item.get("size_ml") is None,
             item.get("size_ml") or 0,
-            float(item["price"]),
-            item.get("store") or "",
+            offer_ranking_key(item),
         ))
         visible_results.append(group)
 
