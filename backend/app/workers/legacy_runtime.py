@@ -93,8 +93,8 @@ def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
             discovery_method=connector_key,
         )
 
-    connector = build_legacy_connector(connector_key)
     try:
+        connector = build_legacy_connector(connector_key)
         products = asyncio.run(connector.discover_products(
             cursor=str(cursor) if cursor is not None else None,
             limit=limit,
@@ -193,8 +193,8 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
                 parser_version=f"{connector_key}-connector-v1",
             )
 
-    connector = build_legacy_connector(connector_key)
     try:
+        connector = build_legacy_connector(connector_key)
         extracted = asyncio.run(extract_product_record(connector, external_id))
         record = extracted.raw_payload if extracted is not None else None
         if not isinstance(record, Mapping):
@@ -273,8 +273,8 @@ def handle_legacy_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
     with notino_runtime._sessions()() as session, session.begin():
         run_id = start_ingestion_run(session, store_id=store_id)
 
-    connector = build_legacy_connector(connector_key)
     try:
+        connector = build_legacy_connector(connector_key)
         observation = asyncio.run(extract_price_stock_observation(connector, external_id))
         raw_record = observation.get("raw_record")
         parsed = connector.parse_raw(raw_record if isinstance(raw_record, Mapping) else observation)
