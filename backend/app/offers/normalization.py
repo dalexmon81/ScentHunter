@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import urlparse
 
-from app.offers.contracts import RetailerOffer, decimal_or_none
+from app.catalog.normalization import normalize_retailer_product_id, parse_gtin\nfrom app.offers.contracts import RetailerOffer, decimal_or_none
 
 
 _NAME_FIELDS = ("raw_name", "name", "title", "product_name", "productName", "description")
@@ -19,7 +19,7 @@ _BRAND_FIELDS = ("brand_raw", "brand", "brand_name", "brandName", "manufacturer"
 _SIZE_FIELDS = ("size_ml", "sizeMl", "volume_ml", "volumeMl", "format_ml", "formatMl")
 _PRICE_FIELDS = ("price", "current_price", "currentPrice", "sale_price", "salePrice", "amount")
 _URL_FIELDS = ("product_url", "productUrl", "url", "link", "canonical_url")
-_ID_FIELDS = ("retailer_product_id", "product_id", "productId", "sku", "id", "ean", "gtin")
+_ID_FIELDS = ("retailer_product_id", "external_product_id", "product_id", "productId", "sku", "id")\n_GTIN_FIELDS = ("gtin", "ean", "barcode", "barcode_number")
 _AVAILABILITY_FIELDS = ("availability", "stock_status", "stockStatus", "in_stock", "inStock", "available")
 _IMAGE_FIELDS = ("retailer_image_url", "image_url", "imageUrl", "image", "image_link", "imageLink")
 _CURRENCY_FIELDS = ("currency", "currency_code", "currencyCode")
