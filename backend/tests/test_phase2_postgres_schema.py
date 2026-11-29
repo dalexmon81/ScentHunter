@@ -172,6 +172,7 @@ class PostgreSQLMigrationContractTests(unittest.TestCase):
 
     def test_catalog_identity_migration_downgrade_preserves_legacy_rows(self):
         """Exercise 0007 upgrade/backfill/downgrade in a disposable PostgreSQL schema."""
+        import json
         import os
         import subprocess
         import sys
