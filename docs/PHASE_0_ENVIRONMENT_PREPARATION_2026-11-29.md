@@ -489,6 +489,53 @@ Quindi:
 
 Questa sezione aggiorna e prevale sulle formulazioni precedenti che indicavano l'impatto API come non verificato. La diagnostica API è ora completata e ha confermato la stessa causa bloccante rilevata sul Worker.
 
-**Fase 0 NON è completata.** Il gate diagnostico API/Worker è stato chiuso con esito negativo sul runtime: entrambi i processi non riescono a usare il database a causa della quota Neon esaurita. Resta aperto il gate del backup PostgreSQL indipendente e del restore verificato su database isolato. Finché la quota blocca il database sorgente, questo gate non può essere certificato senza violare i vincoli di sicurezza.
+**Chiusura per ambito:** tutte le attività della Fase 0 non dipendenti da Neon sono completate e documentate. La diagnostica API/Worker è conclusa e ha identificato la causa bloccante; non resta alcuna attività diagnostica GitHub/Fly da eseguire in questa fase.
 
-La Fase 1 resta sospesa. Nessuna attività di migrazione o modifica applicativa deve essere avviata come se il database fosse disponibile.
+**Unica eccezione aperta: Neon.** Restano sospesi esclusivamente il controllo read-only di ripristino accesso/identità, il backup PostgreSQL indipendente e il restore verificato su database isolato. Queste attività riprenderanno soltanto quando la quota tornerà disponibile naturalmente, senza acquisti o upgrade.
+
+La Fase 0 è quindi chiusa per tutto l'ambito non-Neon, con una sola eccezione formalmente tracciata. Non significa che il database o i servizi applicativi siano attualmente operativi.
+
+
+## 16. Chiusura Fase 0 — tutte le attività non-Neon completate
+
+**Decisione di chiusura:** su richiesta dell'utente, la Fase 0 viene dichiarata chiusa per tutte le attività che non dipendono dall'accesso a Neon. Questa sezione è la decisione prevalente in caso di formulazioni storiche precedenti non più aggiornate.
+
+### Attività chiuse
+
+- Inventario repository, branch, PR e workflow.
+- Identificazione di `main` come base di riferimento e conservazione del punto di ripristino Git.
+- Conservazione dei file JSON legacy con verifica dei blob originali.
+- Revisione statica della configurazione Fly, API, Worker, database, queue, migrazioni Alembic e workflow ad alto impatto.
+- Verifica del workflow PostgreSQL CI isolato già completato con successo.
+- Verifica read-only delle macchine Fly API e Worker, della loro configurazione e dei rispettivi process group.
+- Raccolta e analisi dei log applicativi separati di Worker e API.
+- Conferma documentata della causa comune: Neon rifiuta connessioni per quota account/progetto superata.
+- Aggiornamento del rapporto con run ID, job ID, artifact e prove tecniche.
+- Definizione dei criteri di arresto e dei limiti operativi.
+
+Non restano attività di inventario, diagnostica GitHub Actions, revisione statica o raccolta dei log da completare nella Fase 0.
+
+### Unico ambito sospeso: Neon
+
+Restano aperti soltanto questi passaggi, subordinati al ripristino naturale della quota Neon:
+
+1. Verifica read-only di connettività e identità del database.
+2. Creazione di un backup PostgreSQL indipendente.
+3. Verifica checksum e leggibilità del dump.
+4. Restore su un database isolato e sacrificabile.
+5. Controllo di schema, revisione Alembic, conteggi, vincoli e price history.
+6. Verifica read-only del recupero funzionale API e Worker dopo il ripristino del database.
+
+Questi passaggi non vanno tentati finché Neon continua a rifiutare connessioni. Non acquistare crediti, non effettuare upgrade e non ripetere tentativi di connessione.
+
+### Stato ufficiale
+
+| Ambito | Stato |
+|---|---|
+| Fase 0 — attività non dipendenti da Neon | **CHIUSA** |
+| Neon — accesso e verifica identità | **SOSPESO** |
+| Neon — backup indipendente | **SOSPESO** |
+| Neon — restore isolato | **SOSPESO** |
+| Deploy, migrazioni, seed e cutover | **Non autorizzati** |
+
+**Esito ufficiale:** Fase 0 chiusa per tutte le attività non-Neon. L'unica eccezione residua è il blocco Neon, con backup e restore indipendente ancora da certificare. Questa chiusura amministrativa/tecnica dell'ambito non-Neon non certifica la disponibilità del database e non autorizza deploy, migrazioni, import o cutover.
