@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.db import make_engine
-from app.models import DiscoveryRun, ExtractionRun, Offer, Store, StoreProduct
+from app.models import ExtractionRun, Offer, Store, StoreProduct
 from app.connectors.base import ConnectorUnavailable
 from app.repositories.ingestion_runs import (
     finish_discovery_run,
@@ -181,7 +181,7 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
                 error=f"{type(exc).__name__}:{exc}",
             )
             finish_discovery_run(
-                session, run_id=discovery_run_id, status="failed",
+                session, run_id=discovery_run_id, status="failed", pages_scanned=0,
                 error=f"{type(exc).__name__}:{exc}",
             )
             finish_ingestion_run(session, run_id=run_id, status="failed")
