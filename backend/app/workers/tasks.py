@@ -42,6 +42,13 @@ def fetch_store_offers(self, payload: dict):
 def refresh_price_and_stock(self, payload: dict):
     return _execute("refresh", payload)
 
+@celery_app.task(name="app.workers.tasks.worker_health_probe")
+def worker_health_probe(probe: str):
+    """Broker-to-worker smoke probe; deliberately performs no catalog or network I/O."""
+    if not isinstance(probe, str) or not probe.strip():
+        raise ValueError("probe must be a non-empty string")
+    return {"ok": True, "probe": probe}
+
 # Bootstrap registration is local-only: no DB engine, feed download or Redis
 # connection is created until a task is actually executed.
 from app.workers.notino_runtime import register_notino_handlers
