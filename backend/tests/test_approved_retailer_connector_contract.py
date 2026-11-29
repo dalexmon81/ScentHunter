@@ -5,7 +5,6 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from app.connectors.base import STORE_SLUGS if False else ConnectorUnavailable
 from app.connectors.legacy_scrapers import (
     STORE_SLUGS,
     LegacyScraperConnector,
