@@ -1,0 +1,275 @@
+# Fase 0 — preparazione e sicurezza dell'ambiente
+
+**Data rilevazione:** 2026-11-29  
+**Repository:** \`dalexmon81/ScentHunter\`  
+**Branch di riferimento:** \`main\`  
+**Modalità:** inventario statico GitHub + controlli locali dell'ambiente.  
+**Vincolo:** nessun accesso a Neon; nessuna modifica a database o produzione; nessun workflow avviato; nessun deploy.
+
+## 1. Repository e punto di partenza
+
+- Repository esistente e non archiviato.
+- Branch predefinito: \`main\`.
+- HEAD rilevato: \`1847033aae08c9d2e50479a2e947e330a3088c20\`.
+- Data commit HEAD: 2026-11-28 07:13:24 UTC.
+- Messaggio HEAD: \`Keep Neon restore smoke manual-only\`.
+- Protezione branch \`main\`: attiva (\`protected=true\`).
+- Branch elencati dall'API: 164 (100 nella prima pagina, 64 nella seconda).
+- PR aperte rilevate: 26. Venticinque hanno base \`main\`; la PR #870 ha base \`fix/public-postgres-catalog-ingestion-2026-11-22\`.
+
+### Punto di ripristino codice
+
+Il branch \`backup/phase0-pre-migration-2026-11-28\` esiste e punta allo stesso commit HEAD di \`main\`:
+
+\`1847033aae08c9d2e50479a2e947e330a3088c20\`.
+
+È quindi un'istantanea Git completa del repository a quella revisione. Il branch di backup non risulta protetto: non cancellarlo, non riscriverlo e non usarlo per lo sviluppo.
+
+### Branch di sviluppo
+
+- Sorgente di verità: \`main\`.
+- Sviluppo ordinario: un branch dedicato creato da \`main\`, una modifica logica per branch, PR verso \`main\`.
+- Branch documentale di questa Fase 0: \`docs/phase0-environment-preparation-20261129\`.
+- Branch di lavoro separato già creato per la correzione SH-16: \`fix/legacy-partial-discovery-status-20261129\`. Non è un branch di backup e non va confuso con il branch documentale.
+- Non riprendere automaticamente branch storici o branch di PR come base: prima confrontare commit base, modifiche e stato della PR.
+
+### PR aperte rilevate
+
+#992, #990, #989, #988, #987, #986, #985, #984, #983, #936, #927, #926, #902, #870, #864, #863, #861, #838, #819, #817, #815, #808, #807, #806, #805, #801.
+
+Prima di intervenire su un'area coperta da una di queste PR, confrontare patch e branch per evitare duplicazioni o regressioni. Nessuna PR è stata chiusa, aggiornata o integrata durante questa Fase 0.
+
+## 2. Copie dei JSON legacy
+
+I due file sono stati preservati nel branch documentale sotto \`backups/phase0-2026-11-29/\`, riutilizzando i blob Git originali: non sono stati ricreati a partire da una copia parziale.
+
+| File originale | Percorso snapshot | Blob SHA originale | Dimensione |
+|---|---|---|---:|
+| \`backend/product_catalog.json\` | \`backups/phase0-2026-11-29/product_catalog.json\` | \`0f896c98f0bab7ea4b550e3c6ae1d95f47ae166f\` | 1,244,924 byte |
+| \`backend/family_registry.json\` | \`backups/phase0-2026-11-29/family_registry.json\` | \`36b811dca50955bc5f630c19545b3fac1d46bfb5\` | 23,653 byte |
+
+Gli stessi blob SHA sono presenti anche nel branch \`backup/phase0-pre-migration-2026-11-28\`. Il contenuto è quindi identico a quello di \`main\` al commit di riferimento. Non sono stati modificati i file legacy originali.
+
+## 3. Inventario GitHub Actions
+
+Sono presenti **63 file workflow** sotto \`.github/workflows/\`. L'inventario dei nomi è stato ricavato dall'albero Git; sono stati inoltre letti i workflow che hanno impatto diretto su deploy, migrazioni, database e restore.
+
+### Elenco completo dei 63 workflow
+
+- \`backend-parser-regression.yml\`
+- \`bplatz-fixture-capture.yml\`
+- \`bplatz-gtin-backfill-apply.yml\`
+- \`bplatz-liquid-brun-offline-tests.yml\`
+- \`bplatz-live-discovery-readonly.yml\`
+- \`bplatz-notino-gtin-crosscheck.yml\`
+- \`bplatz-persistence-integration.yml\`
+- \`bplatz-phase2-adapter-isolated.yml\`
+- \`bplatz-phase2-worker-wiring.yml\`
+- \`bplatz-size-regression.yml\`
+- \`bplatz-store-seed-isolated.yml\`
+- \`bplatz-user-observation.yml\`
+- \`catalog-first-normalization.yml\`
+- \`catalog-worker-queue.yml\`
+- \`controlled-legacy-sqlite-rollback.yml\`
+- \`controlled-parser-error-recovery.yml\`
+- \`deloox-be-offline-completion.yml\`
+- \`deloox-be-single-live-pilot.yml\`
+- \`fly-pilot-notino-ingestion.yml\`
+- \`fly-pilot.yml\`
+- \`fly-postgres-legacy-catalog-approved-apply.yml\`
+- \`fly-postgres-seed-readonly-diagnosis.yml\`
+- \`fly-runtime-code-audit.yml\`
+- \`fly-runtime-identity-audit.yml\`
+- \`fly.yml\`
+- \`hydration-regression.yml\`
+- \`live-next-engine-shadow.yml\`
+- \`neon-restore-readonly-smoke.yml\`
+- \`next-engine-shadow.yml\`
+- \`notino-canonical-discovery.yml\`
+- \`notino-catalog-diagnostics.yml\`
+- \`notino-cj-feed-diagnose.yml\`
+- \`notino-cj-feed-import.yml\`
+- \`notino-cj-production-feed-monitor.yml\`
+- \`orioudh-currency-evidence.yml\`
+- \`parfumcity-endpoint-diagnostic.yml\`
+- \`parfumcity-targeted-production-pilot.yml\`
+- \`perfumemarket-runtime-check.yml\`
+- \`phase-0-admin-operations.yml\`
+- \`phase-0-live-baseline.yml\`
+- \`phase-0-smoke-test.yml\`
+- \`phase-0-status-probe.yml\`
+- \`phase-0-summary-tests.yml\`
+- \`phase-0-worker-diagnostics.yml\`
+- \`phase-0-worker-log-diagnostics.yml\`
+- \`phase-0-worker-machine-history.yml\`
+- \`phase1-import-graph-audit.yml\`
+- \`phase2-catalog-seed-apply.yml\`
+- \`phase2-postgresql.yml\`
+- \`phase2-sql-verification.yml\`
+- \`phase5-readonly-staging-audit.yml\`
+- \`read-only-sql-verification.yml\`
+- \`retailer-connector-contract.yml\`
+- \`scenthunter-next-db-target-check.yml\`
+- \`scenthunter-offerfirst-postgres-dry-run.yml\`
+- \`scenthunter-offerfirst-postgres-import-apply.yml\`
+- \`scenthunter-postgres-precutover-backup.yml\`
+- \`scenthunter-postgres-runtime-cutover.yml\`
+- \`scenthunter-production-db-inventory.yml\`
+- \`scenthunter-readonly-fly-diagnostics.yml\`
+- \`test-next-engine.yml\`
+- \`verify-recovery-volume.yml\`
+- \`volume-recovery-fork.yml\`
+
+### Workflow con impatto operativo da trattare con cautela
+
+1. **\`fly.yml\`**: trigger automatico \`push\` su \`main\`. Il job esegue il deploy Fly; il file \`fly.toml\` contiene anche il comando di release Alembic. Un merge in \`main\` può quindi avviare un deploy e una migrazione sul database configurato in produzione.
+2. **\`phase2-postgresql.yml\`**: trigger \`pull_request\` su percorsi specifici. Crea un servizio PostgreSQL 16 effimero in GitHub Actions, usa il database \`phase2_test\`, esegue Alembic e test/import sul database temporaneo. Non usa Neon come database di test.
+3. **\`fly-postgres-legacy-catalog-approved-apply.yml\`**: solo dispatch manuale con stringa di conferma esplicita; contiene un'operazione di scrittura della coda di produzione. Non avviare.
+4. **\`phase2-catalog-seed-apply.yml\`, \`scenthunter-offerfirst-postgres-import-apply.yml\`, \`scenthunter-postgres-runtime-cutover.yml\`**: workflow manuali con potenziale impatto sui dati o sul runtime. Non avviare senza revisione del target e autorizzazione esplicita.
+5. **\`neon-restore-readonly-smoke.yml\`**: il trigger PR esegue la sola validazione statica; il percorso di smoke test database è manuale e richiede il secret \`RESTORE_DRILL_DATABASE_URL\`. Non avviare durante il blocco Neon.
+6. **\`scenthunter-postgres-precutover-backup.yml\`**: workflow dichiarato retired; il job termina intenzionalmente con errore e avvisa che la vecchia procedura SQLite non è valida per il runtime PostgreSQL. Non usarlo come backup.
+7. I workflow con nomi \`pilot\`, \`live\`, \`production\`, \`apply\`, \`import\`, \`seed\`, \`backfill\`, \`cutover\`, \`recovery\` o \`machine\` richiedono lettura del file e controllo di branch, input, secret e destinazione prima di ogni dispatch.
+
+**Regola di Fase 0:** nessun workflow è stato avviato o dispatchato durante questa preparazione.
+
+## 4. Fly.io — configurazione versionata
+
+### Produzione: \`fly.toml\`
+
+- App: \`scenthunter\`.
+- Regione primaria: \`ams\`.
+- Process group \`app\`: \`postgres_main:app\` tramite Uvicorn sulla porta 8080.
+- Process group \`worker\`: \`python -m app.workers.postgres_worker\`.
+- HTTP service: espone il solo process group \`app\`.
+- Risorse dichiarate: 1 CPU shared, 2 GB RAM.
+- Release command: \`alembic upgrade head\` nella directory backend.
+- Queue backend: PostgreSQL.
+- Il runtime impone PostgreSQL tramite \`SCENTHUNTER_CATALOG_REQUIRE_POSTGRESQL=1\`.
+
+**Rischio operativo principale:** il deploy di produzione esegue automaticamente la migrazione Alembic come release command; il worker separato avvia scheduler e consumo coda. Nessun deploy o riavvio è autorizzato come parte della Fase 0.
+
+### Pilot isolato: \`fly.staging.toml\`
+
+- App distinta: \`scenthunter-pilot-20261030\`.
+- Database catalogo SQLite su volume \`/data\`.
+- Coda SQLite separata.
+- Refresh foreground e refresh offerte attive disabilitati.
+- Volume dedicato \`scenthunter_pilot_data\`.
+
+È una configurazione distinta dalla produzione, ma non è stata interrogata l'API Fly e non si certifica che l'app o la macchina siano attualmente attive.
+
+### Limite di verifica Fly
+
+Il repository permette di leggere la configurazione dichiarata. Non sono stati letti lo stato delle macchine live, i processi effettivamente in esecuzione, i secret Fly o i log correnti. Questi dati richiedono accesso Fly autorizzato; non si deve dedurre il loro valore dai file versionati.
+
+## 5. API e worker effettivi secondo la configurazione
+
+### API
+
+- Entry point: \`backend/postgres_main.py\`.
+- Comando di produzione: \`uvicorn postgres_main:app --host 0.0.0.0 --port 8080\`.
+- Router montati: catalog search e Phase 0 baseline.
+- La ricerca pubblica è instradata sul catalogo PostgreSQL.
+
+### Worker
+
+- Entry point: \`app.workers.postgres_worker\`.
+- I soli stage registrati dal runtime sono \`discover\`, \`fetch\` e \`refresh\`.
+- Scheduler discovery giornaliera: Notino e retailer legacy attivi con query approvate.
+- Scheduler refresh: ogni 30 minuti, massimo 200 offerte attive per ciclo globale.
+- Recupero job stale: ogni 30 secondi.
+- Il worker è un process group separato dall'API nel file Fly.
+
+Queste sono le componenti configurate nel repository; l'effettiva presenza e salute delle macchine Fly non è stata verificata.
+
+## 6. Configurazione database
+
+- Variabile preferita: \`SCENTHUNTER_CATALOG_DATABASE_URL\`.
+- Fallback esplicito: \`SCENTHUNTER_DATABASE_URL\`.
+- Driver PostgreSQL richiesto: psycopg 3.
+- In produzione \`SCENTHUNTER_CATALOG_REQUIRE_POSTGRESQL=1\` rifiuta SQLite.
+- SQLite è consentito solo quando fornito esplicitamente per test isolati o strumenti locali.
+- Il valore effettivo della URL non è presente nei file versionati e non è stato letto da secret o da Neon.
+- Nessuna credenziale è stata copiata, stampata o modificata.
+
+## 7. PostgreSQL isolato per i test
+
+La configurazione è già presente in \`.github/workflows/phase2-postgresql.yml\`:
+
+- servizio effimero \`postgres:16\`;
+- database \`phase2_test\`;
+- credenziali CI temporanee definite nel workflow;
+- URL limitata a \`127.0.0.1:5432/phase2_test\`;
+- migrazioni, import e test vengono eseguiti dentro il job CI sul servizio effimero.
+
+Questo ambiente è separato da Fly e da Neon. Il workflow non è stato avviato in questa Fase 0.
+
+### Limite locale rilevato
+
+Nel runtime locale non sono presenti \`psql\`, \`postgres\`, Docker o Podman. Non è quindi possibile avviare qui un server PostgreSQL locale senza installare e configurare un servizio esterno al repository. Il database isolato è predisposto nel workflow CI, ma non è stato creato né testato in questa sessione.
+
+## 8. Backup e ripristino
+
+### Codice e dati legacy versionati
+
+- Ripristino codice: checkout del branch \`backup/phase0-pre-migration-2026-11-28\` o del commit esatto indicato sopra.
+- Ripristino JSON: usare i due file sotto \`backups/phase0-2026-11-29/\` in questo branch, verificando i blob SHA indicati.
+- I file originali sotto \`backend/\` non sono stati alterati.
+
+### Database
+
+- Il documento storico \`docs/PHASE_0_RESTORE_DRILL_AUDIT.md\` descrive una verifica read-only del 2026-11-24 su cloni Neon e specifica che tale verifica non dimostra un export logico indipendente né un restore completo.
+- La stessa documentazione riportava che la schedule snapshot del branch operativo risultava vuota in quella rilevazione. È un dato storico, non una verifica dello stato attuale.
+- Il workflow \`scenthunter-postgres-precutover-backup.yml\` è retired e non costituisce una procedura valida.
+- Non è dimostrato nel repository un restore completo da backup logico indipendente a database pulito.
+- Lo stato attuale di backup, retention, snapshot e restore Neon non è stato verificato, perché Neon è escluso.
+
+**Conclusione:** backup del codice e dei JSON legacy verificabile; backup/ripristino del database operativo resta un gate aperto prima di migrazioni o cutover.
+
+## 9. Criteri di arresto
+
+Interrompere immediatamente l'operazione e non tentare retry automatici se si verifica uno dei casi seguenti:
+
+1. La connessione database non identifica con certezza il database isolato atteso.
+2. Una URL o un secret punta a produzione, a Neon non autorizzato o a un database non identificato.
+3. Un test o uno script tenta di avviare discovery, fetch, refresh, scheduler o worker contro produzione.
+4. Una migrazione propone una revisione non approvata, un downgrade, una perdita di dati o un backfill con identità ambigue.
+5. I conteggi, i checksum o i riferimenti tra tabelle differiscono senza spiegazione.
+6. Il branch di lavoro non discende dal commit approvato di \`main\`, oppure il backup non coincide con gli SHA registrati.
+7. Un workflow può deployare, applicare seed, scrivere code/record o modificare macchine/secret.
+8. Si rilevano credenziali nei log, output o file da committare.
+9. Un test fallisce per ragioni non comprese: non mascherare il problema con retry o modifiche non correlate.
+10. Manca un backup verificato o un rollback praticabile prima di qualsiasi operazione irreversibile.
+
+## 10. Stato finale della Fase 0
+
+| Attività | Stato |
+|---|---|
+| Repository e branch principale | Verificato |
+| Commit HEAD registrato | Verificato |
+| Branch e PR aperte | Inventario rilevato: 164 branch, 26 PR |
+| Branch di sviluppo | Definito: branch dedicati da \`main\` |
+| Punto di ripristino codice | Verificato |
+| Copie JSON legacy | Salvate nel branch documentale con blob originali |
+| Inventario workflow | 63 file censiti; workflow ad alto impatto letti |
+| Configurazione Fly | Verificata da file versionati; runtime live non verificato |
+| API e worker | Entry point e stage verificati da codice/config |
+| Configurazione database | Verificata da codice/config; secret non letti |
+| PostgreSQL isolato | Predisposto nel workflow CI; non eseguito |
+| Backup e restore DB | Non certificati; gate aperto |
+| Criteri di arresto | Documentati |
+
+### Operazioni non eseguite
+
+- Nessun accesso a Neon.
+- Nessuna query, scrittura o migrazione database.
+- Nessun workflow GitHub Actions avviato.
+- Nessun deploy o comando Fly.
+- Nessuna modifica a secret o configurazioni di produzione.
+- Nessun test dichiarato come eseguito.
+
+### Decisione
+
+La preparazione GitHub/codice è pronta e documentata. La Fase 0 è **completata per repository, branch, JSON, configurazioni statiche e criteri di sicurezza**; resta **parzialmente aperta** per il test effettivo PostgreSQL (il servizio CI è già configurato ma non eseguito) e per la prova indipendente di backup/restore del database, che non può essere certificata senza un ambiente database disponibile e senza l'accesso autorizzato al sistema di backup.
+
+Non iniziare migrazioni, seed, cutover o deploy finché questi due gate non sono chiusi.
