@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from pathlib import Path
 from typing import Any, Mapping
 from uuid import UUID
@@ -10,11 +12,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.db import make_engine
-from app.models import Offer, Store
+from app.models import DiscoveryRun, ExtractionRun, Offer, Store, StoreProduct
 from app.connectors.base import ConnectorUnavailable
 from app.repositories.ingestion_runs import (
+    finish_discovery_run,
+    finish_extraction_run,
     finish_ingestion_run,
     record_ingestion_progress,
+    start_discovery_run,
+    start_extraction_run,
     start_ingestion_run,
 )
 from app.workers.queueing import enqueue_discovery, enqueue_offer_fetch
@@ -26,6 +32,7 @@ from app.offers.ingestion import persist_connector_record
 from app.matching.legacy_fallback import LegacyOfferMatcher, build_legacy_matcher
 from app.monitoring.connector_health import record_connector_failure, record_connector_success
 from app.pricing.offer_refresh import refresh_offer_observation
+from app.offers.persistence import ensure_store_product_identity
 
 _SESSION_FACTORY = None
 _CONNECTOR: NotinoAffiliateFeedConnector | None = None
@@ -69,6 +76,17 @@ def _active_notino_store(session, store_id: UUID) -> Store:
     return store
 
 
+def _extraction_evidence(raw_record: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    encoded = json.dumps(dict(raw_record), sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    digest = hashlib.sha256(encoded).hexdigest()
+    allowed = ("title", "name", "brand", "gtin", "sku", "size_ml", "concentration", "product_url")
+    fields = {
+        key: value for key in allowed
+        if isinstance((value := raw_record.get(key)), (str, int, float, bool)) or value is None
+    }
+    return digest, fields
+
+
 def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
     store_id = _store_id(payload)
     limit = int(payload.get("limit", 500))
@@ -81,6 +99,10 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
     with _sessions()() as session, session.begin():
         _active_notino_store(session, store_id)
         run_id = start_ingestion_run(session, store_id=store_id)
+        discovery_run_id = start_discovery_run(
+            session, store_id=store_id, ingestion_run_id=run_id,
+            discovery_method="notino_authorized_cj_viv_feed",
+        )
 
     try:
         connector = _connector()
@@ -104,6 +126,31 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
         errors = list(dispatch.errors)
 
         with _sessions()() as session, session.begin():
+            products_new = 0
+            products_existing = 0
+            for product in products:
+                existing_product_id = session.scalar(select(StoreProduct.id).where(
+                    StoreProduct.store_id == store_id,
+                    StoreProduct.external_product_id == product.external_product_id,
+                ).limit(1))
+                raw_payload = dict(product.raw_payload)
+                raw_payload["product_url"] = product.product_url
+                ensure_store_product_identity(
+                    session, store_id=store_id,
+                    external_product_id=product.external_product_id,
+                    raw_payload=raw_payload,
+                )
+                if existing_product_id is None:
+                    products_new += 1
+                else:
+                    products_existing += 1
+            discovery_status = "partial" if errors else "completed"
+            finish_discovery_run(
+                session, run_id=discovery_run_id, status=discovery_status,
+                products_seen=len(products), products_new=products_new,
+                products_existing=products_existing,
+                error="; ".join(errors) if errors else None,
+            )
             record_ingestion_progress(
                 session,
                 run_id=run_id,
@@ -113,7 +160,7 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
             finish_ingestion_run(
                 session,
                 run_id=run_id,
-                status="partial" if errors else "completed",
+                status=discovery_status,
             )
         return {
             "status": "partial" if errors else "completed",
@@ -132,6 +179,10 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
                 session, run_id=run_id,
                 error=f"{type(exc).__name__}:{exc}",
             )
+            finish_discovery_run(
+                session, run_id=discovery_run_id, status="failed",
+                error=f"{type(exc).__name__}:{exc}",
+            )
             finish_ingestion_run(session, run_id=run_id, status="failed")
         raise
 
@@ -145,6 +196,18 @@ def handle_notino_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
     with _sessions()() as session, session.begin():
         _active_notino_store(session, store_id)
         run_id = start_ingestion_run(session, store_id=store_id)
+        store_product = session.scalar(select(StoreProduct).where(
+            StoreProduct.store_id == store_id,
+            StoreProduct.external_product_id == external_id,
+        ).limit(1))
+        extraction_run_id = None
+        if store_product is not None and store_product.canonical_url:
+            extraction_run_id = start_extraction_run(
+                session, store_id=store_id, ingestion_run_id=run_id,
+                store_product_id=store_product.id,
+                requested_url=store_product.canonical_url,
+                parser_version="notino-feed-connector-v1",
+            )
 
     try:
         extracted = asyncio.run(extract_product_record(_connector(), external_id))
@@ -153,6 +216,12 @@ def handle_notino_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
             record_connector_success(session, store_id=store_id)
         if raw_record is None:
             with _sessions()() as session, session.begin():
+                if extraction_run_id is not None:
+                    finish_extraction_run(
+                        session, run_id=extraction_run_id, status="rejected",
+                        error_code="product_not_found",
+                        error_detail="Notino feed snapshot did not contain the requested retailer product",
+                    )
                 record_ingestion_progress(
                     session, run_id=run_id, products_discovered=1,
                     offers_rejected=1, error="notino_offer_not_found_in_latest_feed_snapshot",
@@ -175,6 +244,21 @@ def handle_notino_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
                 raw_record=dict(raw_record),
                 matcher=_matcher(),
             )
+            active_extraction_run_id = extraction_run_id
+            if active_extraction_run_id is None:
+                direct_url = raw_record.get("product_url")
+                if isinstance(direct_url, str) and direct_url.startswith(("https://", "http://")):
+                    active_extraction_run_id = start_extraction_run(
+                        session, store_id=store_id, ingestion_run_id=run_id,
+                        requested_url=direct_url,
+                        parser_version="notino-feed-connector-v1",
+                    )
+            if active_extraction_run_id is not None:
+                digest, fields = _extraction_evidence(raw_record)
+                finish_extraction_run(
+                    session, run_id=active_extraction_run_id, status="completed",
+                    response_sha256=digest, extracted_fields=fields,
+                )
             promoted = result.status == "promoted"
             record_ingestion_progress(
                 session,
@@ -202,6 +286,14 @@ def handle_notino_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
         with _sessions()() as session, session.begin():
             if isinstance(exc, ConnectorUnavailable):
                 record_connector_failure(session, store_id=store_id, error=str(exc))
+            if extraction_run_id is not None:
+                extraction = session.get(ExtractionRun, extraction_run_id)
+                if extraction is not None and extraction.status == "running":
+                    finish_extraction_run(
+                        session, run_id=extraction_run_id, status="failed",
+                        error_code=type(exc).__name__,
+                        error_detail=str(exc),
+                    )
             record_ingestion_progress(
                 session, run_id=run_id,
                 offers_rejected=1, error=f"{type(exc).__name__}:{exc}",
