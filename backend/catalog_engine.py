@@ -1589,13 +1589,13 @@ def _store_allowed_variant_url(store, raw_url, base_url=None):
 def _notino_variant_url(raw_url, product_url):
     """Preserve validated CJ attribution without widening retailer host rules."""
     try:
-        from scrapers.notino.affiliate_feed import (
+        from app.connectors.notino_links import (
             _canonical_notino_product_url, validated_cj_offer_url,
         )
     except ModuleNotFoundError as exc:
-        if exc.name != 'scrapers':
+        if exc.name != 'app':
             raise
-        from backend.scrapers.notino.affiliate_feed import (
+        from backend.app.connectors.notino_links import (
             _canonical_notino_product_url, validated_cj_offer_url,
         )
 
