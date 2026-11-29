@@ -173,7 +173,7 @@ def extract_concentration(value: str | None, *, market: str | None = None) -> st
     _ = market.upper() if isinstance(market, str) else None
     for phrase in _CONCENTRATION_PATTERNS:
         if phrase == "parfum":
-            if normalized == "parfum" or re.search(r"(?<!\w)parfum$", normalized):
+            if normalized == "parfum" or re.search(r"(?<!\w)parfum(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?$", normalized):
                 return "parfum"
             continue
         if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", normalized):
