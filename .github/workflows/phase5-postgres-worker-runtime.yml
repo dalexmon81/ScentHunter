@@ -1,0 +1,65 @@
+name: Phase 5 PostgreSQL worker runtime
+
+on:
+  push:
+    branches:
+      - phase5-postgres-worker-runtime-20261129
+    paths:
+      - "backend/app/workers/postgres_worker.py"
+      - "backend/app/workers/postgres_queue.py"
+      - "backend/tests/test_postgres_worker_runtime.py"
+      - "backend/tests/test_postgres_queue_cutover.py"
+      - "backend/alembic/**"
+      - ".github/workflows/phase5-postgres-worker-runtime.yml"
+  pull_request:
+    branches:
+      - phase10-readonly-operations-contract-20261129
+    paths:
+      - "backend/app/workers/postgres_worker.py"
+      - "backend/app/workers/postgres_queue.py"
+      - "backend/tests/test_postgres_worker_runtime.py"
+      - "backend/tests/test_postgres_queue_cutover.py"
+      - "backend/alembic/**"
+      - ".github/workflows/phase5-postgres-worker-runtime.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-worker-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: worker_ci
+          POSTGRES_PASSWORD: worker_ci_only
+          POSTGRES_DB: worker_runtime_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U worker_ci -d worker_runtime_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PYTHONPATH: backend
+      SCENTHUNTER_CATALOG_DATABASE_URL: postgresql+psycopg://worker_ci:worker_ci_only@127.0.0.1:5432/worker_runtime_test
+      SCENTHUNTER_TEST_POSTGRES_URL: postgresql+psycopg://worker_ci:worker_ci_only@127.0.0.1:5432/worker_runtime_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt pytest
+      - name: Upgrade disposable PostgreSQL schema
+        working-directory: backend
+        run: alembic upgrade head
+      - name: Verify the actual production PostgreSQL worker queue path
+        run: |
+          pytest -q backend/tests/test_postgres_worker_runtime.py
+          pytest -q backend/tests/test_postgres_queue_cutover.py
+          pytest -q backend/tests/test_catalog_worker_queue.py

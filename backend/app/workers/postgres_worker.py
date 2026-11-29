@@ -9,7 +9,6 @@ import time
 import traceback
 from datetime import datetime, timezone
 from uuid import UUID
-from uuid import UUID
 
 from sqlalchemy import select
 from app.models import Offer, Store
@@ -87,6 +86,63 @@ def _schedule_active_offer_refresh(session_factory) -> None:
         log.exception("Unable to schedule PostgreSQL active-offer refresh")
 
 
+def process_next_job(worker_id: str, session_factory=None) -> str:
+    """Claim and execute one PostgreSQL queue job.
+
+    Returns idle when no job is ready, completed after a successful execution,
+    the persisted retry/failure status after a handler error, or error when
+    the queue itself could not be queried. This keeps the production worker
+    iteration callable for integration tests.
+    """
+    job = None
+    try:
+        job = claim_next(worker_id)
+        if job is None:
+            return "idle"
+        handler = get_handler(job["stage"])
+        if handler is None:
+            raise RuntimeError(f"no registered handler for stage={job['stage']}")
+        log.info("Claimed PostgreSQL job=%s stage=%s attempt=%s",
+                 job["id"], job["stage"], job["attempts"])
+        result = handler(job["payload"])
+        finish(str(job["id"]))
+        log.info("Completed PostgreSQL job=%s stage=%s result=%s",
+                 job["id"], job["stage"], result)
+        return "completed"
+    except Exception as exc:
+        if job is None:
+            log.exception("PostgreSQL worker loop error")
+            return "error"
+
+        retry_after_seconds = getattr(exc, "retry_after_seconds", None)
+        cooldown_store_id = None
+        if retry_after_seconds is not None:
+            try:
+                candidate_store_id = UUID(str(job.get("payload", {}).get("store_id")))
+                if session_factory is None:
+                    raise ValueError("session factory is required for store cooldown")
+                with session_factory() as session:
+                    store_slug = session.scalar(
+                        select(Store.slug).where(Store.id == candidate_store_id)
+                    )
+                if store_slug in {"parfumcity-nl", "perfumemarket"}:
+                    cooldown_store_id = str(candidate_store_id)
+                else:
+                    retry_after_seconds = None
+            except (TypeError, ValueError):
+                retry_after_seconds = None
+
+        status = fail_or_retry(
+            str(job["id"]), int(job["attempts"]),
+            f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}",
+            retryable=not isinstance(exc, (ValueError, TypeError, LookupError)),
+            retry_after_seconds=retry_after_seconds,
+            cooldown_store_id=cooldown_store_id,
+        )
+        log.exception("PostgreSQL job=%s stage=%s status=%s",
+                      job["id"], job["stage"], status)
+        return status
+
 def main() -> None:
     global _STOP
     signal.signal(signal.SIGTERM, _stop)
@@ -113,48 +169,11 @@ def main() -> None:
         if now - last_refresh_schedule >= 1800:
             _schedule_active_offer_refresh(session_factory)
             last_refresh_schedule = now
-        job = None
-        try:
-            job = claim_next(worker_id)
-            if job is None:
-                time.sleep(2)
-                continue
-            handler = get_handler(job["stage"])
-            if handler is None:
-                raise RuntimeError(f"no registered handler for stage={job['stage']}")
-            log.info("Claimed PostgreSQL job=%s stage=%s attempt=%s",
-                     job["id"], job["stage"], job["attempts"])
-            result = handler(job["payload"])
-            finish(str(job["id"]))
-            log.info("Completed PostgreSQL job=%s stage=%s result=%s",
-                     job["id"], job["stage"], result)
-        except Exception as exc:
-            if job is not None:
-                retry_after_seconds = getattr(exc, "retry_after_seconds", None)
-                cooldown_store_id = None
-                if retry_after_seconds is not None:
-                    try:
-                        candidate_store_id = UUID(str(job.get("payload", {}).get("store_id")))
-                        with session_factory() as session:
-                            store_slug = session.scalar(select(Store.slug).where(Store.id == candidate_store_id))
-                        if store_slug in {"parfumcity-nl", "perfumemarket"}:
-                            cooldown_store_id = str(candidate_store_id)
-                        else:
-                            retry_after_seconds = None
-                    except (TypeError, ValueError):
-                        retry_after_seconds = None
-                status = fail_or_retry(
-                    str(job["id"]), int(job["attempts"]),
-                    f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}",
-                    retryable=not isinstance(exc, (ValueError, TypeError, LookupError)),
-                    retry_after_seconds=retry_after_seconds,
-                    cooldown_store_id=cooldown_store_id,
-                )
-                log.exception("PostgreSQL job=%s stage=%s status=%s",
-                              job["id"], job["stage"], status)
-            else:
-                log.exception("PostgreSQL worker loop error")
-                time.sleep(5)
+        outcome = process_next_job(worker_id, session_factory)
+        if outcome == "idle":
+            time.sleep(2)
+        elif outcome == "error":
+            time.sleep(5)
     session_factory.kw["bind"].dispose()
     log.info("PostgreSQL ingestion worker stopped worker=%s", worker_id)
 
