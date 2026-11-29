@@ -22,7 +22,7 @@ def _fuzzy_token_condition(session: Session, fields, token: str):
     if session.get_bind().dialect.name != "postgresql" or len(token) < 4:
         return None
     return or_(*(
-        func.word_similarity(token, func.lower(field)) >= 0.78
+        func.word_similarity(token, func.lower(field)) >= 0.72
         for field in fields
     ))
 
