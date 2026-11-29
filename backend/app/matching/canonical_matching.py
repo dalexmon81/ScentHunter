@@ -317,8 +317,6 @@ def resolve_canonical_variant(
     fragrance_ids = _fragrance_ids_for_alias(
         session, brand_ids=brand_ids, fragrance_value=str(fragrance_value),
     )
-    if len(fragrance_ids) > 1:
-        return CanonicalMatchResult(None, "ambiguous_fragrance_alias")
     if not fragrance_ids:
         return CanonicalMatchResult(None, "no_canonical_variant_match")
     candidates = session.scalars(
