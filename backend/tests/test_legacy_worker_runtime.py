@@ -37,6 +37,21 @@ class FakeLegacyConnector:
         }
 
 
+class FakePartialLegacyConnector(FakeLegacyConnector):
+    discovery_status = "partial"
+    discovery_verified = True
+    discovery_errors = ("one retailer product page timed out",)
+
+
+class FakeUnverifiedLegacyConnector(FakeLegacyConnector):
+    discovery_status = "partial"
+    discovery_verified = False
+    discovery_errors = ("search response was not verified",)
+
+    async def discover_products(self, *, cursor=None, limit=100):
+        return ()
+
+
 class LegacyWorkerRuntimeTests(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine("sqlite:///:memory:")
@@ -81,6 +96,47 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
             self.assertEqual(run.status, "completed")
             self.assertEqual(run.products_discovered, 1)
+
+    def test_partial_discovery_keeps_candidates_and_marks_run_partial(self):
+        patches = [
+            patch.object(notino_runtime, "_sessions", return_value=self.sessions),
+            patch.object(legacy_runtime, "build_legacy_connector", return_value=FakePartialLegacyConnector()),
+            patch.object(legacy_runtime, "enqueue_offer_fetch"),
+        ]
+        started = [item.start() for item in patches]
+        try:
+            result = legacy_runtime.handle_legacy_discovery({
+                "store_id": str(self.store_id), "limit": 10,
+            })
+        finally:
+            for item in reversed(patches):
+                item.stop()
+
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["products_discovered"], 1)
+        self.assertEqual(result["fetch_jobs_queued"], 1)
+        self.assertIn("one retailer product page timed out", result["errors"])
+        with self.sessions() as session:
+            run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
+            store = session.get(Store, self.store_id)
+            self.assertEqual(run.status, "partial")
+            self.assertEqual(store.consecutive_failures, 1)
+
+    def test_unverified_empty_discovery_is_partial_not_success(self):
+        with patch.object(notino_runtime, "_sessions", return_value=self.sessions), \
+             patch.object(legacy_runtime, "build_legacy_connector", return_value=FakeUnverifiedLegacyConnector()):
+            result = legacy_runtime.handle_legacy_discovery({
+                "store_id": str(self.store_id), "limit": 10,
+            })
+
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["products_discovered"], 0)
+        self.assertIn("search response was not verified", result["errors"])
+        with self.sessions() as session:
+            run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
+            store = session.get(Store, self.store_id)
+            self.assertEqual(run.status, "partial")
+            self.assertEqual(store.consecutive_failures, 1)
 
     def test_legacy_fetch_uses_shared_catalog_persistence_gate(self):
         fake_result = ConnectorIngestionResult(
