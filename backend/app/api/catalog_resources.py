@@ -112,14 +112,19 @@ def list_products(
         .outerjoin(ProductVariant, ProductVariant.fragrance_id == Fragrance.id)
         .group_by(Fragrance.id, Brand.id)
     )
-    if q:
+    if q is not None:
         needle = q.strip().casefold()
+        if not needle:
+            raise HTTPException(status_code=422, detail="q must contain non-whitespace characters")
         statement = statement.where(
             func.lower(Fragrance.name).contains(needle, autoescape=True)
             | func.lower(Brand.name).contains(needle, autoescape=True)
         )
-    if brand:
-        statement = statement.where(Brand.slug == brand.strip().casefold())
+    if brand is not None:
+        normalized_brand = brand.strip().casefold()
+        if not normalized_brand:
+            raise HTTPException(status_code=422, detail="brand must contain non-whitespace characters")
+        statement = statement.where(Brand.slug == normalized_brand)
 
     with Session(_session_engine()) as session:
         total_statement = select(func.count()).select_from(statement.order_by(None).subquery())
