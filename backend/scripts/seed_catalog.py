@@ -20,8 +20,12 @@ from sqlalchemy.orm import Session
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
+from app.catalog.normalization import normalize_gtin
 from app.db import make_engine
-from app.models import Brand, Fragrance, ProductVariant, Store, LegacyProductIdMap, LegacyVariantIdMap
+from app.models import (
+    Brand, Fragrance, ProductVariant, ProductVariantGtin, Store,
+    LegacyProductIdMap, LegacyVariantIdMap,
+)
 from scenthunter_next_engine.catalog_repository import merge_supplemental_catalog
 
 NAMESPACE = uuid.UUID("f12f2c2b-4c1f-4f4e-9b14-67d59d4b7f21")
@@ -90,23 +94,11 @@ def stable_id(kind: str, source_id: str) -> uuid.UUID:
 
 
 def _normalize_gtin(value: object) -> str:
-    """Normalize a GTIN and verify its GS1 check digit."""
-    raw = str(value or "").strip()
-    if not re.fullmatch(r"[0-9\s-]+", raw):
-        raise ValueError(f"invalid GTIN characters: {raw!r}")
-    digits = re.sub(r"[\s-]", "", raw)
-    if len(digits) not in {8, 12, 13, 14}:
-        raise ValueError(f"invalid GTIN length: {raw!r}")
-    body = [int(char) for char in digits[:-1]]
-    weighted_sum = sum(
-        digit * (3 if offset % 2 == 0 else 1)
-        for offset, digit in enumerate(reversed(body))
-    )
-    expected = (10 - weighted_sum % 10) % 10
-    if expected != int(digits[-1]):
-        raise ValueError(f"invalid GTIN check digit: {raw!r}")
-    return digits
-
+    """Use the shared GS1 validator for all catalog GTIN imports."""
+    normalized = normalize_gtin(value)
+    if normalized is None:
+        raise ValueError(f"invalid GTIN or GS1 check digit: {value!r}")
+    return normalized
 
 def extract_variant_gtin(variant: dict) -> str | None:
     """Read the catalog's plural GTIN field without silently losing identities.
@@ -128,6 +120,40 @@ def extract_variant_gtin(variant: dict) -> str | None:
     if len(normalized) > 1:
         raise ValueError("multiple GTINs supplied but ProductVariant stores one GTIN")
     return next(iter(normalized), None)
+
+
+def _ensure_catalog_gtin_evidence(
+    session: Session, *, variant: ProductVariant, gtin: str | None,
+    legacy_variant_id: str,
+) -> None:
+    """Retain catalog GTIN provenance without overriding existing evidence."""
+    if not gtin:
+        return
+    existing_rows = session.scalars(
+        select(ProductVariantGtin).where(
+            ProductVariantGtin.normalized_gtin == gtin
+        )
+    ).all()
+    for row in existing_rows:
+        if row.product_variant_id != variant.id:
+            raise RuntimeError(
+                f"GTIN {gtin} already has evidence for another canonical variant."
+            )
+        return
+    session.add(ProductVariantGtin(
+        product_variant_id=variant.id,
+        gtin=gtin,
+        normalized_gtin=gtin,
+        source="product_catalog.json",
+        verification_status="legacy",
+        is_primary=True,
+        evidence={
+            "source_file": "product_catalog.json",
+            "legacy_variant_id": legacy_variant_id,
+            "import_policy": "explicit_legacy_catalog_gtin",
+        },
+    ))
+    session.flush()
 
 
 def get_or_create_brand(session: Session, normalized_name: str, name: str) -> Brand:
@@ -412,6 +438,10 @@ def main() -> int:
                                     )
                                 setattr(variant_row, field, incoming)
 
+                    _ensure_catalog_gtin_evidence(
+                        session, variant=variant_row, gtin=gtin,
+                        legacy_variant_id=source_id,
+                    )
                     variant_map = session.get(LegacyVariantIdMap, source_id)
                     if variant_map is None:
                         session.add(LegacyVariantIdMap(

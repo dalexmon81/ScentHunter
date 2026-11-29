@@ -161,6 +161,17 @@ class CanonicalMatchingTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(_gtin(value), value)
 
+    def test_conflicting_gtin_and_ean_fields_are_rejected(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="CONFLICTING-CODES",
+            record={
+                "gtin": "3348901368247",
+                "ean": "3348901368254",
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "conflicting_gtin_values")
+
     def test_invalid_gtin_check_digit_is_rejected(self):
         result = resolve_canonical_variant(
             self.session, store_id=self.store.id, external_product_id="SKU-BAD-GTIN",
@@ -300,6 +311,47 @@ class CanonicalMatchingTests(unittest.TestCase):
             "RETAILER-SKU-A", "RETAILER-SKU-B",
         })
         self.assertEqual(len({offer.store_product_id for offer in offers}), 2)
+
+    def test_market_country_applies_local_concentration_aliases(self):
+        self.store.country = "IT"
+        self.session.commit()
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="ITALIAN-TITLE-1",
+            record={
+                "brand_raw": "Dior",
+                "raw_name": "Sauvage Acqua di profumo 100 ml",
+                "size_ml": 100,
+            },
+        )
+        self.assertIsNotNone(result.match)
+        self.assertEqual(result.match.product_variant_id, self.variant.id)
+
+    def test_multipack_never_matches_a_single_bottle_variant(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="MULTIPACK-1",
+            record={
+                "brand_raw": "Dior",
+                "raw_name": "Dior Sauvage Eau de Parfum 2 x 50 ml",
+                "concentration": "EDP", "size_ml": 50,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "multi_pack_requires_distinct_variant")
+
+    def test_retailer_product_id_is_case_sensitive_and_preserves_leading_zeroes(self):
+        first_id = stage_raw_offer(
+            self.session, store_id=self.store.id, raw_payload={},
+            external_product_id="  AbC-0007  ",
+        )
+        second_id = stage_raw_offer(
+            self.session, store_id=self.store.id, raw_payload={},
+            external_product_id="abc-0007",
+        )
+        first = self.session.get(IngestionRaw, first_id)
+        second = self.session.get(IngestionRaw, second_id)
+        self.assertEqual(first.external_product_id, "AbC-0007")
+        self.assertEqual(second.external_product_id, "abc-0007")
+        self.assertNotEqual(first.store_product_id, second.store_product_id)
 
     def test_verified_brand_and_fragrance_aliases_resolve_canonical_variant(self):
         self.session.add_all([

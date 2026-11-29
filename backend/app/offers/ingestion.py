@@ -12,9 +12,11 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.catalog.normalization import normalize_retailer_product_id
 from app.connectors.base import StoreConnector
 from app.models import IngestionRaw, Store
 from app.matching.canonical_matching import resolve_canonical_variant
+from app.matching.gtin_evidence import record_gtin_observation
 from app.offers.persistence import (
     promote_offer, record_legacy_match, record_match, stage_raw_offer,
 )
@@ -43,10 +45,13 @@ def persist_connector_record(
     if not isinstance(raw_record, dict):
         raise TypeError("raw_record must be a dict")
 
-    external_id = (
+    external_id = normalize_retailer_product_id(
         raw_record.get("external_product_id")
+        or raw_record.get("retailer_product_id")
         or raw_record.get("sku")
-        or raw_record.get("gtin")
+        or raw_record.get("product_id")
+        or raw_record.get("productId")
+        or raw_record.get("id")
     )
     raw_payload = dict(raw_record)
     raw_payload["currency_explicit"] = bool(raw_record.get("currency_explicit", False))
@@ -55,7 +60,7 @@ def persist_connector_record(
     raw_payload["connector_store_key"] = connector.store_key
     raw_id = stage_raw_offer(
         session, store_id=store_id, raw_payload=raw_payload,
-        external_product_id=str(external_id) if external_id else None,
+        external_product_id=external_id,
     )
 
     source_store = session.get(Store, store_id)
@@ -125,6 +130,13 @@ def persist_connector_record(
             confidence=canonical.match.confidence,
             reason=canonical.match.reason,
         )
+        record_gtin_observation(
+            session, product_variant_id=resolved_variant_id,
+            value=parsed.get("gtin") or parsed.get("ean"),
+            source=connector.store_key,
+            market=source_store.country if source_store is not None else None,
+            retailer_product_id=external_id,
+        )
         validation = connector.validate_offer(parsed)
         if not validation.valid:
             return ConnectorIngestionResult(
@@ -180,6 +192,13 @@ def persist_connector_record(
             reason="legacy_catalog_id_mapping_not_found_or_inconsistent",
         )
 
+    record_gtin_observation(
+        session, product_variant_id=resolved.product_variant_id,
+        value=parsed.get("gtin") or parsed.get("ean"),
+        source=connector.store_key,
+        market=source_store.country if source_store is not None else None,
+        retailer_product_id=external_id,
+    )
     validation = connector.validate_offer(parsed)
     if not validation.valid:
         return ConnectorIngestionResult(

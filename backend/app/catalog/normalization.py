@@ -1,10 +1,17 @@
-"""Canonical fragrance identity normalization and domain helpers."""
+"""Conservative, market-aware normalization for canonical fragrance identities.
+
+Retailer identifiers and GTINs are separate namespaces. Normalization never
+turns a retailer SKU into a GTIN and never treats an uncertain pack size as a
+single-bottle volume.
+"""
 from __future__ import annotations
 
 __all__ = [
-    "CanonicalIdentity", "build_identity", "extract_concentration",
-    "extract_format_flags", "extract_size_from_text", "extract_size_ml",
-    "normalize_brand", "normalize_fragrance_name", "normalize_gtin", "normalize_text",
+    "CanonicalIdentity", "GtinNormalization", "build_identity",
+    "extract_concentration", "extract_format_flags", "extract_size_from_text",
+    "extract_size_ml", "normalize_brand", "normalize_fragrance_name",
+    "normalize_gtin", "normalize_retailer_product_id", "normalize_text",
+    "parse_gtin",
 ]
 
 import re
@@ -15,70 +22,192 @@ from typing import Any
 
 _SPACE_RE = re.compile(r"\s+")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
-_VOLUME_RE = re.compile(r"(?<!\w)(\d+(?:[.,]\d+)?)\s*(ml|millilitre|milliliter|cl|l|oz|fl\s*oz)(?!\w)", re.I)
-_CONCENTRATIONS = {
-    "eau de parfum": "edp", "edp": "edp", "eau de toilette": "edt", "edt": "edt",
-    "eau de cologne": "edc", "edc": "edc", "extrait de parfum": "extrait",
-    "extrait": "extrait", "parfum": "parfum",
-}
+_NUMBER_RE = r"(?:\d+(?:[.,]\d+)?)"
+_VOLUME_RE = re.compile(
+    rf"(?<!\w)({_NUMBER_RE})\s*(fl\s*oz|fluid\s*ounces?|millilit(?:er|re)s?|ml|cl|lit(?:er|re)s?|l|oz)(?!\w)",
+    re.I,
+)
+_MULTI_PACK_RE = re.compile(
+    rf"(?<!\w)(\d+)\s*[x×]\s*({_NUMBER_RE})\s*(ml|cl|l|millilit(?:er|re)s?)(?!\w)",
+    re.I,
+)
+
+# These are lexical aliases, not fuzzy or substring matches. Database aliases
+# remain the source of truth for retailer-specific and newly reviewed names.
 _BRAND_ALIASES = {
-    "christian dior": "dior", "dior": "dior",
-    "nishane istanbul": "nishane", "nishane": "nishane",
+    "christian dior": "dior",
+    "dior": "dior",
+    "nishane istanbul": "nishane",
+    "nishane": "nishane",
+}
+
+_CONCENTRATION_ALIASES = {
+    "eau de parfum": "edp",
+    "eau parfum": "edp",
+    "eau de toilette": "edt",
+    "eau toilette": "edt",
+    "eau de cologne": "edc",
+    "eau cologne": "edc",
+    "eau fraiche": "eau_fraiche",
+    "eau fraiche parfumee": "eau_fraiche",
+    "extrait de parfum": "extrait",
+    "parfum extrait": "extrait",
+    "parfum extract": "extrait",
+    "parfum extrakt": "extrait",
+    "estratto di profumo": "extrait",
+    "acqua di profumo": "edp",
+    "acqua di toilette": "edt",
+    "acqua di colonia": "edc",
+    "edp": "edp",
+    "edt": "edt",
+    "edc": "edc",
+    "extrait": "extrait",
+    "parfum": "parfum",
+}
+_MARKET_CONCENTRATION_ALIASES = {
+    "LU": {"eau fraiche": "eau_fraiche", "eau fraiche parfumee": "eau_fraiche"},
+    "BE": {"eau fraiche": "eau_fraiche", "eau fraiche parfumee": "eau_fraiche"},
+    "FR": {"eau fraiche": "eau_fraiche", "eau fraiche parfumee": "eau_fraiche"},
+    "DE": {"parfum extrakt": "extrait"},
+    "IT": {
+        "estratto di profumo": "extrait",
+        "acqua di profumo": "edp",
+        "acqua di toilette": "edt",
+        "acqua di colonia": "edc",
+    },
+    "NL": {"parfum extract": "extrait"},
+}
+_ALL_CONCENTRATION_ALIASES = {
+    **_CONCENTRATION_ALIASES,
+    **{phrase: code for aliases in _MARKET_CONCENTRATION_ALIASES.values()
+       for phrase, code in aliases.items()},
+}
+_CONCENTRATION_PATTERNS = tuple(
+    sorted(_ALL_CONCENTRATION_ALIASES, key=len, reverse=True)
+)
+_FORMAT_PATTERNS = {
+    "is_tester": ("tester", "testeur", "probiergroesse"),
+    "is_refill": ("refill", "recharge", "ricarica", "nachfullbar", "navulbaar"),
+    "is_gift_set": ("gift set", "coffret", "geschenkset", "confezione regalo", "cadeauset"),
+    "is_mini": ("mini", "miniature", "minature", "miniflasche", "miniflesje"),
+}
+
+_METRIC_UNITS = {
+    "ml": Decimal("1"),
+    "milliliter": Decimal("1"),
+    "milliliters": Decimal("1"),
+    "millilitre": Decimal("1"),
+    "millilitres": Decimal("1"),
+    "cl": Decimal("10"),
+    "l": Decimal("1000"),
+    "liter": Decimal("1000"),
+    "liters": Decimal("1000"),
+    "litre": Decimal("1000"),
+    "litres": Decimal("1000"),
 }
 
 
 def normalize_text(value: str | None) -> str:
-    """Normalize Unicode, accents, case and punctuation into stable tokens."""
+    """Unicode NFKC/casefold, remove accents and punctuation, collapse spaces."""
     if value is None:
         return ""
-    decomposed = unicodedata.normalize("NFKD", str(value))
-    unaccented = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
-    return _SPACE_RE.sub(" ", _NON_ALNUM_RE.sub(" ", unaccented.casefold().replace("&", " and "))).strip()
+    compatible = unicodedata.normalize("NFKC", str(value))
+    decomposed = unicodedata.normalize("NFKD", compatible.casefold())
+    unaccented = "".join(
+        char for char in decomposed if not unicodedata.combining(char)
+    )
+    return _SPACE_RE.sub(
+        " ",
+        _NON_ALNUM_RE.sub(" ", unaccented.replace("&", " and ")),
+    ).strip()
 
 
 def normalize_brand(value: str | None) -> str:
-    """Use exact, curated aliases only; never collapse brand substrings."""
+    """Normalize a complete brand label; never match brand substrings."""
     normalized = normalize_text(value)
     return _BRAND_ALIASES.get(normalized, normalized)
 
 
-def normalize_gtin(value: Any) -> str | None:
-    """Normalize and checksum-validate a GS1 GTIN-8/12/13/14 value.
+def normalize_retailer_product_id(value: Any) -> str | None:
+    """Normalize a retailer-local ID without changing its case or leading zeroes.
 
-    Spaces and hyphens are accepted as display separators. Letters, other
-    punctuation, unsupported lengths and invalid check digits are rejected.
-    Leading zeroes are preserved.
+    This is intentionally not GTIN normalization. IDs remain scoped by store
+    and are treated as opaque, case-sensitive retailer values.
     """
+    if value is None or isinstance(value, (bool, dict, list, tuple, set)):
+        return None
+    result = unicodedata.normalize("NFKC", str(value)).strip()
+    if not result or any(ord(char) < 32 for char in result):
+        return None
+    return result
+
+
+@dataclass(frozen=True)
+class GtinNormalization:
+    source_value: str
+    normalized_gtin: str | None
+    valid: bool
+    reason: str
+
+
+def parse_gtin(value: Any) -> GtinNormalization:
+    """Validate a GS1 GTIN-8/12/13/14 and retain the original supplied value."""
     if value is None or isinstance(value, bool):
-        return None
+        return GtinNormalization(str(value), None, False, "missing_or_non_string_gtin")
     raw = str(value).strip()
-    if not raw or not re.fullmatch(r"[0-9\s-]+", raw):
-        return None
+    if not raw:
+        return GtinNormalization(raw, None, False, "empty_gtin")
+    if not re.fullmatch(r"[0-9\s-]+", raw):
+        return GtinNormalization(raw, None, False, "gtin_contains_non_numeric_characters")
     digits = re.sub(r"[\s-]", "", raw)
     if len(digits) not in {8, 12, 13, 14}:
-        return None
+        return GtinNormalization(raw, None, False, "unsupported_gtin_length")
     body = digits[:-1]
     weighted_sum = sum(
         int(digit) * (3 if (len(body) - 1 - index) % 2 == 0 else 1)
         for index, digit in enumerate(body)
     )
-    expected_check_digit = (10 - (weighted_sum % 10)) % 10
-    if expected_check_digit != int(digits[-1]):
-        return None
-    return digits
+    expected = (10 - weighted_sum % 10) % 10
+    if expected != int(digits[-1]):
+        return GtinNormalization(raw, None, False, "invalid_gtin_check_digit")
+    return GtinNormalization(raw, digits, True, "valid_gs1_gtin")
 
 
-def extract_concentration(value: str | None) -> str | None:
-    """Return an explicit known concentration, or None when not supplied."""
+def normalize_gtin(value: Any) -> str | None:
+    """Compatibility helper returning a valid normalized GTIN or None."""
+    result = parse_gtin(value)
+    return result.normalized_gtin if result.valid else None
+
+
+def extract_concentration(value: str | None, *, market: str | None = None) -> str | None:
+    """Recognize explicit concentration terms across LU/BE/FR/DE/IT/NL listings.
+
+    Unknown terms remain unknown. The generic word 'parfum' is only accepted
+    when it is the entire value or a trailing concentration marker.
+    """
     normalized = normalize_text(value)
-    for phrase in sorted(_CONCENTRATIONS, key=len, reverse=True):
+    if not normalized:
+        return None
+    market_code = market.strip().upper() if isinstance(market, str) else None
+    if market_code in _MARKET_CONCENTRATION_ALIASES:
+        for phrase, concentration in sorted(
+            _MARKET_CONCENTRATION_ALIASES[market_code].items(),
+            key=lambda item: len(item[0]), reverse=True,
+        ):
+            if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", normalized):
+                return concentration
+    for phrase in _CONCENTRATION_PATTERNS:
+        if phrase == "parfum":
+            if normalized == "parfum" or re.search(r"(?<!\w)parfum(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?$", normalized):
+                return "parfum"
+            continue
         if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", normalized):
-            return _CONCENTRATIONS[phrase]
+            return _ALL_CONCENTRATION_ALIASES[phrase]
     return None
 
 
 def extract_size_ml(value: Any) -> int | None:
-    """Accept only positive integral millilitres."""
+    """Accept only positive integral millilitres from a numeric ML field."""
     if value is None or isinstance(value, bool):
         return None
     try:
@@ -89,56 +218,88 @@ def extract_size_ml(value: Any) -> int | None:
 
 
 def extract_size_from_text(value: str | None) -> int | None:
-    """Extract ML values only; do not convert ambiguous package units."""
+    """Extract unambiguous metric volume; leave ounce and multipack sizes unresolved."""
     if not value:
         return None
-    for match in _VOLUME_RE.finditer(value):
-        if match.group(2).casefold() in {"ml", "millilitre", "milliliter"}:
-            return extract_size_ml(match.group(1))
-    return None
+    if _MULTI_PACK_RE.search(value):
+        return None
+    matches = list(_VOLUME_RE.finditer(value))
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    unit = normalize_text(match.group(2)).replace(" ", "")
+    if unit not in _METRIC_UNITS:
+        return None
+    try:
+        amount = Decimal(match.group(1).replace(",", ".")) * _METRIC_UNITS[unit]
+    except InvalidOperation:
+        return None
+    if amount <= 0 or amount != amount.to_integral_value():
+        return None
+    return int(amount)
 
 
 def extract_format_flags(value: str | None) -> dict[str, bool]:
-    """Detect explicit sellable format markers from a retailer title."""
+    """Detect explicit sellable format markers, including multilingual variants."""
     normalized = normalize_text(value)
-    return {
-        "is_tester": bool(re.search(r"(?<!\w)tester(?!\w)", normalized)),
-        "is_refill": bool(re.search(r"(?<!\w)(refill|recharge)(?!\w)", normalized)),
-        "is_gift_set": bool(re.search(r"(?<!\w)(gift set|coffret)(?!\w)", normalized)),
-        "is_mini": bool(re.search(r"(?<!\w)(mini|miniature|minature)(?!\w)", normalized)),
+    result = {
+        field: any(
+            re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", normalized)
+            for alias in aliases
+        )
+        for field, aliases in _FORMAT_PATTERNS.items()
     }
+    result["is_multi_pack"] = bool(_MULTI_PACK_RE.search(value or ""))
+    return result
 
 
 def normalize_fragrance_name(value: str | None) -> str:
-    """Remove known concentration/format/volume tokens from a base fragrance name.
+    """Remove explicit concentration/volume/format suffixes without deleting names.
 
-    Numeric model/name tokens are retained unless followed by an explicit
-    recognized volume unit.
+    In particular, 'Eau d'Issey' and 'Parfum d'Empire' are retained: generic
+    'eau' and 'de' tokens are not globally discarded.
     """
-    normalized = normalize_text(value)
+    source = str(value or "")
+    source = _MULTI_PACK_RE.sub(" ", source)
+    source = _VOLUME_RE.sub(" ", source)
+    normalized = normalize_text(source)
     if not normalized:
         return ""
+    # Remove known multiword concentration phrases, longest first.
+    for phrase in _CONCENTRATION_PATTERNS:
+        if phrase == "parfum":
+            continue
+        normalized = re.sub(
+            rf"(?<!\w){re.escape(phrase)}(?!\w)", " ", normalized
+        )
     tokens = normalized.split()
     removable = {
-        "eau", "de", "parfum", "edp", "toilette", "edt", "cologne", "edc",
-        "extrait", "tester", "refill", "recharge", "coffret", "mini",
-        "miniature", "minature", "spray", "vap",
+        "edp", "edt", "edc", "extrait", "tester", "testeur",
+        "refill", "recharge", "ricarica", "coffret", "geschenkset",
+        "cadeauset", "mini", "miniature", "minature", "spray", "vap",
     }
     result: list[str] = []
-    i = 0
-    while i < len(tokens):
-        token = tokens[i]
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
         if token in removable:
-            i += 1
+            index += 1
             continue
-        if re.fullmatch(r"\d+(?:[.,]\d+)?", token) and i + 1 < len(tokens) and tokens[i + 1] in {"ml", "cl", "l", "oz", "vap"}:
-            i += 2
+        if token == "parfum" and (
+            index == len(tokens) - 1
+            or (index + 1 < len(tokens) and re.fullmatch(r"\d+(?:[.,]\d+)?", tokens[index + 1]))
+        ):
+            index += 1
             continue
+        if re.fullmatch(r"\d+(?:[.,]\d+)?", token) and index + 1 < len(tokens):
+            if tokens[index + 1] in {"ml", "cl", "l", "oz", "vap"}:
+                index += 2
+                continue
         if token in {"ml", "cl", "oz", "vap"}:
-            i += 1
+            index += 1
             continue
         result.append(token)
-        i += 1
+        index += 1
     return " ".join(result).strip()
 
 
@@ -152,17 +313,22 @@ class CanonicalIdentity:
     is_refill: bool | None
     is_gift_set: bool | None
     is_mini: bool | None
+    is_multi_pack: bool | None = None
 
     @property
     def canonical_key(self) -> str:
-        """Stable variant key; missing values remain distinct from explicit false."""
+        """Versioned, deterministic key; unknown values never become wildcards."""
         fields = (
-            self.brand, self.fragrance, self.concentration or "unknown",
+            "v2",
+            self.brand or "unknown",
+            self.fragrance or "unknown",
+            self.concentration or "unknown",
             str(self.size_ml) if self.size_ml is not None else "unknown",
             "tester" if self.is_tester is True else "regular" if self.is_tester is False else "unknown",
             "refill" if self.is_refill is True else "standard" if self.is_refill is False else "unknown",
             "gift_set" if self.is_gift_set is True else "single" if self.is_gift_set is False else "unknown",
             "mini" if self.is_mini is True else "standard" if self.is_mini is False else "unknown",
+            "multi_pack" if self.is_multi_pack is True else "single_pack" if self.is_multi_pack is False else "unknown",
         )
         return "|".join(fields)
 
@@ -178,14 +344,17 @@ def build_identity(
     is_refill: bool | None = None,
     is_gift_set: bool | None = None,
     is_mini: bool | None = None,
+    is_multi_pack: bool | None = None,
+    market: str | None = None,
 ) -> CanonicalIdentity:
-    """Build a canonical identity without losing variant attributes."""
+    """Build a conservative canonical identity from explicit source evidence."""
     full_title = title or fragrance_name or ""
-    # Only an explicitly supplied retailer/product title can establish that a
-    # format marker is absent. A bare canonical name must remain unknown.
     title_is_authoritative = bool(title and str(title).strip())
     flags = extract_format_flags(title if title_is_authoritative else None)
-    resolved_concentration = extract_concentration(concentration) or extract_concentration(full_title)
+    resolved_concentration = (
+        extract_concentration(concentration, market=market)
+        or extract_concentration(full_title, market=market)
+    )
     resolved_size = extract_size_ml(size_ml)
     if resolved_size is None:
         resolved_size = extract_size_from_text(full_title)
@@ -198,4 +367,8 @@ def build_identity(
         is_refill=flags["is_refill"] if is_refill is None and title_is_authoritative else is_refill,
         is_gift_set=flags["is_gift_set"] if is_gift_set is None and title_is_authoritative else is_gift_set,
         is_mini=flags["is_mini"] if is_mini is None and title_is_authoritative else is_mini,
+        is_multi_pack=(
+            True if flags["is_multi_pack"] else is_multi_pack
+            if is_multi_pack is not None else False if title_is_authoritative else None
+        ),
     )
