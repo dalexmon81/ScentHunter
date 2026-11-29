@@ -108,7 +108,11 @@ def normalize_offer(
     size_ml = _size_ml(_first_value(record, _SIZE_FIELDS))
     price = _price(_first_value(record, _PRICE_FIELDS))
     product_url = _http_url(_first_value(record, _URL_FIELDS))
-    retailer_product_id = _text(_first_value(record, _ID_FIELDS))
+    retailer_product_id = normalize_retailer_product_id(
+        _first_value(record, _ID_FIELDS)
+    )
+    gtin_raw = _text(_first_value(record, _GTIN_FIELDS))
+    gtin_result = parse_gtin(gtin_raw) if gtin_raw is not None else None
     availability = _availability(_first_value(record, _AVAILABILITY_FIELDS))
     retailer_image_url = _http_url(_first_value(record, _IMAGE_FIELDS))
 
@@ -131,6 +135,9 @@ def normalize_offer(
         availability=availability,
         retailer_image_url=retailer_image_url,
         raw_payload=dict(record),
+        gtin_raw=gtin_raw,
+        gtin_normalized=gtin_result.normalized_gtin if gtin_result else None,
+        gtin_validation_reason=gtin_result.reason if gtin_result else None,
     )
 
 
