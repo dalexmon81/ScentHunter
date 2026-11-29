@@ -22,7 +22,8 @@ from app.models import (
     ProductVariant, ProductVariantAlias, ProductVariantGtin, StoreProduct,
 )
 from app.catalog.normalization import (
-    build_identity, extract_concentration, normalize_brand, normalize_fragrance_name, normalize_text,
+    build_identity, extract_concentration, normalize_brand, normalize_fragrance_name,
+    normalize_gtin, normalize_retailer_product_id, normalize_text,
 )
 
 
@@ -41,22 +42,8 @@ class CanonicalMatchResult:
 
 
 def _gtin(value: Any) -> str | None:
-    """Normalize and validate GTIN length and GS1 check digit."""
-    if value is None:
-        return None
-    raw = str(value).strip()
-    if not re.fullmatch(r"[0-9\s-]+", raw):
-        return None
-    digits = re.sub(r"[\s-]", "", raw)
-    if len(digits) not in {8, 12, 13, 14}:
-        return None
-    body = [int(char) for char in digits[:-1]]
-    weighted_sum = sum(
-        digit * (3 if offset % 2 == 0 else 1)
-        for offset, digit in enumerate(reversed(body))
-    )
-    expected = (10 - weighted_sum % 10) % 10
-    return digits if expected == int(digits[-1]) else None
+    """Compatibility wrapper around the shared GS1 GTIN validator."""
+    return normalize_gtin(value)
 
 
 def _fragrance_name_from_title(title: str, brand: str | None) -> str:
@@ -113,6 +100,8 @@ def _gtin_metadata_conflicts(session: Session, variant: ProductVariant, record: 
         conflicts.append("concentration")
     if identity.size_ml is not None and identity.size_ml != variant.size_ml:
         conflicts.append("size_ml")
+    if identity.is_multi_pack is True:
+        conflicts.append("multi_pack_requires_distinct_variant")
     for field_name in ("is_tester", "is_refill", "is_gift_set", "is_mini"):
         source_value = getattr(identity, field_name)
         canonical_value = getattr(variant, field_name)
@@ -228,7 +217,9 @@ def resolve_canonical_variant(
                 variant.id, "gtin_exact", Decimal("1.000"), "exact_gtin_match"
             ), "matched")
 
-    external_id = str(external_product_id or record.get("external_product_id") or "").strip()
+    external_id = normalize_retailer_product_id(
+        external_product_id or record.get("external_product_id")
+    ) or ""
     title = record.get("title") or record.get("raw_name")
     if external_id:
         retailer_product = session.scalar(select(StoreProduct).where(
@@ -297,7 +288,10 @@ def resolve_canonical_variant(
         title=str(title), concentration=str(concentration), size_ml=size_ml,
         is_tester=record.get("is_tester"), is_refill=record.get("is_refill"),
         is_gift_set=record.get("is_gift_set"), is_mini=record.get("is_mini"),
+        market=record.get("market") or record.get("country"),
     )
+    if identity.is_multi_pack is True:
+        return CanonicalMatchResult(None, "multi_pack_requires_distinct_variant")
     if not identity.brand or not identity.fragrance or not identity.concentration or identity.size_ml is None:
         return CanonicalMatchResult(None, "incomplete_normalized_variant_identity")
     # A source title is required so absence of tester/refill/gift/mini markers
