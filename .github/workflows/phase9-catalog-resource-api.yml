@@ -1,0 +1,46 @@
+name: Phase 9 read-only catalog resource API
+
+on:
+  push:
+    branches:
+      - phase9-readonly-resource-api-20261129
+    paths:
+      - "backend/app/api/catalog_resources.py"
+      - "backend/postgres_main.py"
+      - "backend/tests/test_catalog_resource_api.py"
+      - ".github/workflows/phase9-catalog-resource-api.yml"
+  pull_request:
+    branches:
+      - phase7-postgres-trigram-search-20261129
+    paths:
+      - "backend/app/api/catalog_resources.py"
+      - "backend/postgres_main.py"
+      - "backend/tests/test_catalog_resource_api.py"
+      - ".github/workflows/phase9-catalog-resource-api.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  catalog-resource-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt pytest
+      - name: Compile PostgreSQL API
+        run: python -m compileall -q backend/app/api backend/postgres_main.py
+      - name: Verify read-only catalog resource endpoints
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+        run: pytest -q tests/test_catalog_resource_api.py tests/test_postgres_main.py
+      - name: Verify catalog publication and ranking regressions
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+        run: pytest -q tests/test_catalog_search_token_tolerance.py tests/test_offer_ranking.py
