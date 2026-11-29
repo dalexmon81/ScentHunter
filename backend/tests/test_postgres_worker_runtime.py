@@ -6,7 +6,6 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import create_engine, delete, select
 
-from app.workers import postgres_queue
 from app.workers.postgres_queue import _jobs, enqueue
 from app.workers.postgres_worker import process_next_job
 from app.workers.runtime import get_handler, register_handler
@@ -19,7 +18,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-class PostgresWorkerRuntimeTests:
+class TestPostgresWorkerRuntime:
     def setup_method(self):
         self.engine = create_engine(DATABASE_URL, pool_pre_ping=True)
         with self.engine.begin() as connection:
