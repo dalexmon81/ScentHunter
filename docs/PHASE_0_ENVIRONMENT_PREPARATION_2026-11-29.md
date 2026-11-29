@@ -443,3 +443,52 @@ Per separare i log API da quelli del Worker è stato aggiunto il workflow
 - Nessun acquisto crediti o upgrade Neon è stato eseguito o proposto come prerequisito.
 
 **Decisione:** Fase 0 resta aperta per due gate esterni non completati: (1) recupero e valutazione dell'artifact API; (2) backup indipendente e restore verificato del database PostgreSQL dopo il ripristino naturale dell'accesso Neon. La Fase 1 non deve iniziare prima della chiusura documentata di questi gate, salvo autorizzazione esplicita a procedere con rischio database formalmente accettato.
+
+
+## 15. Diagnostica API dedicata — quota Neon esaurita (2026-11-29)
+
+### Run e artifact
+
+- Workflow run: https://github.com/dalexmon81/ScentHunter/actions/runs/46225988385
+- Commit analizzato: `2c07ccf2b043f94c6b85531b83fd1179b7cffda4` (merge della PR #1002).
+- Job: `api-log-diagnostics`, job ID `141231050475`, conclusione `success`; tutti i 5 step completati.
+- Artifact: `phase0-api-only-diagnostics`, ID `15296400220`, 3,048 byte, retention fino al 2026-12-29.
+- Artifact URL: https://github.com/dalexmon81/ScentHunter/actions/runs/46225988385/artifacts/15296400220
+- Il workflow ha acquisito 100 righe API e filtrato 30 righe diagnostiche. La conclusione success certifica la raccolta e il caricamento dell'artifact, non la salute applicativa dell'API.
+
+### Stato macchina e errore applicativo
+
+- Macchina API: `2861625cd341d8`, `State=started`, `HostStatus=ok`, regione `ams`.
+- Immagine: `scenthunter:deployment-01M8DP2T64RQ4SK9V22ATSPZQZ`.
+- Nei log API del 2026-11-29 alle 04:42:44 UTC compare `psycopg.OperationalError` incapsulato in `sqlalchemy.exc.OperationalError`.
+- Il server Neon rifiuta la connessione con il messaggio esplicito: `Your account or project has exceeded the quota. Upgrade your plan to increase limits.`
+- Host coinvolto: `ep-aged-thunder-ba5bz2vz.c-8.eu-central-1.aws.neon.tech`, database runtime già identificato come `scenthunter_offerfirst`.
+- Lo stack trace mostra il fallimento durante l'acquisizione di una connessione SQLAlchemy/psycopg. Non è un semplice warning né un errore di rete generico: la risposta del server indica il superamento della quota del progetto/account Neon.
+
+### Impatto verificato e correzione della valutazione precedente
+
+La sezione 13 riportava l'impatto sull'API come probabile ma non ancora verificato. Questa run fornisce la prova diretta: **anche l'API non riesce a collegarsi al database condiviso con il Worker** al timestamp dei log.
+
+Quindi:
+- **Confermato:** sia il Worker (sezione 13) sia l'API (questa sezione) ricevono un rifiuto di connessione dal medesimo progetto Neon per quota superata.
+- **Confermato:** le macchine Fly risultano avviate e gli host risultano sani a livello infrastrutturale, ma questo non dimostra che i servizi applicativi siano funzionali.
+- **Impatto funzionale:** le operazioni API che richiedono PostgreSQL non possono completare quando il server rifiuta la connessione. Il Worker non può prelevare job dalla coda in tale condizione.
+- **Non dimostrato:** perdita, corruzione o modifica dei dati. Questi log non sono una prova di danno ai dati.
+- **Non eseguito:** nessun dump, restore, query di verifica dati o scrittura DB.
+
+### Decisione operativa
+
+1. Non eseguire deploy, restart, migrazioni, seed, import o cutover.
+2. Non ripetere connessioni di prova a Neon finché la quota resta esaurita.
+3. Non acquistare crediti, non fare upgrade e non modificare endpoint o secret.
+4. Conservare entrambi gli artifact diagnostici API e Worker.
+5. Quando l'accesso Neon tornerà disponibile naturalmente, effettuare una singola verifica read-only di identità/connettività; solo dopo pianificare dump indipendente, checksum, ispezione del dump e restore su database isolato.
+6. Verificare in seguito il recupero applicativo da log: richieste API DB-backed riuscite e Worker capace di acquisire/completare job. Stato `started` da solo non è sufficiente.
+
+### Stato complessivo della Fase 0 — aggiornamento prevalente
+
+Questa sezione aggiorna e prevale sulle formulazioni precedenti che indicavano l'impatto API come non verificato. La diagnostica API è ora completata e ha confermato la stessa causa bloccante rilevata sul Worker.
+
+**Fase 0 NON è completata.** Il gate diagnostico API/Worker è stato chiuso con esito negativo sul runtime: entrambi i processi non riescono a usare il database a causa della quota Neon esaurita. Resta aperto il gate del backup PostgreSQL indipendente e del restore verificato su database isolato. Finché la quota blocca il database sorgente, questo gate non può essere certificato senza violare i vincoli di sicurezza.
+
+La Fase 1 resta sospesa. Nessuna attività di migrazione o modifica applicativa deve essere avviata come se il database fosse disponibile.
