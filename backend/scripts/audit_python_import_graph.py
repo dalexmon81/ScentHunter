@@ -95,6 +95,7 @@ def build_import_graph(root: Path) -> dict[str, Any]:
                     base = node.module or ""
                 if base:
                     local_base = _canonical_local_name(base, modules, packages, root.name)
+                    found_local_target = local_base is not None
                     if local_base:
                         targets.append(local_base)
                     for alias in node.names:
@@ -102,9 +103,19 @@ def build_import_graph(root: Path) -> dict[str, Any]:
                         local_candidate = _canonical_local_name(candidate, modules, packages, root.name)
                         if local_candidate:
                             targets.append(local_candidate)
+                            found_local_target = True
+                    if relative and not found_local_target:
+                        unresolved_relative.append({
+                            "file": path.relative_to(root).as_posix(),
+                            "line": node.lineno,
+                            "module": base,
+                        })
                 elif relative:
-                    if base:
-                        targets.append(base)
+                    unresolved_relative.append({
+                        "file": path.relative_to(root).as_posix(),
+                        "line": node.lineno,
+                        "module": base,
+                    })
             for target in sorted(set(targets)):
                 local_target = _canonical_local_name(target, modules, packages, root.name)
                 if local_target:
