@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     Brand, BrandAlias, Fragrance, FragranceAlias, Offer,
-    ProductVariant, ProductVariantAlias, ProductVariantGtin, StoreProduct,
+    ProductVariant, ProductVariantAlias, ProductVariantGtin, Store, StoreProduct,
 )
 from app.catalog.normalization import (
     build_identity, extract_concentration, normalize_brand, normalize_fragrance_name,
@@ -189,6 +189,10 @@ def resolve_canonical_variant(
     record: dict,
 ) -> CanonicalMatchResult:
     """Resolve one product using database identities only; never consult legacy IDs."""
+    if not record.get("market") and not record.get("country"):
+        store = session.get(Store, store_id)
+        if store is not None and store.country:
+            record = {**record, "market": store.country}
     raw_gtin = record.get("gtin") or record.get("ean")
     gtin = _gtin(raw_gtin)
     if raw_gtin not in (None, "") and gtin is None:
