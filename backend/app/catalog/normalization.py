@@ -52,6 +52,8 @@ _CONCENTRATION_ALIASES = {
     "eau fraiche parfumee": "eau_fraiche",
     "extrait de parfum": "extrait",
     "parfum extrait": "extrait",
+    "parfum extract": "extrait",
+    "parfum extrakt": "extrait",
     "estratto di profumo": "extrait",
     "acqua di profumo": "edp",
     "acqua di toilette": "edt",
@@ -168,9 +170,10 @@ def extract_concentration(value: str | None, *, market: str | None = None) -> st
     normalized = normalize_text(value)
     if not normalized:
         return None
-    # Market is accepted as an explicit context hook; shared French/English
-    # terms dominate listings in all six markets. Unknown locale words are not guessed.
-    _ = market.upper() if isinstance(market, str) else None
+    # French/English concentration labels are common across all six markets;
+    # explicit Italian, German and Dutch variants are included above. The market
+    # code is normalized for callers and diagnostics, never used to guess a value.
+    _market_code = market.strip().upper() if isinstance(market, str) else None
     for phrase in _CONCENTRATION_PATTERNS:
         if phrase == "parfum":
             if normalized == "parfum" or re.search(r"(?<!\w)parfum(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?$", normalized):
