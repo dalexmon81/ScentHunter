@@ -31,7 +31,7 @@ Il branch \`backup/phase0-pre-migration-2026-11-28\` esiste e punta allo stesso 
 - Sviluppo ordinario: un branch dedicato creato da \`main\`, una modifica logica per branch, PR verso \`main\`.
 - Branch documentale di questa Fase 0: \`docs/phase0-environment-preparation-20261129\`.
 - Branch di lavoro separato già creato per la correzione SH-16: \`fix/legacy-partial-discovery-status-20261129\`. Non è un branch di backup e non va confuso con il branch documentale.
-- Non riprendere automaticamente branch storici o branch di PR come base: prima confrontare commit base, modifiche e stato della PR.
+- Confronto eseguito: `refactor/catalog-first-architecture` è divergente da `main` (394 commit ahead e 439 behind); `refactor/catalog-first-architecture-reconciled-20261120` è divergente (6 ahead e 436 behind); `phase1-catalog-boundary-tests-2026-11-24` è 137 commit behind. Nessuno di questi è una base sicura per il lavoro corrente. La base corretta è `main` al commit `1847033aae08c9d2e50479a2e947e330a3088c20`; creare branch tematici da questo commit e integrare tramite PR.
 
 ### PR aperte rilevate
 
@@ -272,7 +272,7 @@ Interrompere immediatamente l'operazione e non tentare retry automatici se si ve
 | Configurazione Fly | Verificata da file versionati; runtime live non verificato |
 | API e worker | Entry point e stage verificati da codice/config |
 | Configurazione database | Verificata da codice/config; secret non letti |
-| PostgreSQL isolato | Predisposto nel workflow CI; non eseguito |
+| PostgreSQL isolato | Workflow CI PostgreSQL 16 eseguito con successo (run 46120119334) |
 | Backup e restore DB | Non certificati; gate aperto |
 | Criteri di arresto | Documentati |
 
@@ -283,10 +283,12 @@ Interrompere immediatamente l'operazione e non tentare retry automatici se si ve
 - Nessun workflow GitHub Actions avviato.
 - Nessun deploy o comando Fly.
 - Nessuna modifica a secret o configurazioni di produzione.
-- Nessun test dichiarato come eseguito.
+- Nessun nuovo test è stato avviato in questa rilevazione; è stata verificata l'esecuzione CI già completata con successo del 2026-11-28 (run 46120119334).
 
 ### Decisione
 
-La preparazione GitHub/codice è pronta e documentata. La Fase 0 è **completata per repository, branch, JSON, configurazioni statiche e criteri di sicurezza**; resta **parzialmente aperta** per il test effettivo PostgreSQL (il servizio CI è già configurato ma non eseguito) e per la prova indipendente di backup/restore del database, che non può essere certificata senza un ambiente database disponibile e senza l'accesso autorizzato al sistema di backup.
+La preparazione GitHub/codice è completata per tutto ciò che è verificabile senza Neon: repository e branch inventariati, base di sviluppo individuata, snapshot codice/JSON preservati, workflow censiti, configurazione di API/worker/database documentata e PostgreSQL isolato CI già provato con esito positivo.
 
-Non iniziare migrazioni, seed, cutover o deploy finché questi due gate non sono chiusi.
+Restano due verifiche non certificabili con gli accessi disponibili in questa sessione: (1) stato live di macchine/processi/volumi Fly, perché il workflow dedicato è solo `workflow_dispatch` e non è disponibile un'azione diretta Fly; (2) backup e restore del database operativo, perché la procedura versionata è ritirata e non è possibile verificare un backup indipendente senza collegarsi al database sorgente (Neon escluso). Non sono state sostituite queste prove con supposizioni.
+
+**Esito:** Fase 0 completata per tutte le attività eseguibili senza Neon; i due controlli runtime/backup DB restano esplicitamente non verificati. Nessuna migrazione, seed, cutover o deploy è stato eseguito.
