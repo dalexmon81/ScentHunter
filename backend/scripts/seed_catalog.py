@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
+from app.catalog.normalization import normalize_gtin
 from app.db import make_engine
 from app.models import Brand, Fragrance, ProductVariant, Store, LegacyProductIdMap, LegacyVariantIdMap
 from scenthunter_next_engine.catalog_repository import merge_supplemental_catalog
@@ -90,23 +91,11 @@ def stable_id(kind: str, source_id: str) -> uuid.UUID:
 
 
 def _normalize_gtin(value: object) -> str:
-    """Normalize a GTIN and verify its GS1 check digit."""
-    raw = str(value or "").strip()
-    if not re.fullmatch(r"[0-9\s-]+", raw):
-        raise ValueError(f"invalid GTIN characters: {raw!r}")
-    digits = re.sub(r"[\s-]", "", raw)
-    if len(digits) not in {8, 12, 13, 14}:
-        raise ValueError(f"invalid GTIN length: {raw!r}")
-    body = [int(char) for char in digits[:-1]]
-    weighted_sum = sum(
-        digit * (3 if offset % 2 == 0 else 1)
-        for offset, digit in enumerate(reversed(body))
-    )
-    expected = (10 - weighted_sum % 10) % 10
-    if expected != int(digits[-1]):
-        raise ValueError(f"invalid GTIN check digit: {raw!r}")
-    return digits
-
+    """Use the shared GS1 validator for all catalog GTIN imports."""
+    normalized = normalize_gtin(value)
+    if normalized is None:
+        raise ValueError(f"invalid GTIN or GS1 check digit: {value!r}")
+    return normalized
 
 def extract_variant_gtin(variant: dict) -> str | None:
     """Read the catalog's plural GTIN field without silently losing identities.
