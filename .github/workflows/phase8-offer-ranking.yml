@@ -1,0 +1,64 @@
+name: Phase 8 transparent offer ranking
+
+on:
+  push:
+    branches:
+      - phase8-transparent-offer-ranking-20261129
+    paths:
+      - "backend/app/pricing/offer_ranking.py"
+      - "backend/app/search/catalog.py"
+      - "backend/tests/test_offer_ranking.py"
+      - "backend/tests/test_catalog_search_offer_ranking.py"
+      - "frontend/index.html"
+      - ".github/workflows/phase8-offer-ranking.yml"
+  pull_request:
+    branches:
+      - phase4-approved-retailer-contract-20261129
+    paths:
+      - "backend/app/pricing/offer_ranking.py"
+      - "backend/app/search/catalog.py"
+      - "backend/tests/test_offer_ranking.py"
+      - "backend/tests/test_catalog_search_offer_ranking.py"
+      - "frontend/index.html"
+      - ".github/workflows/phase8-offer-ranking.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offer-ranking:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt pytest
+      - name: Compile backend pricing and search packages
+        run: python -m compileall -q backend/app/pricing backend/app/search
+      - name: Run ranking and catalog search regression tests
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+        run: |
+          pytest -q tests/test_offer_ranking.py tests/test_catalog_search_offer_ranking.py tests/test_catalog_search_token_tolerance.py
+      - name: Check frontend JavaScript syntax
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          html = Path("frontend/index.html").read_text(encoding="utf-8")
+          start = html.rfind("<script>")
+          end = html.rfind("</script>")
+          if start < 0 or end <= start:
+              raise SystemExit("frontend inline script block not found")
+          Path("/tmp/scenthunter-frontend.js").write_text(
+              html[start + len("<script>"):end], encoding="utf-8"
+          )
+          PY
+          node --check /tmp/scenthunter-frontend.js

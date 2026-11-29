@@ -766,15 +766,12 @@ function dedupeStoreOffers(offers){
     const key=store+"|"+offerSizeKey(offer);
     const previous=byStoreAndSize.get(key);
     if(!previous){byStoreAndSize.set(key,offer);return;}
-    const score=item=>[hasValidOfferPrice(item)&&!isOfferOutOfStock(item)?0:hasValidOfferPrice(item)?1:2,shNum(item),-(Date.parse(item?.captured_at||"")||0)];
-    const a=score(offer),b=score(previous);
-    if(a[0]<b[0]||(a[0]===b[0]&&(a[1]<b[1]||(a[1]===b[1]&&a[2]<b[2]))))byStoreAndSize.set(key,offer);
+    if(compareOfferRank(offer,previous)<0)byStoreAndSize.set(key,offer);
   });
   return [...byStoreAndSize.values()].sort((a,b)=>{
-    const aa=!hasValidOfferPrice(a)||isOfferOutOfStock(a),bb=!hasValidOfferPrice(b)||isOfferOutOfStock(b);
-    if(aa!==bb)return aa?1:-1;
-    const size=Number(offerSizeKey(a)||Infinity)-Number(offerSizeKey(b)||Infinity);
-    return size||shNum(a)-shNum(b);
+    const sizeA=Number(offerSizeKey(a)||Infinity),sizeB=Number(offerSizeKey(b)||Infinity);
+    if(sizeA!==sizeB)return sizeA-sizeB;
+    return compareOfferRank(a,b);
   });
 }
 function shNum(o){
@@ -782,6 +779,25 @@ function shNum(o){
   if(Number.isFinite(n)&&n>0)return n;
   const p=parsePrice(o&&o.price);
   return p===null||p<=0?Infinity:p;
+}
+function compareOfferRank(a,b){
+  const stockA=isOfferOutOfStock(a)?1:0,stockB=isOfferOutOfStock(b)?1:0;
+  if(stockA!==stockB)return stockA-stockB;
+  const shippingA=a?.shipping_cost!==null&&a?.shipping_cost!==undefined&&Number.isFinite(Number(a.shipping_cost))&&Number(a.shipping_cost)>=0;
+  const shippingB=b?.shipping_cost!==null&&b?.shipping_cost!==undefined&&Number.isFinite(Number(b.shipping_cost))&&Number(b.shipping_cost)>=0;
+  if(shippingA!==shippingB)return shippingA?-1:1;
+  const costA=shNum(a)+(shippingA?Number(a.shipping_cost):0);
+  const costB=shNum(b)+(shippingB?Number(b.shipping_cost):0);
+  if(Number.isFinite(costA)&&Number.isFinite(costB)&&costA!==costB)return costA-costB;
+  const freshA=Date.parse(a?.captured_at||"")||0,freshB=Date.parse(b?.captured_at||"")||0;
+  if(freshA!==freshB)return freshB-freshA;
+  const reliabilityA=a?.store_reliability_score==null?-1:Number(a.store_reliability_score);
+  const reliabilityB=b?.store_reliability_score==null?-1:Number(b.store_reliability_score);
+  if(reliabilityA!==reliabilityB)return reliabilityB-reliabilityA;
+  const confidenceA=a?.match_confidence==null?-1:Number(a.match_confidence);
+  const confidenceB=b?.match_confidence==null?-1:Number(b.match_confidence);
+  if(confidenceA!==confidenceB)return confidenceB-confidenceA;
+  return storeKey(a).localeCompare(storeKey(b));
 }
 
 /*
@@ -922,11 +938,7 @@ function getSizeGroups(g){
   });
   return [...map.entries()].map(([size,offers])=>({
     size,
-    offers:offers.sort((a,b)=>{
-      const ao=isOfferOutOfStock(a),bo=isOfferOutOfStock(b);
-      if(ao!==bo)return ao?1:-1;
-      return shNum(a)-shNum(b);
-    }),
+    offers:offers.sort(compareOfferRank),
     best:offers.find(o=>!isOfferOutOfStock(o)&&hasValidOfferPrice(o))||null
   })).sort((a,b)=>{
     if(!a.size)return 1;
@@ -969,8 +981,9 @@ function renderOffersHtml(g,img,offers,saved){
     const on=saved.some(x=>sameWishOffer(x,item));
     const updated=o.captured_at?new Date(o.captured_at):null;
     const updatedText=updated&&!Number.isNaN(updated.getTime())?`${hasValidOfferPrice(o)&&!isOfferOutOfStock(o)?"Disponibile":"Ultimo controllo"} · ${updated.toLocaleString("it-IT",{dateStyle:"short",timeStyle:"short"})}`:"";
-    const shipping=o.captured_at?(o.shipping_cost==null?"Spedizione da verificare":`Spedizione: ${formatEuro(Number(o.shipping_cost))}`):"";
-    return `<div class="offer ${!out&&n===0?"best":""}"><div class="offer-line"><div><div class="offer-store">${!out&&n===0?"🥇 ":""}${esc(displayStoreName(o.store||"Negozio"))}</div>${o.price_stale?'<div class="offer-meta">ULTIMO PREZZO NOTO · AGGIORNAMENTO IN CORSO</div>':(!out&&n===0?`<div class="offer-meta">${o.captured_at?"PREZZO PRODOTTO PIÙ BASSO":"MIGLIOR PREZZO"}</div>`:"")}${updatedText?`<div class="offer-meta">${esc(updatedText)}</div>`:""}${shipping?`<div class="offer-meta">${esc(shipping)}</div>`:""}${out?'<div class="offer-outstock">'+(hasValidOfferPrice(o)?'OUT OF STOCK':'PREZZO NON VERIFICATO')+'</div>':""}</div><div style="display:flex;align-items:center;gap:8px">${hasValidOfferPrice(o)?`<span class="offer-price">${out?`<span class="offer-meta">ULTIMO PREZZO NOTO · NON DISPONIBILE</span>`:""}${esc(shPrice(o))}</span>`:""}<button class="offer-heart ${on?"saved":""}" data-brand="${esc(item.brand)}" data-name="${esc(item.name)}" data-price="${esc(item.price)}" data-shop="${esc(item.shop)}" data-url="${esc(item.url)}" data-pic="${esc(item.pic)}">${on?"♥":"♡"}</button></div></div>${o.url?`<a class="offer-link" href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">Vai al negozio →</a>`:""}</div>`;
+    const shippingKnown=o.shipping_cost!==null&&o.shipping_cost!==undefined&&Number.isFinite(Number(o.shipping_cost))&&Number(o.shipping_cost)>=0;
+    const shipping=o.captured_at?(shippingKnown?`Spedizione: ${formatEuro(Number(o.shipping_cost))} · prodotto + spedizione: ${formatEuro(shNum(o)+Number(o.shipping_cost))}`:"Spedizione da verificare"):"";
+    return `<div class="offer ${!out&&n===0?"best":""}"><div class="offer-line"><div><div class="offer-store">${!out&&n===0?"🥇 ":""}${esc(displayStoreName(o.store||"Negozio"))}</div>${o.price_stale?'<div class="offer-meta">ULTIMO PREZZO NOTO · AGGIORNAMENTO IN CORSO</div>':(!out&&n===0?`<div class="offer-meta">${shippingKnown?"MIGLIOR CONFRONTO · PRODOTTO + SPEDIZIONE":"PREZZO PRODOTTO PIÙ BASSO · SPEDIZIONE DA VERIFICARE"}</div>`:"")}${updatedText?`<div class="offer-meta">${esc(updatedText)}</div>`:""}${shipping?`<div class="offer-meta">${esc(shipping)}</div>`:""}${out?'<div class="offer-outstock">'+(hasValidOfferPrice(o)?'OUT OF STOCK':'PREZZO NON VERIFICATO')+'</div>':""}</div><div style="display:flex;align-items:center;gap:8px">${hasValidOfferPrice(o)?`<span class="offer-price">${out?`<span class="offer-meta">ULTIMO PREZZO NOTO · NON DISPONIBILE</span>`:""}${esc(shPrice(o))}</span>`:""}<button class="offer-heart ${on?"saved":""}" data-brand="${esc(item.brand)}" data-name="${esc(item.name)}" data-price="${esc(item.price)}" data-shop="${esc(item.shop)}" data-url="${esc(item.url)}" data-pic="${esc(item.pic)}">${on?"♥":"♡"}</button></div></div>${o.url?`<a class="offer-link" href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">Vai al negozio →</a>`:""}</div>`;
   }).join("");
 }
 
@@ -1024,11 +1037,7 @@ function openProduct(i){
   if(knownSizes.length===1 && unknownSizeGroup){
     const selected=groups.find(x=>x.size===knownSizes[0]);
     const combinedOffers=[...(selected?.offers||[]),...(unknownSizeGroup.offers||[])];
-    combinedOffers.sort((a,b)=>{
-      const ao=isOfferOutOfStock(a),bo=isOfferOutOfStock(b);
-      if(ao!==bo)return ao?1:-1;
-      return shNum(a)-shNum(b);
-    });
+    combinedOffers.sort(compareOfferRank);
     renderSingleFormatComparison(g,g.image||g.fallback_image||"",combinedOffers,knownSizes[0],saved);
     return;
   }
