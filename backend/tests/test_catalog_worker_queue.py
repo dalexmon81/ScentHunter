@@ -6,7 +6,7 @@ from app.connectors.base import ConnectorUnavailable
 from app.workers.celery_app import TASK_ROUTES, celery_app, queue_is_configured, require_worker_broker
 from app.workers.queueing import enqueue_discovery
 from app.workers.runtime import clear_handlers, register_handler
-from app.workers.tasks import HandlerNotConfigured, RetryableCatalogTask, _execute
+from app.workers.tasks import HandlerNotConfigured, RetryableCatalogTask, _execute, worker_health_probe
 
 class CatalogWorkerQueueTests(unittest.TestCase):
     def tearDown(self):
@@ -17,9 +17,15 @@ class CatalogWorkerQueueTests(unittest.TestCase):
             "app.workers.tasks.discover_store_products": "discovery",
             "app.workers.tasks.fetch_store_offers": "offers",
             "app.workers.tasks.refresh_price_and_stock": "refresh",
+            "app.workers.tasks.worker_health_probe": "offers",
         }
         self.assertEqual({name: route["queue"] for name, route in TASK_ROUTES.items()}, expected)
         self.assertEqual({queue.name for queue in celery_app.conf.task_queues}, {"discovery", "offers", "refresh"})
+
+    def test_worker_health_probe_is_side_effect_free_and_validates_input(self):
+        self.assertEqual(worker_health_probe.run("ci-smoke"), {"ok": True, "probe": "ci-smoke"})
+        with self.assertRaises(ValueError):
+            worker_health_probe.run("")
 
     def test_unimplemented_pipeline_stages_are_not_registerable(self):
         for stage in ("normalize", "match", "validate", "quarantine", "reprocess"):
@@ -57,7 +63,6 @@ class CatalogWorkerQueueTests(unittest.TestCase):
         self.assertEqual(len(first), 64)
 
     def test_queue_always_routes_to_postgres(self):
-        from unittest.mock import patch
         with patch.dict(os.environ, {"SCENTHUNTER_QUEUE_BACKEND": "postgres"}, clear=True):
             with patch("app.workers.postgres_queue.enqueue", return_value="job-123") as enqueue:
                 self.assertEqual(enqueue_discovery("store-1"), "job-123")
