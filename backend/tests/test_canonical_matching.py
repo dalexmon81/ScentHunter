@@ -161,6 +161,17 @@ class CanonicalMatchingTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(_gtin(value), value)
 
+    def test_conflicting_gtin_and_ean_fields_are_rejected(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="CONFLICTING-CODES",
+            record={
+                "gtin": "3348901368247",
+                "ean": "3348901368254",
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "conflicting_gtin_values")
+
     def test_invalid_gtin_check_digit_is_rejected(self):
         result = resolve_canonical_variant(
             self.session, store_id=self.store.id, external_product_id="SKU-BAD-GTIN",
