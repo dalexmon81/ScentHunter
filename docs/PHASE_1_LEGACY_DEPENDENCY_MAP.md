@@ -157,3 +157,31 @@ This audit closes the Phase 1 *mapping* gate, not the later retirement gate. Dir
 - [x] Relevant Phase 1 domain/contract regression workflows listed above passed on the PR head.
 
 **Safety:** This document does not authorize deletion, data migration, feed removal, workflow disablement or production changes.
+
+
+## Phase 1 audit refresh — 2026-11-29
+
+The previous graph snapshot above is historical. The refreshed CI artifact for commit `b5b87e308c5996a23f75dbec6447dc8fb380d2dd` contains **205 Python modules**, **482 local import edges**, **0 syntax errors**, **0 static import cycles** and **1 unresolved relative import**:
+
+| Finding | Evidence | Decision |
+|---|---|---|
+| `offer_engine.refresh_worker` imports `offer_engine.runtime`, but no local `offer_engine.runtime` module/package exists in the scanned backend tree | `backend/offer_engine/refresh_worker.py:16`; CI graph unresolved-relative-import finding | Treat this legacy worker as incomplete/unlaunchable through that import path until its runtime is located or the worker is formally retired after schedule/configuration review. Do not delete it based on this finding alone. |
+| `catalog_engine` and `scrapers.notino.affiliate_feed` previously formed a static cycle through Notino URL validation | The legacy helper now imports the pure validation contract from `app.connectors.notino_links`; the refreshed graph reports no cycle | Keep the existing feed parser and legacy helper paths. The extraction changes only the pure URL-validation dependency; feed parsing and persistence are not replaced. |
+| Static import graph | 205 modules; 482 local edges; 0 syntax errors; 0 cycles; 1 unresolved relative import | Static AST evidence only. It does not cover dynamic imports, runtime plugin loading, external entrypoints or all conditional import behavior. |
+
+CI evidence:
+- Import graph audit run: https://github.com/dalexmon81/ScentHunter/actions/runs/46226536794
+- Artifact: `scent-hunter-backend-import-graph` (artifact ID `15295983563`)
+- Audit code and tests are in `backend/scripts/audit_python_import_graph.py` and `backend/tests/test_import_graph_audit.py`.
+- The audit now reports strongly connected components and missing relative import targets. A cycle is a static dependency warning, not proof of a runtime crash.
+
+### Current validation status on the refreshed PR head
+
+- Static import graph audit: passed.
+- Next Engine shadow integration: passed, including read-only catalog smoke/preflight.
+- Hydration queue and search regressions: passed.
+- Deloox offline completion checks: passed.
+- Backend parser regression: still running at the time of this update; live CJ feed checks were skipped by workflow conditions and are not counted as passed.
+- Bplatz isolated tests and PostgreSQL compatibility tests: still running at the time of this update. PostgreSQL compatibility uses a disposable CI database; it is not Neon and does not authorize production database changes.
+
+No production deployment, production database mutation, secret change, Fly machine restart or Neon operation was performed.
