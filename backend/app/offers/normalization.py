@@ -158,8 +158,8 @@ def normalize_offer(
         retailer_image_url=retailer_image_url,
         raw_payload=dict(record),
         gtin_raw=gtin_raw,
-        gtin_normalized=gtin_result.normalized_gtin if gtin_result else None,
-        gtin_validation_reason=gtin_result.reason if gtin_result else None,
+        gtin_normalized=gtin_normalized,
+        gtin_validation_reason=gtin_validation_reason,
     )
 
 
