@@ -292,3 +292,45 @@ La preparazione GitHub/codice è completata per tutto ciò che è verificabile s
 Restano due verifiche non certificabili con gli accessi disponibili in questa sessione: (1) stato live di macchine/processi/volumi Fly, perché il workflow dedicato è solo `workflow_dispatch` e non è disponibile un'azione diretta Fly; (2) backup e restore del database operativo, perché la procedura versionata è ritirata e non è possibile verificare un backup indipendente senza collegarsi al database sorgente (Neon escluso). Non sono state sostituite queste prove con supposizioni.
 
 **Esito:** Fase 0 completata per tutte le attività eseguibili senza Neon; i due controlli runtime/backup DB restano esplicitamente non verificati. Nessuna migrazione, seed, cutover o deploy è stato eseguito.
+
+
+## 11. Verifiche supplementari — revisione statica approfondita
+
+Questa sezione integra l'inventario iniziale con la lettura diretta dei file di runtime, delle sette migrazioni Alembic e dei workflow diagnostici. Non comporta accesso a database o macchine.
+
+### 11.1 Dipendenze e runtime
+
+- Runtime container: Python 3.12.14.
+- Dipendenze backend bloccate in `backend/requirements.txt`, incluse FastAPI 0.115.0, SQLAlchemy 2.0.44, Alembic 1.17.1 e psycopg 3.2.12.
+- API e worker sono processi Fly distinti: Uvicorn per `postgres_main:app`; `app.workers.postgres_worker` per la coda PostgreSQL.
+- Il database di produzione richiede PostgreSQL; il modulo `app.db` rifiuta SQLite quando `SCENTHUNTER_CATALOG_REQUIRE_POSTGRESQL=1`.
+- Configurazione pilot distinta: `fly.staging.toml` punta a un'app e volume separati e usa SQLite; refresh foreground e refresh offerte sono disabilitati nella configurazione versionata.
+- Il file `backend/requirements.txt` include anche Celery/Redis, ma il worker di produzione ispezionato usa la coda PostgreSQL. La presenza della dipendenza non prova che Celery o Redis siano servizi attivi.
+
+### 11.2 Revisione delle migrazioni Alembic
+
+Sono presenti sette revisioni, da `0001_initial_catalog_schema` a `0007_catalog_identity`.
+
+- Le revisioni 0001–0006 creano lo schema iniziale, raw ingestion, attributi store/variant, quarantena connector e coda PostgreSQL.
+- La revisione 0007 introduce `store_products`, riferimenti da `offers` e `ingestion_raw`, alias normalizzati, GTIN verificati e registri discovery/extraction.
+- Le funzioni `downgrade()` eliminano tabelle, indici e/o colonne introdotti dalle revisioni. In particolare, il downgrade di 0007 elimina le nuove tabelle di identità e gli oggetti associati: dopo che questi oggetti contengono dati operativi, il downgrade non deve essere trattato come rollback innocuo.
+- Il workflow CI PostgreSQL ha già verificato upgrade, ripetizione idempotente e test di schema/rollback sul database effimero (run 46120119334). Questo non equivale a provare un downgrade o un restore sul database di produzione.
+- Prima di un futuro upgrade produttivo occorrono backup indipendente verificato, confronto della revisione Alembic live con `head`, piano di rollback basato su restore e verifica del target.
+
+### 11.3 Workflow diagnostici e trigger
+
+- `scenthunter-readonly-fly-diagnostics.yml`: dispatch manuale; legge stato app, macchine, volumi, nomi dei secret e identità del database, senza operazioni di scrittura.
+- `scenthunter-production-db-inventory.yml`: dispatch manuale o validazione PR del workflow; legge topologia Fly, snapshot inventory e file SQLite in modalità read-only. Non crea backup e non modifica il database.
+- `fly-runtime-code-audit.yml` e `fly-runtime-identity-audit.yml`: dispatch manuale; eseguono controlli runtime dichiarati read-only. Il secondo richiede conferma esplicita `yes`.
+- `phase-0-live-baseline.yml`: oltre al dispatch manuale, ha un trigger push su `main` quando cambiano il workflow, `backend/app/api/phase0_baseline.py` o `backend/postgres_main.py`. Interroga l'endpoint baseline autenticato e read-only, poi conserva un artifact per 30 giorni. Non scrive nel database, ma legge dati di produzione e attende il deploy corrispondente quando cambiano file runtime.
+- `fly.yml`: un push/merge su `main` che non sia escluso dai path-ignore può avviare il deploy e il release command Alembic. Questo è il principale confine operativo: ogni merge su `main` va trattato come potenziale rilascio e migrazione DB.
+- Nessuno di questi workflow diagnostici è stato avviato durante la revisione supplementare.
+
+### 11.4 Rischi e controlli prima della fase successiva
+
+1. Non fare merge di modifiche applicative su `main` come se fosse un semplice aggiornamento documentale: verificare prima il trigger Fly e il release command Alembic.
+2. Non usare `downgrade` come piano di recupero dati dopo l'avvio della nuova ingestion; richiedere un restore provato su database sacrificabile.
+3. Mantenere distinti produzione Fly, pilot Fly e PostgreSQL effimero CI; controllare host/database prima di qualsiasi test.
+4. Non considerare la presenza di Celery/Redis nelle dipendenze come prova di un'infrastruttura Redis attiva.
+5. La baseline live è progettata come read-only e protetta da token, ma il suo output contiene dati dettagliati di catalogo/offerte: conservarlo come dato operativo e non pubblicarlo in repository.
+
