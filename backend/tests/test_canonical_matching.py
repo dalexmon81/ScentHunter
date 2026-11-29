@@ -326,6 +326,18 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertEqual(result.match.product_variant_id, self.variant.id)
         self.assertEqual(result.match.method, "deterministic_variant")
 
+    def test_unrecognized_brand_preserves_legacy_matcher_fallback_reason(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="LEGACY-FALLBACK",
+            record={
+                "brand_raw": "Unseeded Retailer Brand",
+                "raw_name": "Retailer Fragrance Eau de Parfum 100 ml",
+                "concentration": "EDP", "size_ml": 100,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "no_canonical_variant_match")
+
     def test_unverified_brand_alias_is_not_used_for_matching(self):
         self.session.add(BrandAlias(
             brand_id=self.brand.id, alias_text="Dior Parfums",
