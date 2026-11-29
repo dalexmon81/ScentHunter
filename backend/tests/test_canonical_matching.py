@@ -246,7 +246,7 @@ class CanonicalMatchingTests(unittest.TestCase):
             },
             external_product_id="  STABLE-1  ",
         )
-        raw = self.session.get(__import__("app.models", fromlist=["IngestionRaw"]).IngestionRaw, raw_id)
+        raw = self.session.get(IngestionRaw, raw_id)
         self.assertEqual(raw.external_product_id, "STABLE-1")
         self.assertIsNotNone(raw.store_product_id)
         store_product = self.session.get(StoreProduct, raw.store_product_id)
@@ -267,6 +267,35 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertEqual(offer.store_product_id, store_product.id)
         self.assertEqual(store_product.product_variant_id, self.variant.id)
         self.assertEqual(store_product.status, "active")
+
+    def test_distinct_retailer_product_ids_do_not_collapse_by_canonical_variant(self):
+        offer_ids = []
+        for external_id, path in (
+            ("RETAILER-SKU-A", "a"),
+            ("RETAILER-SKU-B", "b"),
+        ):
+            raw_id = stage_raw_offer(
+                self.session, store_id=self.store.id,
+                raw_payload={"source_updated_at": "2026-11-24T04:00:00+00:00"},
+                external_product_id=external_id,
+            )
+            record_match(
+                self.session, ingestion_raw_id=raw_id,
+                product_variant_id=self.variant.id, method="deterministic_variant",
+            )
+            offer_ids.append(promote_offer(
+                self.session, ingestion_raw_id=raw_id, price=Decimal("89.90"),
+                currency="EUR", url=f"https://notino.fr/p/{path}",
+                availability="in_stock", source="fixture",
+            ))
+        self.assertNotEqual(offer_ids[0], offer_ids[1])
+        offers = self.session.query(Offer).filter(
+            Offer.id.in_(offer_ids)
+        ).all()
+        self.assertEqual({offer.external_product_id for offer in offers}, {
+            "RETAILER-SKU-A", "RETAILER-SKU-B",
+        })
+        self.assertEqual(len({offer.store_product_id for offer in offers}), 2)
 
     def test_known_store_external_id_reuses_existing_canonical_association(self):
         offer = Offer(
