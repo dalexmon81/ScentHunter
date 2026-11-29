@@ -57,5 +57,20 @@ class ImportGraphAuditTests(unittest.TestCase):
         self.assertEqual(graph["import_cycles"], [])
 
 
+    def test_reports_missing_relative_import_targets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pkg").mkdir()
+            (root / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+            (root / "pkg" / "worker.py").write_text(
+                "from .runtime import start\\n", encoding="utf-8"
+            )
+            graph = build_import_graph(root)
+        self.assertEqual(
+            graph["unresolved_relative_imports"],
+            [{"file": "pkg/worker.py", "line": 1, "module": "pkg.runtime"}],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
