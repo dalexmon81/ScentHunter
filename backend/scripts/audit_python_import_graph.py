@@ -130,9 +130,65 @@ def build_import_graph(root: Path) -> dict[str, Any]:
             }
             for name, path in sorted(module_paths.items())
         },
+        "import_cycles": find_import_cycles(graph),
         "syntax_errors": syntax_errors,
         "unresolved_relative_imports": unresolved_relative,
     }
+
+
+def find_import_cycles(graph: dict[str, list[dict[str, Any]]]) -> list[list[str]]:
+    """Return strongly connected import components, including self-imports.
+
+    This is a static risk indicator: imports inside conditional/function scopes
+    are included, and the result does not prove that a cycle executes at runtime.
+    """
+    nodes = set(graph)
+    adjacency = {
+        name: sorted({
+            edge["module"]
+            for edge in edges
+            if edge.get("module") in nodes
+        })
+        for name, edges in graph.items()
+    }
+    index = 0
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    indices: dict[str, int] = {}
+    lowlinks: dict[str, int] = {}
+    cycles: list[list[str]] = []
+
+    def visit(node: str) -> None:
+        nonlocal index
+        indices[node] = index
+        lowlinks[node] = index
+        index += 1
+        stack.append(node)
+        on_stack.add(node)
+
+        for target in adjacency[node]:
+            if target not in indices:
+                visit(target)
+                lowlinks[node] = min(lowlinks[node], lowlinks[target])
+            elif target in on_stack:
+                lowlinks[node] = min(lowlinks[node], indices[target])
+
+        if lowlinks[node] == indices[node]:
+            component: list[str] = []
+            while True:
+                member = stack.pop()
+                on_stack.remove(member)
+                component.append(member)
+                if member == node:
+                    break
+            if len(component) > 1 or node in adjacency[node]:
+                cycles.append(sorted(component))
+
+    for node in sorted(nodes):
+        if node not in indices:
+            visit(node)
+
+    return sorted(cycles)
 
 
 def main() -> int:
