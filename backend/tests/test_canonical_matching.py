@@ -301,6 +301,33 @@ class CanonicalMatchingTests(unittest.TestCase):
         })
         self.assertEqual(len({offer.store_product_id for offer in offers}), 2)
 
+    def test_multipack_never_matches_a_single_bottle_variant(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="MULTIPACK-1",
+            record={
+                "brand_raw": "Dior",
+                "raw_name": "Dior Sauvage Eau de Parfum 2 x 50 ml",
+                "concentration": "EDP", "size_ml": 50,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "multi_pack_requires_distinct_variant")
+
+    def test_retailer_product_id_is_case_sensitive_and_preserves_leading_zeroes(self):
+        first_id = stage_raw_offer(
+            self.session, store_id=self.store.id, raw_payload={},
+            external_product_id="  AbC-0007  ",
+        )
+        second_id = stage_raw_offer(
+            self.session, store_id=self.store.id, raw_payload={},
+            external_product_id="abc-0007",
+        )
+        first = self.session.get(IngestionRaw, first_id)
+        second = self.session.get(IngestionRaw, second_id)
+        self.assertEqual(first.external_product_id, "AbC-0007")
+        self.assertEqual(second.external_product_id, "abc-0007")
+        self.assertNotEqual(first.store_product_id, second.store_product_id)
+
     def test_verified_brand_and_fragrance_aliases_resolve_canonical_variant(self):
         self.session.add_all([
             BrandAlias(
