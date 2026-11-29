@@ -6,12 +6,14 @@ work, or perform network I/O, so workers can persist progress incrementally.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import re
 from typing import Final
+from urllib.parse import urlparse
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.models import IngestionRun, Store
+from app.models import DiscoveryRun, ExtractionRun, IngestionRun, Store, StoreProduct
 
 _COUNTERS: Final = (
     "products_discovered",
@@ -81,4 +83,134 @@ def finish_ingestion_run(
         raise ValueError(f"cannot finish ingestion run in status {row.status}")
     row.status = status
     row.finished_at = datetime.now(timezone.utc)
+    session.flush()
+
+
+
+_DISCOVERY_TERMINAL_STATUSES: Final = {"completed", "partial", "failed"}
+_EXTRACTION_TERMINAL_STATUSES: Final = {"completed", "partial", "failed", "rejected"}
+
+
+def _validate_parent_run(session: Session, *, ingestion_run_id: UUID | None, store_id: UUID) -> None:
+    if ingestion_run_id is None:
+        return
+    parent = session.get(IngestionRun, ingestion_run_id)
+    if parent is None or parent.store_id != store_id:
+        raise ValueError("ingestion_run_id does not belong to store")
+
+
+def start_discovery_run(
+    session: Session, *, store_id: UUID, discovery_method: str,
+    ingestion_run_id: UUID | None = None, query_text: str | None = None,
+    source_url: str | None = None,
+) -> UUID:
+    """Start one auditable retailer discovery page within an ingestion run."""
+    if session.get(Store, store_id) is None:
+        raise ValueError("unknown store_id")
+    _validate_parent_run(session, ingestion_run_id=ingestion_run_id, store_id=store_id)
+    method = str(discovery_method or "").strip()
+    if not method:
+        raise ValueError("discovery_method is required")
+    if source_url is not None:
+        parsed = urlparse(source_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("source_url must be an absolute HTTP(S) URL")
+    row = DiscoveryRun(
+        store_id=store_id, ingestion_run_id=ingestion_run_id,
+        discovery_method=method[:40], query_text=query_text,
+        source_url=source_url, status="running", errors=[],
+    )
+    session.add(row)
+    session.flush()
+    return row.id
+
+
+def finish_discovery_run(
+    session: Session, *, run_id: UUID, status: str = "completed",
+    pages_scanned: int = 1, products_seen: int = 0,
+    products_new: int = 0, products_existing: int = 0,
+    error: str | None = None,
+) -> None:
+    """Persist one discovery page outcome and close it exactly once."""
+    if status not in _DISCOVERY_TERMINAL_STATUSES:
+        raise ValueError(f"invalid discovery terminal status: {status}")
+    counters = {
+        "pages_scanned": pages_scanned, "products_seen": products_seen,
+        "products_new": products_new, "products_existing": products_existing,
+    }
+    for name, value in counters.items():
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{name} must be a non-negative integer")
+    row = session.get(DiscoveryRun, run_id)
+    if row is None:
+        raise ValueError("unknown discovery run")
+    if row.status != "running":
+        raise ValueError(f"cannot finish discovery run in status {row.status}")
+    for name, value in counters.items():
+        setattr(row, name, value)
+    if error:
+        row.errors = [str(error)[:2000]]
+    row.status = status
+    row.finished_at = datetime.now(timezone.utc)
+    session.flush()
+
+
+def start_extraction_run(
+    session: Session, *, store_id: UUID, requested_url: str,
+    ingestion_run_id: UUID | None = None,
+    store_product_id: UUID | None = None,
+    parser_version: str | None = None,
+) -> UUID:
+    """Start an auditable extraction only for a real, known retailer URL."""
+    if session.get(Store, store_id) is None:
+        raise ValueError("unknown store_id")
+    _validate_parent_run(session, ingestion_run_id=ingestion_run_id, store_id=store_id)
+    parsed = urlparse(str(requested_url or "").strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("requested_url must be an absolute HTTP(S) URL")
+    if store_product_id is not None:
+        product = session.get(StoreProduct, store_product_id)
+        if product is None or product.store_id != store_id:
+            raise ValueError("store_product_id does not belong to store")
+    row = ExtractionRun(
+        store_id=store_id, requested_url=requested_url.strip(),
+        ingestion_run_id=ingestion_run_id, store_product_id=store_product_id,
+        parser_version=(str(parser_version)[:80] if parser_version else None),
+        status="running",
+    )
+    session.add(row)
+    session.flush()
+    return row.id
+
+
+def finish_extraction_run(
+    session: Session, *, run_id: UUID, status: str = "completed",
+    http_status: int | None = None, response_sha256: str | None = None,
+    extracted_fields: dict | None = None, error_code: str | None = None,
+    error_detail: str | None = None,
+) -> None:
+    """Persist bounded extraction metadata, never the full retailer response."""
+    if status not in _EXTRACTION_TERMINAL_STATUSES:
+        raise ValueError(f"invalid extraction terminal status: {status}")
+    if http_status is not None and (
+        isinstance(http_status, bool) or not isinstance(http_status, int)
+        or not 100 <= http_status <= 599
+    ):
+        raise ValueError("http_status must be between 100 and 599")
+    if response_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", response_sha256):
+        raise ValueError("response_sha256 must be a lowercase SHA-256 hex digest")
+    if extracted_fields is not None and not isinstance(extracted_fields, dict):
+        raise TypeError("extracted_fields must be a dict")
+    row = session.get(ExtractionRun, run_id)
+    if row is None:
+        raise ValueError("unknown extraction run")
+    if row.status != "running":
+        raise ValueError(f"cannot finish extraction run in status {row.status}")
+    row.status = status
+    row.finished_at = datetime.now(timezone.utc)
+    row.http_status = http_status
+    row.response_sha256 = response_sha256
+    row.extracted_fields = extracted_fields
+    row.error_code = str(error_code)[:100] if error_code else None
+    row.error_detail = str(error_detail)[:2000] if error_detail else None
     session.flush()
