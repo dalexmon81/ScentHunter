@@ -221,7 +221,7 @@ class CanonicalGtinImportTests(unittest.TestCase):
     def test_seeded_dior_sauvage_edp_100ml_matches_notino_gtin_in_disposable_sqlite(self):
         from sqlalchemy import create_engine, select, func
         from sqlalchemy.orm import Session
-        from app.models import Base, Store, ProductVariant, Offer
+        from app.models import Base, Store, ProductVariant, ProductVariantGtin, Offer
         from app.matching.canonical_matching import resolve_canonical_variant
 
         with tempfile.TemporaryDirectory() as temp:
@@ -278,6 +278,17 @@ class CanonicalGtinImportTests(unittest.TestCase):
                     self.assertIsNotNone(variant)
                     self.assertEqual(result.match.product_variant_id, variant.id)
                     self.assertEqual(variant.size_ml, 100)
+                    gtin_evidence = session.scalar(select(ProductVariantGtin).where(
+                        ProductVariantGtin.product_variant_id == variant.id,
+                        ProductVariantGtin.normalized_gtin == "3348901368247",
+                    ))
+                    self.assertIsNotNone(gtin_evidence)
+                    self.assertEqual(gtin_evidence.source, "product_catalog.json")
+                    self.assertEqual(gtin_evidence.verification_status, "legacy")
+                    self.assertEqual(
+                        gtin_evidence.evidence["legacy_variant_id"],
+                        "VAR-f87146c82d167f4c",
+                    )
                     self.assertIs(variant.is_tester, False)
                     self.assertIs(variant.is_refill, False)
                     self.assertIs(variant.is_gift_set, False)
