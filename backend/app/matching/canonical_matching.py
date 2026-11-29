@@ -15,7 +15,10 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Brand, Fragrance, Offer, ProductVariant, ProductVariantGtin, StoreProduct
+from app.models import (
+    Brand, BrandAlias, Fragrance, FragranceAlias, Offer,
+    ProductVariant, ProductVariantAlias, ProductVariantGtin, StoreProduct,
+)
 from app.catalog.normalization import (
     build_identity, extract_concentration, normalize_brand, normalize_fragrance_name, normalize_text,
 )
@@ -77,7 +80,6 @@ def _gtin_metadata_conflicts(session: Session, variant: ProductVariant, record: 
     if fragrance is None or brand is None:
         return ["canonical_identity_missing"]
 
-    title = record.get("title") or record.get("raw_name")
     brand_value = record.get("brand") or record.get("brand_raw")
     fragrance_value = record.get("fragrance")
     if not fragrance_value and title:
@@ -110,6 +112,77 @@ def _gtin_metadata_conflicts(session: Session, variant: ProductVariant, record: 
         if source_value is not None and canonical_value is not None and source_value is not canonical_value:
             conflicts.append(field_name)
     return conflicts
+
+
+_TRUSTED_ALIAS_STATES = ("verified", "legacy")
+
+
+def _brand_ids_for_alias(session: Session, brand_value: str) -> set[UUID]:
+    normalized = normalize_brand(brand_value)
+    ids = set(session.scalars(
+        select(Brand.id).where(Brand.normalized_name == normalized)
+    ).all())
+    alias_forms = {normalized, normalize_text(brand_value)}
+    ids.update(session.scalars(
+        select(BrandAlias.brand_id).where(
+            BrandAlias.normalized_alias.in_(alias_forms),
+            BrandAlias.verification_status.in_(_TRUSTED_ALIAS_STATES),
+        )
+    ).all())
+    return ids
+
+
+def _fragrance_ids_for_alias(
+    session: Session, *, brand_ids: set[UUID], fragrance_value: str,
+) -> set[UUID]:
+    if not brand_ids:
+        return set()
+    normalized = normalize_fragrance_name(fragrance_value)
+    alias_forms = {normalized, normalize_text(fragrance_value)}
+    ids = set()
+    for fragrance in session.scalars(
+        select(Fragrance).where(Fragrance.brand_id.in_(brand_ids))
+    ).all():
+        if normalize_fragrance_name(fragrance.name) == normalized:
+            ids.add(fragrance.id)
+    ids.update(session.scalars(
+        select(FragranceAlias.fragrance_id).where(
+            FragranceAlias.normalized_alias.in_(alias_forms),
+            FragranceAlias.verification_status.in_(_TRUSTED_ALIAS_STATES),
+        )
+    ).all())
+    return set(session.scalars(
+        select(Fragrance.id).where(
+            Fragrance.id.in_(ids),
+            Fragrance.brand_id.in_(brand_ids),
+        )
+    ).all()) if ids else set()
+
+
+def _verified_variant_alias_match(
+    session: Session, *, store_id: UUID, title: str,
+) -> CanonicalMatchResult | None:
+    normalized = normalize_text(title)
+    if not normalized:
+        return None
+    variant_ids = set(session.scalars(
+        select(ProductVariantAlias.product_variant_id).where(
+            ProductVariantAlias.normalized_alias == normalized,
+            ProductVariantAlias.verification_status.in_(_TRUSTED_ALIAS_STATES),
+            (ProductVariantAlias.store_id == store_id) | ProductVariantAlias.store_id.is_(None),
+        )
+    ).all())
+    if len(variant_ids) > 1:
+        return CanonicalMatchResult(None, "ambiguous_product_variant_alias")
+    if len(variant_ids) == 1:
+        variant = session.get(ProductVariant, next(iter(variant_ids)))
+        if variant is None:
+            return CanonicalMatchResult(None, "product_variant_alias_target_missing")
+        return CanonicalMatchResult(CanonicalMatch(
+            variant.id, "verified_variant_alias", Decimal("0.990"),
+            "exact_verified_retailer_title_alias",
+        ), "matched")
+    return None
 
 
 def resolve_canonical_variant(
@@ -149,6 +222,24 @@ def resolve_canonical_variant(
             ), "matched")
 
     external_id = str(external_product_id or record.get("external_product_id") or "").strip()
+    title = record.get("title") or record.get("raw_name")
+    if title:
+        alias_result = _verified_variant_alias_match(
+            session, store_id=store_id, title=str(title),
+        )
+        if alias_result is not None:
+            if alias_result.match is None:
+                return alias_result
+            variant = session.get(ProductVariant, alias_result.match.product_variant_id)
+            if variant is None:
+                return CanonicalMatchResult(None, "product_variant_alias_target_missing")
+            conflicts = _gtin_metadata_conflicts(session, variant, record)
+            if conflicts:
+                return CanonicalMatchResult(
+                    None, "variant_alias_metadata_conflict:" + ",".join(conflicts)
+                )
+            return alias_result
+
     if external_id:
         retailer_product = session.scalar(select(StoreProduct).where(
             StoreProduct.store_id == store_id,
@@ -210,18 +301,29 @@ def resolve_canonical_variant(
 
     # Fragrance slugs are not guaranteed to use the same tokenizer. Filter
     # normalized names in Python after narrowing by the exact normalized brand.
+    brand_ids = _brand_ids_for_alias(session, str(brand_value))
+    if len(brand_ids) > 1:
+        return CanonicalMatchResult(None, "ambiguous_brand_alias")
+    if not brand_ids:
+        return CanonicalMatchResult(None, "brand_alias_not_found")
+    fragrance_ids = _fragrance_ids_for_alias(
+        session, brand_ids=brand_ids, fragrance_value=str(fragrance_value),
+    )
+    if len(fragrance_ids) > 1:
+        return CanonicalMatchResult(None, "ambiguous_fragrance_alias")
+    if not fragrance_ids:
+        return CanonicalMatchResult(None, "fragrance_alias_not_found")
     candidates = session.scalars(
-        select(ProductVariant)
-        .join(Fragrance, ProductVariant.fragrance_id == Fragrance.id)
-        .join(Brand, Fragrance.brand_id == Brand.id)
-        .where(Brand.normalized_name == normalize_brand(str(brand_value)))
+        select(ProductVariant).where(
+            ProductVariant.fragrance_id.in_(fragrance_ids)
+        )
     ).all()
     matched = []
     for variant in candidates:
         fragrance = session.get(Fragrance, variant.fragrance_id)
         if fragrance is None:
             continue
-        if normalize_fragrance_name(fragrance.name) != identity.fragrance:
+        if fragrance.id not in fragrance_ids:
             continue
         if extract_concentration(variant.concentration) != identity.concentration:
             continue
