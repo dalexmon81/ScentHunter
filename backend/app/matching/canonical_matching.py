@@ -193,10 +193,17 @@ def resolve_canonical_variant(
         store = session.get(Store, store_id)
         if store is not None and store.country:
             record = {**record, "market": store.country}
-    raw_gtin = record.get("gtin") or record.get("ean")
-    gtin = _gtin(raw_gtin)
-    if raw_gtin not in (None, "") and gtin is None:
+    raw_gtin_values = [
+        record.get(field) for field in ("gtin", "ean", "barcode", "barcode_number")
+        if record.get(field) not in (None, "")
+    ]
+    normalized_gtins = [_gtin(value) for value in raw_gtin_values]
+    if any(value is None for value in normalized_gtins):
         return CanonicalMatchResult(None, "invalid_gtin_or_check_digit")
+    distinct_gtins = set(normalized_gtins)
+    if len(distinct_gtins) > 1:
+        return CanonicalMatchResult(None, "conflicting_gtin_values")
+    gtin = next(iter(distinct_gtins), None)
     if gtin:
         evidence_variant_ids = set(session.scalars(
             select(ProductVariantGtin.product_variant_id).where(
