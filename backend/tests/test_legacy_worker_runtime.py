@@ -126,6 +126,26 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(extraction.requested_url, "https://www.deloox.be/product/123")
             self.assertEqual(len(extraction.response_sha256), 64)
 
+    def test_discovery_closes_runs_when_connector_initialization_fails(self):
+        with patch.object(notino_runtime, "_sessions", return_value=self.sessions), \
+             patch.object(
+                 legacy_runtime, "build_legacy_connector",
+                 side_effect=RuntimeError("connector initialization failed"),
+             ):
+            with self.assertRaisesRegex(RuntimeError, "connector initialization failed"):
+                legacy_runtime.handle_legacy_discovery({
+                    "store_id": str(self.store_id), "limit": 10,
+                })
+
+        with self.sessions() as session:
+            ingestion = session.query(IngestionRun).one()
+            discovery = session.query(DiscoveryRun).one()
+            self.assertEqual(ingestion.status, "failed")
+            self.assertIsNotNone(ingestion.finished_at)
+            self.assertEqual(discovery.status, "failed")
+            self.assertIsNotNone(discovery.finished_at)
+            self.assertEqual(discovery.pages_scanned, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
