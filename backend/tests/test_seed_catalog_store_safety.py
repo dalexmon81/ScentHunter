@@ -287,7 +287,7 @@ class CanonicalGtinImportTests(unittest.TestCase):
                     self.assertEqual(gtin_evidence.verification_status, "legacy")
                     self.assertEqual(
                         gtin_evidence.evidence["legacy_variant_id"],
-                        "VAR-f87146c82d167f4c",
+                        "VAR-SH-AUTO-0178-EDP-100",
                     )
                     self.assertIs(variant.is_tester, False)
                     self.assertIs(variant.is_refill, False)
