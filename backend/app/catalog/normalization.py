@@ -234,7 +234,10 @@ def normalize_fragrance_name(value: str | None) -> str:
     In particular, 'Eau d'Issey' and 'Parfum d'Empire' are retained: generic
     'eau' and 'de' tokens are not globally discarded.
     """
-    normalized = normalize_text(value)
+    source = str(value or "")
+    source = _MULTI_PACK_RE.sub(" ", source)
+    source = _VOLUME_RE.sub(" ", source)
+    normalized = normalize_text(source)
     if not normalized:
         return ""
     # Remove known multiword concentration phrases, longest first.
