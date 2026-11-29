@@ -130,7 +130,7 @@ Sono presenti **63 file workflow** sotto \`.github/workflows/\`. L'inventario de
 6. **\`scenthunter-postgres-precutover-backup.yml\`**: workflow dichiarato retired; il job termina intenzionalmente con errore e avvisa che la vecchia procedura SQLite non è valida per il runtime PostgreSQL. Non usarlo come backup.
 7. I workflow con nomi \`pilot\`, \`live\`, \`production\`, \`apply\`, \`import\`, \`seed\`, \`backfill\`, \`cutover\`, \`recovery\` o \`machine\` richiedono lettura del file e controllo di branch, input, secret e destinazione prima di ogni dispatch.
 
-**Regola di Fase 0:** nessun workflow è stato avviato o dispatchato durante questa preparazione.
+**Regola di Fase 0:** nessun workflow è stato avviato o dispatchato manualmente. Dopo i commit di preparazione, l'API GitHub Actions è stata interrogata per ciascuno SHA creato: zero workflow run associati a questi commit. Non risultano quindi esecuzioni automatiche partite dai push dei branch di preparazione.
 
 ## 4. Fly.io — configurazione versionata
 
