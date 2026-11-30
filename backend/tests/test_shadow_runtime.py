@@ -396,6 +396,16 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
         self.assertTrue(result["comparable"])
         self.assertFalse(result["side_effects"])
 
+    def test_comparator_wrapper_never_reports_exact_parity_with_uncomparable_rows(self):
+        snapshot = {
+            "results": [],
+            "uncomparable": [{"index": 0, "reason": "missing_variant_id"}],
+        }
+        result = compare_captured_search_outputs(snapshot, {"results": []})
+        self.assertFalse(result["comparable"])
+        self.assertFalse(result["comparison_complete"])
+        self.assertIsNone(result["comparison"]["exact_parity"])
+
 
 if __name__ == "__main__":
     unittest.main()
