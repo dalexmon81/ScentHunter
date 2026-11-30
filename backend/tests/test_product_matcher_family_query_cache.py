@@ -74,18 +74,18 @@ class ProductMatcherIdentityCollisionTests(unittest.TestCase):
             family_registry=[{
                 "family_id": "test-family",
                 "brand": "Maison Test",
-                "query_aliases": ["L'Homme"],
+                "query_aliases": ["Cafe"],
                 "variants": [
-                    {"canonical_name": "L'Homme"},
-                    {"canonical_name": "L Homme"},
+                    {"canonical_name": "Cafe"},
+                    {"canonical_name": "Café"},
                 ],
             }],
         )
-        family = matcher._family_for_query("L'Homme")
+        family = matcher._family_for_query("Cafe")
         result = matcher._family_variant_for_offer(
             {
                 "brand": "Maison Test",
-                "name": "L'Homme",
+                "name": "Cafe",
                 "url": "https://shop.example/maison-test-product",
             },
             family,
