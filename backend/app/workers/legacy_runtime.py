@@ -76,7 +76,7 @@ def _extraction_evidence(raw_record: Mapping[str, Any]) -> tuple[str, dict[str, 
     return digest, fields
 
 
-def handle_legacy_discovery(payload: Mapping[str, Any], *, job_id: str | None = None) -> dict[str, Any]:
+def handle_legacy_discovery(payload: Mapping[str, Any], *, job_id: str | None = None, attempt_number: int | None = None) -> dict[str, Any]:
     store_id = _store_id(payload)
     store, connector_key = _active_store(store_id)
     limit = int(payload.get("limit", 100))
@@ -87,7 +87,7 @@ def handle_legacy_discovery(payload: Mapping[str, Any], *, job_id: str | None = 
         raise ValueError("cursor must be a non-negative integer")
 
     with notino_runtime._sessions()() as session, session.begin():
-        run_id = start_ingestion_run(session, store_id=store_id)
+        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=attempt_number if job_id is not None else None)
         discovery_run_id = start_discovery_run(
             session, store_id=store_id, ingestion_run_id=run_id,
             discovery_method=connector_key,
@@ -171,7 +171,7 @@ def handle_legacy_discovery(payload: Mapping[str, Any], *, job_id: str | None = 
         raise
 
 
-def handle_legacy_fetch(payload: Mapping[str, Any], *, job_id: str | None = None) -> dict[str, Any]:
+def handle_legacy_fetch(payload: Mapping[str, Any], *, job_id: str | None = None, attempt_number: int | None = None) -> dict[str, Any]:
     store_id = _store_id(payload)
     store, connector_key = _active_store(store_id)
     external_id = str(payload.get("external_product_id") or "").strip()
@@ -179,7 +179,7 @@ def handle_legacy_fetch(payload: Mapping[str, Any], *, job_id: str | None = None
         raise ValueError("external_product_id is required")
 
     with notino_runtime._sessions()() as session, session.begin():
-        run_id = start_ingestion_run(session, store_id=store_id)
+        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=attempt_number if job_id is not None else None)
         store_product = session.scalar(select(StoreProduct).where(
             StoreProduct.store_id == store_id,
             StoreProduct.external_product_id == external_id,
@@ -263,7 +263,7 @@ def handle_legacy_fetch(payload: Mapping[str, Any], *, job_id: str | None = None
         raise
 
 
-def handle_legacy_refresh(payload: Mapping[str, Any], *, job_id: str | None = None) -> dict[str, Any]:
+def handle_legacy_refresh(payload: Mapping[str, Any], *, job_id: str | None = None, attempt_number: int | None = None) -> dict[str, Any]:
     store_id = _store_id(payload)
     store, connector_key = _active_store(store_id)
     external_id = str(payload.get("external_product_id") or "").strip()
@@ -271,7 +271,7 @@ def handle_legacy_refresh(payload: Mapping[str, Any], *, job_id: str | None = No
         raise ValueError("external_product_id is required")
 
     with notino_runtime._sessions()() as session, session.begin():
-        run_id = start_ingestion_run(session, store_id=store_id)
+        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=attempt_number if job_id is not None else None)
 
     try:
         connector = build_legacy_connector(connector_key)
@@ -321,7 +321,7 @@ def handle_legacy_refresh(payload: Mapping[str, Any], *, job_id: str | None = No
         raise
 
 
-def _dispatch(stage: str, payload: Mapping[str, Any], *, job_id: str | None = None):
+def _dispatch(stage: str, payload: Mapping[str, Any], *, job_id: str | None = None, attempt_number: int | None = None):
     store_id = _store_id(payload)
     with notino_runtime._sessions()() as session:
         store = session.get(Store, store_id)
@@ -332,16 +332,16 @@ def _dispatch(stage: str, payload: Mapping[str, Any], *, job_id: str | None = No
             "fetch": notino_runtime.handle_notino_fetch,
             "refresh": notino_runtime.handle_notino_refresh,
         }[stage]
-        return handler(payload, job_id=job_id)
+        return handler(payload, job_id=job_id, attempt_number=attempt_number)
     if stage == "discover":
-        return handle_legacy_discovery(payload, job_id=job_id)
+        return handle_legacy_discovery(payload, job_id=job_id, attempt_number=attempt_number)
     if stage == "fetch":
-        return handle_legacy_fetch(payload, job_id=job_id)
-    return handle_legacy_refresh(payload, job_id=job_id)
+        return handle_legacy_fetch(payload, job_id=job_id, attempt_number=attempt_number)
+    return handle_legacy_refresh(payload, job_id=job_id, attempt_number=attempt_number)
 
 
 def register_catalog_handlers() -> None:
     """Register dispatchers while preserving the dedicated Notino implementation."""
-    register_handler("discover", lambda payload, *, job_id=None: _dispatch("discover", payload, job_id=job_id))
-    register_handler("fetch", lambda payload, *, job_id=None: _dispatch("fetch", payload, job_id=job_id))
-    register_handler("refresh", lambda payload, *, job_id=None: _dispatch("refresh", payload, job_id=job_id))
+    register_handler("discover", lambda payload, *, job_id=None, attempt_number=None: _dispatch("discover", payload, job_id=job_id, attempt_number=attempt_number))
+    register_handler("fetch", lambda payload, *, job_id=None, attempt_number=None: _dispatch("fetch", payload, job_id=job_id, attempt_number=attempt_number))
+    register_handler("refresh", lambda payload, *, job_id=None, attempt_number=None: _dispatch("refresh", payload, job_id=job_id, attempt_number=attempt_number))
