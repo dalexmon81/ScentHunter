@@ -26,7 +26,7 @@ def _execute(
         return handler(payload)
     return handler(
         payload, job_id=job_id,
-        attempt_number=attempt_number if attempt_number is not None else 1,
+        attempt_number=attempt_number,
     )
 
 class RetryableCatalogTask(Task):
@@ -40,15 +40,15 @@ class RetryableCatalogTask(Task):
 
 @celery_app.task(bind=True, base=RetryableCatalogTask, name="app.workers.tasks.discover_store_products")
 def discover_store_products(self, payload: dict):
-    return _execute("discover", payload, job_id=self.request.id, attempt_number=self.request.retries + 1)
+    return _execute("discover", payload, job_id=self.request.id)
 
 @celery_app.task(bind=True, base=RetryableCatalogTask, name="app.workers.tasks.fetch_store_offers")
 def fetch_store_offers(self, payload: dict):
-    return _execute("fetch", payload, job_id=self.request.id, attempt_number=self.request.retries + 1)
+    return _execute("fetch", payload, job_id=self.request.id)
 
 @celery_app.task(bind=True, base=RetryableCatalogTask, name="app.workers.tasks.refresh_price_and_stock")
 def refresh_price_and_stock(self, payload: dict):
-    return _execute("refresh", payload, job_id=self.request.id, attempt_number=self.request.retries + 1)
+    return _execute("refresh", payload, job_id=self.request.id)
 
 # Bootstrap registration is local-only: no DB engine, feed download or Redis
 # connection is created until a task is actually executed.
