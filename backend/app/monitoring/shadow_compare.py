@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit, urlunsplit
 from typing import Any
+import unicodedata
 
 
 def _text(value: Any, field: str, *, optional: bool = False) -> str:
@@ -16,7 +17,23 @@ def _text(value: Any, field: str, *, optional: bool = False) -> str:
         return ""
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field} must be a non-empty string")
-    return " ".join(value.casefold().split())
+    return " ".join(unicodedata.normalize("NFC", value).casefold().split())
+
+
+def _brand_key(value: Any) -> str:
+    """Apply only the curated brand aliases used by the PostgreSQL seed importer.
+
+    Do not use substring, token-overlap, or punctuation-stripping brand matching:
+    those rules can collapse distinct labels into one identity.
+    """
+    brand = _text(value, "product.brand")
+    aliases = {
+        "dior": "christian dior",
+        "christian dior": "christian dior",
+        "nishane": "nishane istanbul",
+        "nishane istanbul": "nishane istanbul",
+    }
+    return aliases.get(brand, brand)
 
 
 def _number(value: Any, field: str, *, optional: bool = False):
@@ -61,7 +78,7 @@ def _concentration_key(value: Any) -> str:
 
 def _product_key(product: Mapping[str, Any]):
     return (
-        _text(product.get("brand"), "product.brand"),
+        _brand_key(product.get("brand")),
         _text(product.get("name"), "product.name"),
         _concentration_key(product.get("concentration")),
         _number(product.get("size_ml"), "product.size_ml", optional=True),
