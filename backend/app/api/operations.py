@@ -75,7 +75,9 @@ def operations_summary(authorization: str = Header(default="")):
         ), {"status": "running"})
         stale_active_offers = session.scalar(
             select(func.count()).select_from(Offer).where(
-                Offer.status == "active", Offer.captured_at < now - timedelta(hours=24)
+                Offer.status == "active",
+                Offer.store_id.in_(select(Store.id).where(Store.slug.in_(APPROVED_STORE_SLUGS))),
+                Offer.captured_at < now - timedelta(hours=24)
             )
         ) or 0
 
