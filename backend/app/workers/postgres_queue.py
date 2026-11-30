@@ -69,7 +69,18 @@ def _serialize(payload: Mapping[str, Any]) -> tuple[dict, str]:
     if not isinstance(payload, Mapping):
         raise ValueError("payload must be a JSON object")
     raw = json.dumps(dict(payload), ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return json.loads(raw), hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    value = json.loads(raw)
+    # Dispatch metadata is business-event identity, not queue payload identity.
+    # Excluding it keeps concurrent discoveries for the same product coalesced.
+    dedupe_value = {
+        key: item for key, item in value.items()
+        if key not in {"event_idempotency_key", "discovery_batch_id"}
+    }
+    dedupe_raw = json.dumps(
+        dedupe_value, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    )
+    return value, hashlib.sha256(dedupe_raw.encode("utf-8")).hexdigest()
 
 
 def _daily_dedupe_key(payload_dedupe_key: str, schedule_key: str, day: str) -> str:
