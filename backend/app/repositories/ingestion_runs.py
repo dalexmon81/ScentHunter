@@ -13,7 +13,28 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.models import DiscoveryRun, ExtractionRun, IngestionRun, Store, StoreProduct
+from app.models import CeleryJobAttempt, DiscoveryRun, ExtractionRun, IngestionRun, Store, StoreProduct
+
+
+def _allocate_celery_attempt(session: Session, job_id: str) -> int:
+    """Atomically allocate a fresh attempt for every actual Celery handler start."""
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+    else:
+        raise RuntimeError(f"unsupported attempt allocator database: {dialect}")
+
+    statement = insert(CeleryJobAttempt).values(job_id=job_id, last_attempt=1)
+    statement = statement.on_conflict_do_update(
+        index_elements=[CeleryJobAttempt.job_id],
+        set_={"last_attempt": CeleryJobAttempt.last_attempt + 1},
+    ).returning(CeleryJobAttempt.last_attempt)
+    attempt = session.scalar(statement)
+    if attempt is None:
+        raise RuntimeError("could not allocate Celery execution attempt")
+    return int(attempt)
 
 _COUNTERS: Final = (
     "products_discovered",
@@ -26,22 +47,28 @@ _TERMINAL_STATUSES: Final = {"completed", "partial", "failed"}
 
 def start_ingestion_run(
     session: Session, *, store_id: UUID, job_id: str | None = None,
-    attempt_number: int | None = None,
+    attempt_number: int | None = None, allocate_attempt: bool = False,
 ) -> UUID:
     """Create one execution-attempt record for an existing canonical store.
 
-    Queue-backed calls must provide both the stable logical job ID and its
-    one-based attempt number. Manual/legacy callers may omit both.
+    Database-queue callers provide their claim-time attempt number. Celery
+    callers request an atomic database allocation for every handler start,
+    including broker redeliveries where Celery's retries counter is unchanged.
+    Manual/legacy callers may omit all queue metadata.
     """
     if session.get(Store, store_id) is None:
         raise ValueError("unknown store_id")
-    if (job_id is None) != (attempt_number is None):
-        raise ValueError("job_id and attempt_number must be provided together")
+    if job_id is None and (attempt_number is not None or allocate_attempt):
+        raise ValueError("attempt metadata requires job_id")
     if job_id is not None:
         job_id = str(job_id).strip()
         if not job_id or len(job_id) > 255:
             raise ValueError("job_id must contain 1 to 255 characters")
-        if isinstance(attempt_number, bool) or not isinstance(attempt_number, int) or attempt_number < 1:
+        if allocate_attempt:
+            if attempt_number is not None:
+                raise ValueError("allocated attempts must not provide attempt_number")
+            attempt_number = _allocate_celery_attempt(session, job_id)
+        elif isinstance(attempt_number, bool) or not isinstance(attempt_number, int) or attempt_number < 1:
             raise ValueError("attempt_number must be a positive integer")
     row = IngestionRun(
         store_id=store_id, job_id=job_id, attempt_number=attempt_number,

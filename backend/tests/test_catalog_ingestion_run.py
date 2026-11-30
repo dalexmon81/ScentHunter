@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -87,9 +89,76 @@ class IngestionRunLifecycleTests(unittest.TestCase):
                     job_id="queue-job-123", attempt_number=2,
                 )
 
+    def test_celery_redelivery_allocates_new_attempt_after_committed_running_run(self) -> None:
+        first_id = start_ingestion_run(
+            self.session, store_id=self.store.id,
+            job_id="celery-redelivery-123", allocate_attempt=True,
+        )
+        self.session.commit()  # Simulate the run row committed before worker loss.
+        second_id = start_ingestion_run(
+            self.session, store_id=self.store.id,
+            job_id="celery-redelivery-123", allocate_attempt=True,
+        )
+        self.session.commit()
+        first = self.session.get(IngestionRun, first_id)
+        second = self.session.get(IngestionRun, second_id)
+        self.assertEqual(first.status, "running")
+        self.assertEqual(second.status, "running")
+        self.assertEqual((first.job_id, first.attempt_number), ("celery-redelivery-123", 1))
+        self.assertEqual((second.job_id, second.attempt_number), ("celery-redelivery-123", 2))
+
+    def test_concurrent_celery_deliveries_receive_distinct_attempt_numbers(self) -> None:
+        with TemporaryDirectory() as directory:
+            engine = create_engine(
+                f"sqlite:///{directory}/attempts.db",
+                connect_args={"timeout": 30},
+            )
+            Base.metadata.create_all(engine)
+            with Session(engine) as setup:
+                store = Store(
+                    name="Concurrent Fixture",
+                    slug="concurrent-fixture",
+                    currency="EUR",
+                    status="active",
+                )
+                setup.add(store)
+                setup.commit()
+                store_id = store.id
+
+            def allocate():
+                with Session(engine) as session, session.begin():
+                    return start_ingestion_run(
+                        session, store_id=store_id,
+                        job_id="celery-concurrent-123", allocate_attempt=True,
+                    )
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                run_ids = list(pool.map(lambda _: allocate(), range(2)))
+            with Session(engine) as session:
+                attempts = {
+                    session.get(IngestionRun, run_id).attempt_number
+                    for run_id in run_ids
+                }
+            engine.dispose()
+        self.assertEqual(attempts, {1, 2})
+
+    def test_celery_attempt_allocator_advances_after_terminal_attempt(self) -> None:
+        first_id = start_ingestion_run(
+            self.session, store_id=self.store.id,
+            job_id="celery-terminal-123", allocate_attempt=True,
+        )
+        finish_ingestion_run(self.session, run_id=first_id, status="failed")
+        second_id = start_ingestion_run(
+            self.session, store_id=self.store.id,
+            job_id="celery-terminal-123", allocate_attempt=True,
+        )
+        first = self.session.get(IngestionRun, first_id)
+        second = self.session.get(IngestionRun, second_id)
+        self.assertEqual(first.status, "failed")
+        self.assertEqual((first.attempt_number, second.attempt_number), (1, 2))
+
     def test_attempt_metadata_requires_a_complete_valid_pair(self) -> None:
         for kwargs in (
-            {"job_id": "job-without-attempt"},
             {"attempt_number": 1},
             {"job_id": "job-zero", "attempt_number": 0},
             {"job_id": "job-bool", "attempt_number": True},

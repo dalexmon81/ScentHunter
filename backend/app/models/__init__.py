@@ -2,6 +2,7 @@ from .base import Base
 from .catalog import (
     Brand,
     BrandAlias,
+    CeleryJobAttempt,
     DiscoveryRun,
     ExtractionRun,
     Fragrance,
@@ -24,6 +25,7 @@ __all__ = [
     "Base",
     "Brand",
     "BrandAlias",
+    "CeleryJobAttempt",
     "DiscoveryRun",
     "ExtractionRun",
     "Fragrance",

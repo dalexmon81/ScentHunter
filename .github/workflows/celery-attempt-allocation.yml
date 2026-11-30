@@ -1,0 +1,51 @@
+name: Celery attempt allocation regression
+
+on:
+  push:
+    branches:
+      - phase2-celery-attempt-allocation-20261130
+    paths:
+      - "backend/app/models/catalog.py"
+      - "backend/app/models/__init__.py"
+      - "backend/app/repositories/ingestion_runs.py"
+      - "backend/app/workers/tasks.py"
+      - "backend/app/workers/legacy_runtime.py"
+      - "backend/app/workers/notino_runtime.py"
+      - "backend/alembic/versions/0012_celery_job_attempts.py"
+      - "backend/tests/test_catalog_ingestion_run.py"
+      - ".github/workflows/celery-attempt-allocation.yml"
+  pull_request:
+    branches:
+      - phase2-replay-effect-counter-guard-20261130
+    paths:
+      - "backend/app/models/catalog.py"
+      - "backend/app/models/__init__.py"
+      - "backend/app/repositories/ingestion_runs.py"
+      - "backend/app/workers/tasks.py"
+      - "backend/app/workers/legacy_runtime.py"
+      - "backend/app/workers/notino_runtime.py"
+      - "backend/alembic/versions/0012_celery_job_attempts.py"
+      - "backend/tests/test_catalog_ingestion_run.py"
+      - ".github/workflows/celery-attempt-allocation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  celery-attempt-allocation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt
+      - name: Compile changed modules
+        run: python -m compileall -q backend/app/models/catalog.py backend/app/models/__init__.py backend/app/repositories/ingestion_runs.py backend/app/workers/tasks.py backend/app/workers/legacy_runtime.py backend/app/workers/notino_runtime.py backend/tests/test_catalog_ingestion_run.py
+      - name: Run ingestion attempt lifecycle tests
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+        run: python -m unittest discover -s tests -p "test_catalog_ingestion_run.py" -v

@@ -202,6 +202,16 @@ class IngestionRun(Base):
     discovery_runs: Mapped[list["DiscoveryRun"]] = relationship(back_populates="ingestion_run")
     extraction_runs: Mapped[list["ExtractionRun"]] = relationship(back_populates="ingestion_run")
 
+ 
+class CeleryJobAttempt(Base):
+    """Atomic per-task execution counter for Celery deliveries and retries."""
+    __tablename__ = "celery_job_attempts"
+    __table_args__ = (
+        CheckConstraint("last_attempt > 0", name="positive_last_attempt"),
+    )
+    job_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    last_attempt: Mapped[int] = mapped_column(Integer, nullable=False)
+
 
 class BrandAlias(Base):
     __tablename__ = "brand_aliases"
