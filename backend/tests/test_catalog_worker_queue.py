@@ -75,6 +75,20 @@ class CatalogWorkerQueueTests(unittest.TestCase):
         register_handler("discover", lambda payload: {"accepted": payload["store_id"]})
         self.assertEqual(_execute("discover", {"store_id": "store-1"}), {"accepted": "store-1"})
 
+    def test_execution_passes_stable_job_identity_to_handler(self):
+        received = {}
+        def handler(payload, *, job_id=None):
+            received["payload"] = payload
+            received["job_id"] = job_id
+            return "ok"
+        register_handler("fetch", handler)
+        result = _execute("fetch", {"external_product_id": "sku-1"}, job_id="queue-job-42")
+        self.assertEqual(result, "ok")
+        self.assertEqual(received, {
+            "payload": {"external_product_id": "sku-1"},
+            "job_id": "queue-job-42",
+        })
+
     def test_unknown_stages_are_rejected(self):
         with self.assertRaises(ValueError):
             register_handler("unknown", lambda payload: None)
