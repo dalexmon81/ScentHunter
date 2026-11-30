@@ -98,6 +98,10 @@ def test_sqlite_migration_wal_foreign_keys_and_active_offer_integrity(tmp_path, 
         assert "ingestion_raw_id" in audit_columns
         audit_indexes = {index["name"]: index for index in inspect(engine).get_indexes("match_audit")}
         assert bool(audit_indexes["uq_match_audit_ingestion_raw_id"]["unique"]) is True
+        run_columns = {column["name"] for column in inspect(engine).get_columns("ingestion_runs")}
+        assert {"job_id", "attempt_number"} <= run_columns
+        run_indexes = {index["name"]: index for index in inspect(engine).get_indexes("ingestion_runs")}
+        assert bool(run_indexes["uq_ingestion_runs_job_attempt"]["unique"]) is True
         with engine.begin() as connection:
             store_id = "00000000-0000-0000-0000-000000000001"
             connection.execute(text(
