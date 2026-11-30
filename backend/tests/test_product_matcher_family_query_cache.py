@@ -68,5 +68,29 @@ class ProductMatcherIdentityCollisionTests(unittest.TestCase):
             "Cafe", "Café", "Cafe"
         )
 
+    def test_family_registry_collision_does_not_choose_first_variant(self):
+        matcher = ProductMatcher(
+            catalog=[],
+            family_registry=[{
+                "family_id": "test-family",
+                "brand": "Maison Test",
+                "query_aliases": ["L'Homme"],
+                "variants": [
+                    {"canonical_name": "L'Homme"},
+                    {"canonical_name": "L Homme"},
+                ],
+            }],
+        )
+        family = matcher._family_for_query("L'Homme")
+        result = matcher._family_variant_for_offer(
+            {
+                "brand": "Maison Test",
+                "name": "L'Homme",
+                "url": "https://shop.example/maison-test-product",
+            },
+            family,
+        )
+        self.assertIsNone(result)
+
 if __name__ == "__main__":
     unittest.main()
