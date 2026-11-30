@@ -98,7 +98,7 @@ def handle_notino_discovery(payload: Mapping[str, Any], *, job_id: str | None = 
 
     with _sessions()() as session, session.begin():
         _active_notino_store(session, store_id)
-        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=attempt_number if job_id is not None else None)
+        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=(attempt_number if attempt_number is not None else 1) if job_id is not None else None)
         discovery_run_id = start_discovery_run(
             session, store_id=store_id, ingestion_run_id=run_id,
             discovery_method="notino_authorized_cj_viv_feed",
@@ -196,7 +196,7 @@ def handle_notino_fetch(payload: Mapping[str, Any], *, job_id: str | None = None
 
     with _sessions()() as session, session.begin():
         _active_notino_store(session, store_id)
-        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=attempt_number if job_id is not None else None)
+        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=(attempt_number if attempt_number is not None else 1) if job_id is not None else None)
         store_product = session.scalar(select(StoreProduct).where(
             StoreProduct.store_id == store_id,
             StoreProduct.external_product_id == external_id,
@@ -322,7 +322,7 @@ def handle_notino_refresh(payload: Mapping[str, Any], *, job_id: str | None = No
         if offer is None:
             raise ValueError("active Notino offer not found for refresh")
         offer_id = offer.id
-        run_id = start_ingestion_run(session, store_id=store.id, job_id=job_id, attempt_number=attempt_number if job_id is not None else None)
+        run_id = start_ingestion_run(session, store_id=store.id, job_id=job_id, attempt_number=(attempt_number if attempt_number is not None else 1) if job_id is not None else None)
 
     try:
         observation = asyncio.run(extract_price_stock_observation(_connector(), external_id))
