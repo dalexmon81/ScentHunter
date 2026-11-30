@@ -219,7 +219,7 @@ class SQLiteQueueTests(unittest.TestCase):
         self.assertEqual(claimed["id"], job_id)
         with sqlite_queue.db_connection() as conn:
             conn.execute(
-                "UPDATE ingestion_queue_jobs SET started_at=? WHERE id=?",
+                "UPDATE ingestion_queue_jobs SET heartbeat_at=? WHERE id=?",
                 (time.time() - sqlite_queue.STALE_AFTER_SECONDS - 5, job_id),
             )
 
@@ -272,6 +272,7 @@ class SQLiteQueueTests(unittest.TestCase):
         claimed = sqlite_queue.claim_next("worker-owner")
         self.assertEqual(claimed["id"], job_id)
         old_started_at = claimed["started_at"]
+        old_heartbeat_at = claimed["heartbeat_at"]
         with sqlite_queue.db_connection() as conn:
             conn.execute(
                 "UPDATE ingestion_queue_jobs SET started_at=? WHERE id=?",
@@ -282,10 +283,11 @@ class SQLiteQueueTests(unittest.TestCase):
         self.assertTrue(sqlite_queue.heartbeat(job_id, "worker-owner"))
         with sqlite_queue.connect() as conn:
             renewed = conn.execute(
-                "SELECT started_at,worker_id,status FROM ingestion_queue_jobs WHERE id=?",
+                "SELECT started_at,heartbeat_at,worker_id,status FROM ingestion_queue_jobs WHERE id=?",
                 (job_id,),
             ).fetchone()
-        self.assertGreater(renewed["started_at"], old_started_at)
+        self.assertEqual(renewed["started_at"], old_started_at)
+        self.assertGreater(renewed["heartbeat_at"], old_heartbeat_at)
         self.assertEqual(renewed["worker_id"], "worker-owner")
         self.assertEqual(renewed["status"], "running")
         self.assertEqual(sqlite_queue.recover_stale(), 0)
