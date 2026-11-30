@@ -206,5 +206,64 @@ class SQLiteQueueTests(unittest.TestCase):
         self.assertEqual(count, 1)
 
 
+    def test_stale_event_job_recovers_with_same_identity_and_attempts(self):
+        import time
+
+        payload = {
+            "store_id": "store-1",
+            "external_product_id": "p-stale",
+            "event_idempotency_key": "discovery-event-stale",
+        }
+        job_id = sqlite_queue.enqueue("fetch", payload)
+        claimed = sqlite_queue.claim_next("worker-crashed")
+        self.assertEqual(claimed["id"], job_id)
+        with sqlite_queue.db_connection() as conn:
+            conn.execute(
+                "UPDATE ingestion_queue_jobs SET started_at=? WHERE id=?",
+                (time.time() - sqlite_queue.STALE_AFTER_SECONDS - 5, job_id),
+            )
+
+        self.assertEqual(sqlite_queue.recover_stale(), 1)
+        replay = sqlite_queue.enqueue("fetch", payload)
+        self.assertEqual(replay, job_id)
+        recovered = sqlite_queue.claim_next("worker-recovery")
+        self.assertEqual(recovered["id"], job_id)
+        self.assertEqual(recovered["attempts"], 2)
+        self.assertEqual(
+            recovered["payload"]["event_idempotency_key"],
+            "discovery-event-stale",
+        )
+
+    def test_stale_job_at_attempt_limit_dead_letters_and_allows_explicit_requeue(self):
+        import time
+
+        payload = {
+            "store_id": "store-1",
+            "external_product_id": "p-stale-limit",
+            "event_idempotency_key": "discovery-event-stale-limit",
+        }
+        job_id = sqlite_queue.enqueue("fetch", payload)
+        claimed = sqlite_queue.claim_next("worker-crashed")
+        self.assertEqual(claimed["id"], job_id)
+        with sqlite_queue.db_connection() as conn:
+            conn.execute(
+                "UPDATE ingestion_queue_jobs SET attempts=?, started_at=? WHERE id=?",
+                (
+                    sqlite_queue.MAX_ATTEMPTS,
+                    time.time() - sqlite_queue.STALE_AFTER_SECONDS - 5,
+                    job_id,
+                ),
+            )
+
+        self.assertEqual(sqlite_queue.recover_stale(), 1)
+        with sqlite_queue.connect() as conn:
+            status = conn.execute(
+                "SELECT status FROM ingestion_queue_jobs WHERE id=?", (job_id,)
+            ).fetchone()["status"]
+        self.assertEqual(status, "failed")
+        replacement = sqlite_queue.enqueue("fetch", payload)
+        self.assertNotEqual(replacement, job_id)
+
+
 if __name__ == "__main__":
     unittest.main()
