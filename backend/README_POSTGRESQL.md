@@ -52,6 +52,6 @@ logical backup/export recovery or a full production application restore.
 
 ## Production release gate
 
-Do not apply revision `0007_catalog_identity` to the operational Neon branch
+Do not apply revisions `0007_catalog_identity` or `0008_price_history_idempotency` to the operational Neon branch
 until the isolated API smoke test, independent backup/export recovery strategy,
 retention policy, rollback review and explicit production approval are complete.

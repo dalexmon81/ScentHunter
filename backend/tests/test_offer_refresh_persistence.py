@@ -76,6 +76,42 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
             self.assertEqual(store_product.product_variant_id, offer.product_variant_id)
             self.assertEqual(store_product.status, "active")
 
+    def test_same_job_replay_does_not_duplicate_history_but_new_job_does(self):
+        observation = {
+            "price": "79.90", "currency": "EUR",
+            "availability": "in_stock",
+            "product_url": "https://www.notino.fr/p/123",
+            "source_updated_at": "2026-11-24T04:00:00+00:00",
+        }
+        for _ in range(2):
+            with self.sessions() as session, session.begin():
+                refresh_offer_observation(
+                    session, offer_id=self.offer_id, observation=observation,
+                    source="authorized_cj_feed", currency_explicit=True,
+                    job_id="stable-refresh-job-1",
+                )
+        with self.sessions() as session:
+            self.assertEqual(session.query(PriceHistory).filter_by(
+                offer_id=self.offer_id
+            ).count(), 1)
+
+        with self.sessions() as session, session.begin():
+            refresh_offer_observation(
+                session, offer_id=self.offer_id, observation=observation,
+                source="authorized_cj_feed", currency_explicit=True,
+                job_id="stable-refresh-job-2",
+            )
+        with self.sessions() as session:
+            rows = session.query(PriceHistory).filter_by(offer_id=self.offer_id).all()
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(
+                {row.idempotency_key for row in rows},
+                {
+                    f"stable-refresh-job-1:offer:{self.offer_id}",
+                    f"stable-refresh-job-2:offer:{self.offer_id}",
+                },
+            )
+
     def test_refresh_rejects_currency_not_explicit_in_source(self):
         with self.sessions() as session, session.begin():
             with self.assertRaisesRegex(ValueError, "currency must be explicit"):

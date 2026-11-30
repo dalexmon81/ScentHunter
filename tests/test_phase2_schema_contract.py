@@ -37,6 +37,8 @@ def test_variant_attributes_and_fixed_precision_prices():
         assert field in ProductVariant.__table__.columns
     assert str(Offer.__table__.c.price.type) == "NUMERIC(12, 2)"
     assert str(PriceHistory.__table__.c.price.type) == "NUMERIC(12, 2)"
+    assert PriceHistory.__table__.c.idempotency_key.nullable is True
+    assert any(index.name == "uq_price_history_idempotency_key" and index.unique for index in PriceHistory.__table__.indexes)
     assert any(isinstance(fk, ForeignKey) for fk in MatchAudit.__table__.c.offer_id.foreign_keys)
 
 def test_required_offer_and_catalog_indexes_exist():
@@ -74,6 +76,10 @@ def test_sqlite_migration_wal_foreign_keys_and_active_offer_integrity(tmp_path, 
             "product_variant_gtins", "store_products", "discovery_runs", "extraction_runs",
             "alembic_version",
         } <= tables
+        history_columns = {column["name"] for column in inspect(engine).get_columns("price_history")}
+        assert "idempotency_key" in history_columns
+        history_indexes = {index["name"]: index for index in inspect(engine).get_indexes("price_history")}
+        assert bool(history_indexes["uq_price_history_idempotency_key"]["unique"]) is True
         with engine.begin() as connection:
             store_id = "00000000-0000-0000-0000-000000000001"
             connection.execute(text(

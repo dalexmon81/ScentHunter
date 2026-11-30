@@ -33,7 +33,7 @@ TABLE_ORDER = (
     "discovery_runs", "extraction_runs", "ingestion_raw", "offers",
     "price_history", "match_audit",
 )
-EXPECTED_REVISION = "0007_catalog_identity"
+EXPECTED_REVISION = "0008_price_history_idempotency"
 SUPPORTED_SOURCE_REVISIONS = {EXPECTED_REVISION}
 SUPPORTED_TARGET_REVISIONS = {EXPECTED_REVISION}
 

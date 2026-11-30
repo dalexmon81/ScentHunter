@@ -87,7 +87,7 @@ def _extraction_evidence(raw_record: Mapping[str, Any]) -> tuple[str, dict[str, 
     return digest, fields
 
 
-def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
+def handle_notino_discovery(payload: Mapping[str, Any], *, job_id: str | None = None) -> dict[str, Any]:
     store_id = _store_id(payload)
     limit = int(payload.get("limit", 500))
     if limit < 1 or limit > 1000:
@@ -188,7 +188,7 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
         raise
 
 
-def handle_notino_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
+def handle_notino_fetch(payload: Mapping[str, Any], *, job_id: str | None = None) -> dict[str, Any]:
     store_id = _store_id(payload)
     external_id = str(payload.get("external_product_id") or "").strip()
     if not external_id:
@@ -244,6 +244,7 @@ def handle_notino_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
                 store_id=store.id,
                 raw_record=dict(raw_record),
                 matcher=_matcher(),
+                job_id=job_id,
             )
             active_extraction_run_id = extraction_run_id
             if active_extraction_run_id is None:
@@ -304,7 +305,7 @@ def handle_notino_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 
-def handle_notino_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
+def handle_notino_refresh(payload: Mapping[str, Any], *, job_id: str | None = None) -> dict[str, Any]:
     """Refresh one existing Notino offer without changing its canonical identity."""
     store_id = _store_id(payload)
     external_id = str(payload.get("external_product_id") or "").strip()
@@ -348,6 +349,7 @@ def handle_notino_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
                     "raw_xml": observation.get("raw_xml"),
                 }, source=str(parsed.get("source") or "notino_authorized_cj_viv_xml_feed"),
                 currency_explicit=parsed.get("currency_explicit") is True,
+                job_id=job_id,
             )
             record_ingestion_progress(session, run_id=run_id, offers_updated=1)
             finish_ingestion_run(session, run_id=run_id, status="completed")
@@ -366,6 +368,6 @@ def handle_notino_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def register_notino_handlers() -> None:
     """Register the validated Notino discovery, fetch and refresh stages."""
-    register_handler("discover", handle_notino_discovery)
-    register_handler("fetch", handle_notino_fetch)
-    register_handler("refresh", handle_notino_refresh)
+    register_handler("discover", lambda payload, *, job_id=None: handle_notino_discovery(payload, job_id=job_id))
+    register_handler("fetch", lambda payload, *, job_id=None: handle_notino_fetch(payload, job_id=job_id))
+    register_handler("refresh", lambda payload, *, job_id=None: handle_notino_refresh(payload, job_id=job_id))

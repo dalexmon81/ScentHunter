@@ -114,7 +114,7 @@ jobs:
               if handler is None:
                   raise RuntimeError("No handler registered for " + job["stage"])
               try:
-                  result = handler(job["payload"])
+                  result = handler(job["payload"], job_id=str(job["id"]))
                   finish(job["id"])
                   return {"id": job["id"], "stage": job["stage"], "status": "completed", "result": result}
               except Exception as exc:

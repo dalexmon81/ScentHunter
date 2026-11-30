@@ -28,7 +28,11 @@ class PostgreSQLMigrationContractTests(unittest.TestCase):
         self.assertTrue(set(Base.metadata.tables).issubset(tables))
         with self.engine.connect() as connection:
             revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-        self.assertEqual(revision, "0007_catalog_identity")
+        self.assertEqual(revision, "0008_price_history_idempotency")
+        history_columns = {column["name"] for column in inspector.get_columns("price_history")}
+        self.assertIn("idempotency_key", history_columns)
+        history_indexes = {index["name"]: index for index in inspector.get_indexes("price_history")}
+        self.assertTrue(history_indexes["uq_price_history_idempotency_key"]["unique"])
         for table in ("fragrances", "product_variants", "offers", "ingestion_raw", "store_products", "brand_aliases", "fragrance_aliases", "product_variant_aliases", "product_variant_gtins", "discovery_runs", "extraction_runs"):
             self.assertTrue(inspector.get_foreign_keys(table), table)
 

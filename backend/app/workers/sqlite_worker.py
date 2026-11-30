@@ -144,7 +144,7 @@ def main() -> None:
                 raise RuntimeError(f"no registered handler for stage={job['stage']}")
             log.info("Claimed ingestion job=%s stage=%s attempt=%s",
                      job["id"], job["stage"], job["attempts"])
-            result = handler(job["payload"])
+            result = handler(job["payload"], job_id=str(job["id"]))
             finish(job["id"])
             log.info("Completed ingestion job=%s stage=%s result=%s",
                      job["id"], job["stage"], result)
