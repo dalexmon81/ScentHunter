@@ -2408,17 +2408,17 @@ class ProductMatcher:
         raw = str(value or "")
         normalized = catalog_norm(raw)
         patterns = {
-            "is_tester": (r"\\b(?:tester|testeur|probiergroesse)\\b",),
-            "is_refill": (r"\\b(?:refill|recharge|ricarica|nachfullbar|navulbaar)\\b",),
-            "is_gift_set": (r"\\b(?:gift set|coffret|geschenkset|confezione regalo|cadeauset)\\b",),
-            "is_mini": (r"\\b(?:mini|miniature|minature|miniflasche|miniflesje)\\b",),
+            "is_tester": (r"\b(?:tester|testeur|probiergroesse)\b",),
+            "is_refill": (r"\b(?:refill|recharge|ricarica|nachfullbar|navulbaar)\b",),
+            "is_gift_set": (r"\b(?:gift set|coffret|geschenkset|confezione regalo|cadeauset)\b",),
+            "is_mini": (r"\b(?:mini|miniature|minature|miniflasche|miniflesje)\b",),
         }
         flags = {
             key: any(re.search(pattern, normalized, flags=re.I) for pattern in values)
             for key, values in patterns.items()
         }
         flags["is_multi_pack"] = bool(
-            re.search(r"(?<!\\w)\\d+\\s*[x×]\\s*\\d+(?:[.,]\\d+)?\\s*(?:ml|cl|l)(?!\\w)", raw, flags=re.I)
+            re.search(r"(?<!\w)\d+\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:ml|cl|l)(?!\w)", raw, flags=re.I)
         )
         return flags
 
