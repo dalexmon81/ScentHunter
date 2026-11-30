@@ -62,11 +62,21 @@ def main() -> int:
                         WHERE table_schema = current_schema()
                           AND table_name = 'ingestion_raw'
                           AND column_name = 'store_product_id'
-                    ) AS raw_has_store_product_id
+                    ) AS raw_has_store_product_id,
+                    EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_schema = current_schema()
+                          AND table_name = 'price_history'
+                          AND column_name = 'idempotency_key'
+                    ) AS price_history_has_idempotency_key
             """)).mappings().one()
             print("CATALOG_SCHEMA_SHAPE", dict(schema_shape))
             if schema_shape["offers_has_store_product_id"] and schema_shape["raw_has_store_product_id"]:
-                revision = "0007_catalog_identity"
+                revision = (
+                    "0008_price_history_idempotency"
+                    if schema_shape["price_history_has_idempotency_key"]
+                    else "0007_catalog_identity"
+                )
             elif not schema_shape["offers_has_store_product_id"] and not schema_shape["raw_has_store_product_id"]:
                 revision = "0006_postgres_ingestion_queue"
             else:
@@ -129,10 +139,10 @@ def main() -> int:
                 })
                 if not valid_rows:
                     fail(f"Read-only catalog search found no publishable offer for {SEARCH_QUERY!r}")
-            elif revision != "0007_catalog_identity":
+            elif revision not in {"0007_catalog_identity", "0008_price_history_idempotency"}:
                 fail(f"Unsupported restore-clone Alembic revision: {revision!r}")
 
-        if revision == "0007_catalog_identity":
+        if revision in {"0007_catalog_identity", "0008_price_history_idempotency"}:
             app = FastAPI(title="ScentHunter restore read-only smoke")
             app.include_router(router)
             with TestClient(app) as client:
