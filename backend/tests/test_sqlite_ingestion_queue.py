@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -198,7 +199,7 @@ class SQLiteQueueTests(unittest.TestCase):
             count = conn.execute(
                 "SELECT COUNT(*) AS n FROM ingestion_queue_jobs "
                 "WHERE stage='fetch' AND dedupe_key=?",
-                (sqlite_queue.hashlib.sha256(
+                (hashlib.sha256(
                     json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
                 ).hexdigest(),),
             ).fetchone()["n"]
