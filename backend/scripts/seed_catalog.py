@@ -90,8 +90,20 @@ def slugify(value: str) -> str:
 
 
 def canonical_name_identity(value: str) -> str:
-    """Conservative name equality for collision checks; never uses lossy slugs."""
-    return " ".join(unicodedata.normalize("NFC", str(value)).casefold().split())
+    """Conservative name equality with only explicitly curated exact aliases."""
+    normalized = " ".join(
+        unicodedata.normalize("NFC", str(value)).casefold().split()
+    )
+    # These two source spellings are the same Acqua di Giò product names
+    # already represented in the legacy catalog. Do not generalize this to
+    # accent stripping: arbitrary accented/unaccented names remain distinct.
+    curated_aliases = {
+        "acqua di gio": "acqua di giò",
+        "acqua di giò": "acqua di giò",
+        "acqua di gio profondo": "acqua di giò profondo",
+        "acqua di giò profondo": "acqua di giò profondo",
+    }
+    return curated_aliases.get(normalized, normalized)
 
 
 def assert_same_fragrance_name(existing_name: str, incoming_name: str) -> None:
