@@ -14,7 +14,9 @@ QUEUE_RUNNING_WARNING_AFTER = timedelta(minutes=15)
 CONNECTOR_FAILURE_WARNING_AT = 3
 
 
-def _utc(value: datetime) -> datetime:
+def utc_datetime(value: datetime | str) -> datetime:
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
@@ -26,7 +28,7 @@ def build_operations_alerts(
     now: datetime,
 ) -> list[dict[str, str]]:
     """Build stable, threshold-based alerts from a read-only operations snapshot."""
-    now = _utc(now)
+    now = utc_datetime(now)
     alerts: list[dict[str, str]] = []
 
     for store in stores:
@@ -59,7 +61,7 @@ def build_operations_alerts(
                 "message": f"{name} has no recorded successful sync.",
             })
         else:
-            age = now - _utc(last_success)
+            age = now - utc_datetime(last_success)
             if age > SYNC_STALE_AFTER:
                 alerts.append({
                     "severity": "warning",
@@ -69,7 +71,7 @@ def build_operations_alerts(
                 })
 
     if oldest_queued_at is not None:
-        age = now - _utc(oldest_queued_at)
+        age = now - utc_datetime(oldest_queued_at)
         if age > QUEUE_WAIT_WARNING_AFTER:
             alerts.append({
                 "severity": "warning",
@@ -79,7 +81,7 @@ def build_operations_alerts(
             })
 
     if oldest_running_at is not None:
-        age = now - _utc(oldest_running_at)
+        age = now - utc_datetime(oldest_running_at)
         if age > QUEUE_RUNNING_WARNING_AFTER:
             alerts.append({
                 "severity": "warning",
