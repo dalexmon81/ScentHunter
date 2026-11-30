@@ -20,6 +20,7 @@ on:
       - "backend/app/workers/postgres_queue.py"
       - "backend/app/workers/postgres_worker.py"
       - "backend/app/workers/lease_heartbeat.py"
+      - "backend/app/workers/sqlite_worker.py"
       - "backend/tests/test_canonical_matching.py"
       - "backend/tests/test_legacy_worker_runtime.py"
       - "backend/tests/test_notino_worker_runtime.py"
