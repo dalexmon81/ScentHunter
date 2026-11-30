@@ -32,6 +32,9 @@ class NormalizationTests(unittest.TestCase):
     def test_concentration_is_explicit_and_distinct(self):
         self.assertEqual(extract_concentration("Sauvage Eau de Parfum"), "edp")
         self.assertEqual(extract_concentration("Sauvage EDT"), "edt")
+        self.assertEqual(extract_concentration("Sauvage Eau de Parfum Intense"), "edp_intense")
+        self.assertEqual(extract_concentration("Sauvage Eau de Toilette Intense"), "edt_intense")
+        self.assertEqual(extract_concentration("Sauvage Parfum Intense"), "parfum_intense")
         self.assertIsNone(extract_concentration("Sauvage"))
 
     def test_only_ml_size_is_extracted_from_text(self):
@@ -99,6 +102,18 @@ class NormalizationTests(unittest.TestCase):
                 self.assertEqual(extract_concentration(source, market=market), expected)
         self.assertIsNone(extract_concentration("Parfum d'Empire"))
         self.assertIsNone(extract_concentration("Sauvage Intense"))
+        intense = build_identity(
+            brand="Dior", fragrance_name="Sauvage",
+            title="Sauvage Eau de Parfum Intense 100 ml",
+        )
+        self.assertEqual(intense.concentration, "edp_intense")
+        self.assertEqual(intense.fragrance, "sauvage")
+        contradictory = build_identity(
+            brand="Dior", fragrance_name="Sauvage",
+            title="Sauvage Eau de Parfum Intense 100 ml",
+            concentration="EDP",
+        )
+        self.assertEqual(contradictory.concentration, "conflict")
 
     def test_fragrance_names_keep_eau_and_parfum_brand_phrases(self):
         self.assertEqual(normalize_fragrance_name("L'Eau d'Issey Eau de Toilette 100ml"), "l eau d issey")
