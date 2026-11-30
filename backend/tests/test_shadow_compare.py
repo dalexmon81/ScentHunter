@@ -53,6 +53,22 @@ class ShadowSnapshotComparisonTests(unittest.TestCase):
                 new["results"][0]["concentration"] = catalog_value
                 self.assertTrue(compare_search_snapshots(old, new)["exact_parity"])
 
+    def test_product_matcher_concentration_tokens_match_catalog_labels(self):
+        cases = (
+            ("edp", "eau de parfum"),
+            ("edt", "eau de toilette"),
+            ("edc", "eau de cologne"),
+            ("edp_intense", "intense edp"),
+            ("edt_intense", "intense edt"),
+        )
+        for legacy_value, catalog_value in cases:
+            with self.subTest(legacy=legacy_value, catalog=catalog_value):
+                old = snapshot()
+                new = snapshot()
+                old["results"][0]["concentration"] = legacy_value
+                new["results"][0]["concentration"] = catalog_value
+                self.assertTrue(compare_search_snapshots(old, new)["exact_parity"])
+
     def test_price_availability_and_shipping_differences_are_reported(self):
         result = compare_search_snapshots(
             snapshot(),
