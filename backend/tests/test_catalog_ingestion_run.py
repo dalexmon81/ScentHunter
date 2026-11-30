@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from sqlalchemy import create_engine
@@ -103,6 +104,21 @@ class IngestionRunLifecycleTests(unittest.TestCase):
         row = self.session.get(IngestionRun, run_id)
         self.assertIsNone(row.job_id)
         self.assertIsNone(row.attempt_number)
+
+    def test_worker_dispatch_forwards_job_and_attempt_identity(self) -> None:
+        from app.workers.tasks import _execute
+
+        handler = Mock(return_value={"status": "ok"})
+        with patch("app.workers.runtime.get_handler", return_value=handler):
+            result = _execute(
+                "fetch", {"store_id": "fixture"},
+                job_id="queue-job-456", attempt_number=3,
+            )
+        self.assertEqual(result, {"status": "ok"})
+        handler.assert_called_once_with(
+            {"store_id": "fixture"},
+            job_id="queue-job-456", attempt_number=3,
+        )
 
     def test_unknown_store_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "unknown store_id"):
