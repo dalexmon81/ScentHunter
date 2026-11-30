@@ -141,6 +141,44 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertEqual(store_product.product_variant_id, self.variant.id)
         self.assertEqual(store_product.external_product_id, "REDELIVERED-1")
 
+    def test_same_fetch_job_replay_deduplicates_history_only_for_that_job(self):
+        def promote(job_id):
+            raw_id = stage_raw_offer(
+                self.session, store_id=self.store.id,
+                raw_payload={"source_updated_at": "2026-11-24T04:00:00+00:00"},
+                external_product_id="JOB-REPLAY-1",
+            )
+            record_match(
+                self.session, ingestion_raw_id=raw_id,
+                product_variant_id=self.variant.id, method="gtin_exact",
+            )
+            return promote_offer(
+                self.session, ingestion_raw_id=raw_id, price=Decimal("89.90"),
+                currency="EUR", url="https://notino.fr/p/job-replay-1",
+                availability="in_stock", source="fixture", job_id=job_id,
+            )
+
+        first_offer_id = promote("fetch-job-1")
+        self.session.commit()
+        replayed_offer_id = promote("fetch-job-1")
+        self.session.commit()
+        distinct_offer_id = promote("fetch-job-2")
+        self.session.commit()
+
+        self.assertEqual(first_offer_id, replayed_offer_id)
+        self.assertEqual(first_offer_id, distinct_offer_id)
+        history = self.session.query(PriceHistory).filter_by(
+            offer_id=first_offer_id
+        ).all()
+        self.assertEqual(len(history), 2)
+        self.assertEqual(
+            {row.idempotency_key for row in history},
+            {
+                f"fetch-job-1:offer:{first_offer_id}",
+                f"fetch-job-2:offer:{first_offer_id}",
+            },
+        )
+
     def test_valid_gtin_accepts_standard_spacing_and_hyphen_formatting(self):
         self.variant.gtin = "3348901486392"
         self.session.commit()
