@@ -35,6 +35,96 @@ class ShadowSnapshotComparisonTests(unittest.TestCase):
         self.assertEqual(result["mismatch_rate"], 0.0)
         self.assertEqual(result["compared_entities"], 2)
 
+    def test_curated_seed_brand_aliases_match_without_fuzzy_brand_matching(self):
+        cases = (
+            ("Dior", "Christian Dior"),
+            ("Nishane", "Nishane Istanbul"),
+        )
+        for legacy_brand, catalog_brand in cases:
+            with self.subTest(legacy=legacy_brand, catalog=catalog_brand):
+                old = snapshot()
+                new = snapshot()
+                old["results"][0]["brand"] = legacy_brand
+                new["results"][0]["brand"] = catalog_brand
+                self.assertTrue(compare_search_snapshots(old, new)["exact_parity"])
+
+    def test_brand_matching_does_not_use_substrings_or_fuzzy_tokens(self):
+        old = snapshot()
+        new = snapshot()
+        old["results"][0]["brand"] = "Dior"
+        new["results"][0]["brand"] = "Dior Homme"
+        result = compare_search_snapshots(old, new)
+        self.assertFalse(result["exact_parity"])
+        self.assertEqual(result["missing_products_in_catalog"], 1)
+        self.assertEqual(result["extra_products_in_catalog"], 1)
+
+    def test_curated_acqua_di_gio_name_spellings_match(self):
+        cases = (
+            ("Acqua di Gio", "Acqua di Giò"),
+            ("Acqua di Gio Profondo", "Acqua di Giò Profondo"),
+        )
+        for legacy_name, catalog_name in cases:
+            with self.subTest(legacy=legacy_name, catalog=catalog_name):
+                old = snapshot()
+                new = snapshot()
+                old["results"][0]["name"] = legacy_name
+                new["results"][0]["name"] = catalog_name
+                self.assertTrue(compare_search_snapshots(old, new)["exact_parity"])
+
+    def test_generic_accent_difference_does_not_create_name_alias(self):
+        old = snapshot()
+        new = snapshot()
+        old["results"][0]["name"] = "Cafe"
+        new["results"][0]["name"] = "Café"
+        result = compare_search_snapshots(old, new)
+        self.assertFalse(result["exact_parity"])
+        self.assertEqual(result["missing_products_in_catalog"], 1)
+        self.assertEqual(result["extra_products_in_catalog"], 1)
+
+    def test_name_punctuation_is_not_removed_to_create_identity(self):
+        old = snapshot()
+        new = snapshot()
+        old["results"][0]["name"] = "L'Homme"
+        new["results"][0]["name"] = "L Homme"
+        result = compare_search_snapshots(old, new)
+        self.assertFalse(result["exact_parity"])
+        self.assertEqual(result["missing_products_in_catalog"], 1)
+        self.assertEqual(result["extra_products_in_catalog"], 1)
+
+    def test_intense_concentration_aliases_match_legacy_tokens(self):
+        cases = (
+            ("edp_intense", "eau de parfum intense"),
+            ("edp_intense", "intense eau de parfum"),
+            ("edp_intense", "EDP intense"),
+            ("edt_intense", "eau de toilette intense"),
+            ("edt_intense", "intense eau de toilette"),
+            ("edt_intense", "EDT intense"),
+            ("parfum_intense", "parfum intense"),
+        )
+        for legacy_value, catalog_value in cases:
+            with self.subTest(legacy=legacy_value, catalog=catalog_value):
+                old = snapshot()
+                new = snapshot()
+                old["results"][0]["concentration"] = legacy_value
+                new["results"][0]["concentration"] = catalog_value
+                self.assertTrue(compare_search_snapshots(old, new)["exact_parity"])
+
+    def test_product_matcher_concentration_tokens_match_catalog_labels(self):
+        cases = (
+            ("edp", "eau de parfum"),
+            ("edt", "eau de toilette"),
+            ("edc", "eau de cologne"),
+            ("edp_intense", "intense edp"),
+            ("edt_intense", "intense edt"),
+        )
+        for legacy_value, catalog_value in cases:
+            with self.subTest(legacy=legacy_value, catalog=catalog_value):
+                old = snapshot()
+                new = snapshot()
+                old["results"][0]["concentration"] = legacy_value
+                new["results"][0]["concentration"] = catalog_value
+                self.assertTrue(compare_search_snapshots(old, new)["exact_parity"])
+
     def test_price_availability_and_shipping_differences_are_reported(self):
         result = compare_search_snapshots(
             snapshot(),

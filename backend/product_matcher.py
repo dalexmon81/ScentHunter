@@ -772,9 +772,27 @@ class ProductMatcher:
                     if specificity_key:
                         url_alias_data.append((specificity_key, frozenset(specificity_key.split())))
                 identity_text = " ".join((canonical, *valid_aliases))
+                raw_formats = variant.get("formats_ml") or variant.get("sizes_ml") or ()
+                if isinstance(raw_formats, (str, int, float)):
+                    raw_formats = [raw_formats]
+                normalized_formats = []
+                for raw_format in raw_formats:
+                    try:
+                        size_value = float(raw_format)
+                    except (TypeError, ValueError):
+                        continue
+                    if size_value > 0 and size_value not in normalized_formats:
+                        normalized_formats.append(size_value)
                 variants.append(
                     {
                         "canonical_name": canonical,
+                        "concentration": str(variant.get("concentration") or "").strip(),
+                        "formats_ml": tuple(normalized_formats),
+                        "is_tester": variant.get("is_tester"),
+                        "is_refill": variant.get("is_refill"),
+                        "is_gift_set": variant.get("is_gift_set"),
+                        "is_mini": variant.get("is_mini"),
+                        "is_multi_pack": variant.get("is_multi_pack"),
                         # Preserve curated image metadata from family_registry.
                         # Dropping these fields here made synthetic family cards
                         # lose their verified canonical image downstream.
@@ -1188,6 +1206,19 @@ class ProductMatcher:
             variant for variant in eligible_variants
             if candidate_key in variant.get("_normalized_alias_set", variant["normalized_aliases"])
         ]
+        # The family registry also keeps token aliases for retailer titles with
+        # editorial words. That tokenizer can collapse punctuation differently
+        # from the exact URL identity normalizer (e.g. L'Homme / L Homme).
+        # Reject a token-exact collision across distinct variants before any
+        # first-match phrase heuristic can choose by registry order.
+        candidate_token_sequence = tuple(candidate_key.split())
+        exact_token_variants = [
+            variant for variant in eligible_variants
+            if candidate_token_sequence in variant.get("_alias_token_sequences", ())
+        ]
+        if len(exact_token_variants) > 1:
+            return None
+
         # A unique exact registered alias is definitive family identity. Avoid
         # the expensive fuzzy-token and URL fallback scans for this common case.
         if len(exact_family_matches) == 1:
@@ -1198,6 +1229,16 @@ class ProductMatcher:
             # stale retailer titles that conflict with their destination slug.
             url_texts = self._offer_url_identity_texts(offer)
             if not url_texts:
+                if not self._identity_evidence_compatible(
+                    offer, name_variant.get("canonical_name", ""),
+                    name_variant.get("concentration", ""),
+                    name_variant.get("formats_ml") or name_variant.get("sizes_ml") or (),
+                    {
+                        key: name_variant.get(key)
+                        for key in ("is_tester", "is_refill", "is_gift_set", "is_mini", "is_multi_pack")
+                    },
+                ):
+                    return None
                 return name_variant
 
             conflicting_url_variant = False
@@ -1258,9 +1299,21 @@ class ProductMatcher:
                     break
 
             if not conflicting_url_variant:
+                if not self._identity_evidence_compatible(
+                    offer, name_variant.get("canonical_name", ""),
+                    name_variant.get("concentration", ""),
+                    name_variant.get("formats_ml") or name_variant.get("sizes_ml") or (),
+                ):
+                    return None
                 return name_variant
+        elif len(exact_family_matches) > 1:
+            # The registry normalizer intentionally folds punctuation and
+            # diacritics for lookup. If that makes multiple registered variants
+            # identical, do not let later token/subset heuristics pick the first
+            # entry in registry order.
+            return None
         else:
-            name_variant = exact_family_matches[0] if exact_family_matches else None
+            name_variant = None
 
         # A conflicting brand may be ignored only when removing that brand
         # exposed an exact registered family alias. Do not let editorial/fuzzy
@@ -1577,6 +1630,12 @@ class ProductMatcher:
                     url_is_nondiscriminative = True
 
             if url_is_nondiscriminative:
+                if name_variant is not None and not self._identity_evidence_compatible(
+                    offer, name_variant.get("canonical_name", ""),
+                    name_variant.get("concentration", ""),
+                    name_variant.get("formats_ml") or name_variant.get("sizes_ml") or (),
+                ):
+                    return None
                 return name_variant
 
             if name_variant is None or (
@@ -1589,8 +1648,28 @@ class ProductMatcher:
                 url_best_specificity > name_specificity
                 and url_best_score >= 0.72
             ):
+                if url_best is not None and not self._identity_evidence_compatible(
+                    offer, url_best.get("canonical_name", ""),
+                    url_best.get("concentration", ""),
+                    url_best.get("formats_ml") or url_best.get("sizes_ml") or (),
+                    {
+                        key: url_best.get(key)
+                        for key in ("is_tester", "is_refill", "is_gift_set", "is_mini", "is_multi_pack")
+                    },
+                ):
+                    return None
                 return url_best
 
+        if name_variant is not None and not self._identity_evidence_compatible(
+            offer, name_variant.get("canonical_name", ""),
+            name_variant.get("concentration", ""),
+            name_variant.get("formats_ml") or name_variant.get("sizes_ml") or (),
+            {
+                key: name_variant.get(key)
+                for key in ("is_tester", "is_refill", "is_gift_set", "is_mini", "is_multi_pack")
+            },
+        ):
+            return None
         return name_variant
 
     def _catalog_product_for_family_variant(
@@ -2361,6 +2440,70 @@ class ProductMatcher:
         return ProductMatcher._url_identity_text(str(value or ""))
 
     @staticmethod
+    def _format_identity_flags(value: Any) -> Dict[str, bool]:
+        raw = str(value or "")
+        normalized = catalog_norm(raw)
+        patterns = {
+            "is_tester": (r"\b(?:tester|testeur|probiergroesse)\b",),
+            "is_refill": (r"\b(?:refill|recharge|ricarica|nachfullbar|navulbaar)\b",),
+            "is_gift_set": (r"\b(?:gift set|coffret|geschenkset|confezione regalo|cadeauset)\b",),
+            "is_mini": (r"\b(?:mini|miniature|minature|miniflasche|miniflesje)\b",),
+        }
+        flags = {
+            key: any(re.search(pattern, normalized, flags=re.I) for pattern in values)
+            for key, values in patterns.items()
+        }
+        flags["is_multi_pack"] = bool(
+            re.search(r"(?<!\w)\d+\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:ml|cl|l)(?!\w)", raw, flags=re.I)
+        )
+        return flags
+
+    def _identity_evidence_compatible(
+        self,
+        offer: Dict[str, Any],
+        product_name: str,
+        product_concentration: str = "",
+        product_sizes: Sequence[float] = (),
+        product_format_flags: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """Reject explicit concentration, sellable-format, or size conflicts."""
+        offer_name = self._offer_name(offer)
+        supplied_concentration = normalize_concentration(
+            first_value(offer, ("concentration",))
+        )
+        title_concentration = normalize_concentration(offer_name)
+        if (
+            supplied_concentration and title_concentration
+            and supplied_concentration != title_concentration
+        ):
+            return False
+        offer_concentration = title_concentration or supplied_concentration
+        canonical_concentration = normalize_concentration(product_concentration)
+        if (
+            offer_concentration and canonical_concentration
+            and offer_concentration != canonical_concentration
+        ):
+            return False
+
+        offer_flags = self._format_identity_flags(offer_name)
+        product_flags = self._format_identity_flags(product_name)
+        for field_name in ("is_tester", "is_refill", "is_gift_set", "is_mini", "is_multi_pack"):
+            explicit_value = (product_format_flags or {}).get(field_name)
+            if explicit_value is not None:
+                product_flags[field_name] = bool(explicit_value)
+        if offer_flags != product_flags:
+            return False
+
+        resolved_size = size_ml(offer)
+        if resolved_size is not None and product_sizes:
+            try:
+                if float(resolved_size) not in {float(value) for value in product_sizes}:
+                    return False
+            except (TypeError, ValueError):
+                return False
+        return True
+
+    @staticmethod
     def _product_concentration(product: CatalogProduct) -> str:
         """Resolve a concentration descriptor that is safe to compare with an offer URL.
 
@@ -2780,15 +2923,24 @@ class ProductMatcher:
         """
         gtin = identifier(offer, self.GTIN_KEYS)
         if gtin in self._by_gtin and len(self._by_gtin[gtin]) == 1:
-            return self._by_gtin[gtin][0], "gtin", 1.0
+            product = self._by_gtin[gtin][0]
+            if self._identity_evidence_compatible(offer, product.name, self._product_concentration(product), product.formats_ml):
+                return product, "gtin", 1.0
+            return None, "identity_conflict", 0.0
 
         mpn = identifier(offer, self.MPN_KEYS)
         if mpn in self._by_mpn and len(self._by_mpn[mpn]) == 1:
-            return self._by_mpn[mpn][0], "mpn", 0.99
+            product = self._by_mpn[mpn][0]
+            if self._identity_evidence_compatible(offer, product.name, self._product_concentration(product), product.formats_ml):
+                return product, "mpn", 0.99
+            return None, "identity_conflict", 0.0
 
         catalog_id = identifier(offer, self.CATALOG_KEYS)
         if catalog_id in self._by_catalog_id:
-            return self._by_catalog_id[catalog_id], "catalog_id", 0.98
+            product = self._by_catalog_id[catalog_id]
+            if self._identity_evidence_compatible(offer, product.name, self._product_concentration(product), product.formats_ml):
+                return product, "catalog_id", 0.98
+            return None, "identity_conflict", 0.0
 
         brand = self._offer_brand(offer)
         name = self._offer_name(offer)
@@ -2800,6 +2952,14 @@ class ProductMatcher:
             eligible = list(self._brand_compatible_products(normalized_brand))
         else:
             eligible = list(self.catalog)
+        eligible = [
+            product for product in eligible
+            if self._identity_evidence_compatible(
+                offer, product.name, self._product_concentration(product), product.formats_ml
+            )
+        ]
+        if not eligible:
+            return None, "identity_conflict", 0.0
 
         # Generic identity resolution previously scanned a large portion of
         # the entire catalog for every offer when retailer metadata omitted the
@@ -2837,6 +2997,14 @@ class ProductMatcher:
             product for product in self._text_exact_index.get(offer_text, ())
             if id(product) in eligible_by_id
         ]
+        # Lossy text normalization can collapse distinct canonical names
+        # (for example "L'Homme" and "L Homme", or "Cafe" and "Café").
+        # Such a collision is not identity evidence: only a uniquely
+        # discriminating URL may resolve it; otherwise fail closed.
+        ambiguous_exact_identity = len({
+            product.catalog_id or str(id(product))
+            for product in exact_products
+        }) > 1
         if len(exact_products) == 1:
             # Exact title plus strong URL agreement is sufficient. This avoids
             # building/scoring the full text and URL candidate sets for common
@@ -2961,7 +3129,7 @@ class ProductMatcher:
                 url_ids.update(postings)
 
         url_products = [eligible_by_id[pid] for pid in url_ids if pid in eligible_by_id]
-        if best_text_product is not None and best_text_score >= 0.94:
+        if best_text_product is not None and best_text_score >= 0.94 and not ambiguous_exact_identity:
             # With near-exact text confidence, URL evidence can only override
             # the text match when a candidate is more specific. Skip scoring
             # all candidates that cannot possibly win that tie-break.
@@ -2989,6 +3157,26 @@ class ProductMatcher:
                 best_url_product = product
                 best_url_score = score
                 best_url_specificity = specificity
+
+        if ambiguous_exact_identity:
+            if best_url_product is None or best_url_score < 0.72:
+                return None, "ambiguous_identity", best_text_score
+            tied_url_products = []
+            for candidate in url_products:
+                candidate_score, _alias = self._url_candidate_score(
+                    offer, candidate, url_context
+                )
+                if (
+                    abs(candidate_score - best_url_score) < 0.03
+                    and self._text_specificity(candidate) == best_url_specificity
+                ):
+                    tied_url_products.append(candidate)
+            if len({
+                product.catalog_id or str(id(product))
+                for product in tied_url_products
+            }) > 1:
+                return None, "ambiguous_identity", best_url_score
+            return best_url_product, "url_identity", best_url_score
 
         if best_url_product is not None and best_url_score >= 0.72:
             if (

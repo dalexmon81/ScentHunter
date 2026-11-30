@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit, urlunsplit
 from typing import Any
+import unicodedata
 
 
 def _text(value: Any, field: str, *, optional: bool = False) -> str:
@@ -16,7 +17,37 @@ def _text(value: Any, field: str, *, optional: bool = False) -> str:
         return ""
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field} must be a non-empty string")
-    return " ".join(value.casefold().split())
+    return " ".join(unicodedata.normalize("NFC", value).casefold().split())
+
+
+def _brand_key(value: Any) -> str:
+    """Apply only the curated brand aliases used by the PostgreSQL seed importer.
+
+    Do not use substring, token-overlap, or punctuation-stripping brand matching:
+    those rules can collapse distinct labels into one identity.
+    """
+    brand = _text(value, "product.brand")
+    aliases = {
+        "dior": "christian dior",
+        "christian dior": "christian dior",
+        "nishane": "nishane istanbul",
+        "nishane istanbul": "nishane istanbul",
+    }
+    return aliases.get(brand, brand)
+
+
+def _name_key(value: Any) -> str:
+    """Normalize canonical names conservatively with explicit source aliases only."""
+    name = _text(value, "product.name")
+    # Exact source spelling aliases already present in product_catalog.json.
+    # Do not generalize to accent stripping, punctuation removal, or fuzzy matching.
+    aliases = {
+        "acqua di gio": "acqua di giò",
+        "acqua di giò": "acqua di giò",
+        "acqua di gio profondo": "acqua di giò profondo",
+        "acqua di giò profondo": "acqua di giò profondo",
+    }
+    return aliases.get(name, name)
 
 
 def _number(value: Any, field: str, *, optional: bool = False):
@@ -33,11 +64,37 @@ def _number(value: Any, field: str, *, optional: bool = False):
     return result
 
 
+def _concentration_key(value: Any) -> str:
+    token = _text(value, "product.concentration", optional=True)
+    aliases = {
+        "eau de parfum": "edp",
+        "edp": "edp",
+        "eau de parfum intense": "edp_intense",
+        "intense eau de parfum": "edp_intense",
+        "intense edp": "edp_intense",
+        "edp intense": "edp_intense",
+        "eau de toilette": "edt",
+        "edt": "edt",
+        "eau de toilette intense": "edt_intense",
+        "intense eau de toilette": "edt_intense",
+        "intense edt": "edt_intense",
+        "edt intense": "edt_intense",
+        "eau de cologne": "edc",
+        "edc": "edc",
+        "extrait de parfum": "extrait",
+        "parfum intense": "parfum_intense",
+        "intense parfum": "parfum_intense",
+        "eau fraiche": "eau_fraiche",
+        "eau fraîche": "eau_fraiche",
+    }
+    return aliases.get(token, token)
+
+
 def _product_key(product: Mapping[str, Any]):
     return (
-        _text(product.get("brand"), "product.brand"),
-        _text(product.get("name"), "product.name"),
-        _text(product.get("concentration"), "product.concentration", optional=True),
+        _brand_key(product.get("brand")),
+        _name_key(product.get("name")),
+        _concentration_key(product.get("concentration")),
         _number(product.get("size_ml"), "product.size_ml", optional=True),
         _text(product.get("format"), "product.format", optional=True),
     )

@@ -184,6 +184,50 @@ class ExistingRetailerStateSafetyTests(unittest.TestCase):
         self.assertEqual(persisted["last_successful_sync_at"], synced_at)
 
 
+class FragranceSlugCollisionSafetyTests(unittest.TestCase):
+    def test_source_catalog_blocks_distinct_names_that_share_lossy_slug(self):
+        from scripts.seed_catalog import validate_catalog
+
+        raw = {
+            "products": [
+                {"product_id": "P-1", "brand_name": "Dior", "canonical_name": "L'Homme"},
+                {"product_id": "P-2", "brand_name": "Dior", "canonical_name": "L Homme"},
+            ],
+            "variants": [],
+        }
+        products, by_product, blocked = validate_catalog(raw)
+        self.assertEqual(len(products), 2)
+        self.assertEqual(by_product, {})
+        self.assertEqual(len(blocked), 1)
+        self.assertIn("Fragrance slug identity conflict", blocked[0])
+
+    def test_source_catalog_allows_same_name_with_case_and_spacing_differences(self):
+        from scripts.seed_catalog import validate_catalog
+
+        raw = {
+            "products": [
+                {"product_id": "P-1", "brand_name": "Dior", "canonical_name": "Sauvage"},
+                {"product_id": "P-2", "brand_name": "Christian Dior", "canonical_name": "  SAUVAGE  "},
+            ],
+            "variants": [],
+        }
+        products, _, blocked = validate_catalog(raw)
+        self.assertEqual(len(products), 2)
+        self.assertEqual(blocked, [])
+
+    def test_database_slug_candidate_must_have_same_canonical_name(self):
+        import pytest
+        from scripts.seed_catalog import assert_same_fragrance_name
+
+        assert_same_fragrance_name("Sauvage", "  SAUVAGE  ")
+        assert_same_fragrance_name("Acqua di Gio", "Acqua di Giò")
+        assert_same_fragrance_name("Acqua di Gio Profondo", "Acqua di Giò Profondo")
+        with pytest.raises(RuntimeError, match="Fragrance slug identity conflict"):
+            assert_same_fragrance_name("L'Homme", "L Homme")
+        with pytest.raises(RuntimeError, match="Fragrance slug identity conflict"):
+            assert_same_fragrance_name("Cafe", "Café")
+
+
 class CanonicalGtinImportTests(unittest.TestCase):
     def test_extract_variant_gtin_reads_plural_catalog_field_and_checks_digit(self):
         from scripts.seed_catalog import extract_variant_gtin

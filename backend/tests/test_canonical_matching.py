@@ -97,6 +97,54 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertEqual(result.match.product_variant_id, self.variant.id)
         self.assertEqual(result.match.method, "deterministic_variant")
 
+    def test_edp_intense_matches_only_its_distinct_canonical_variant(self):
+        intense_variant = ProductVariant(
+            id=uuid4(), fragrance_id=self.fragrance.id,
+            concentration="Eau de Parfum Intense", size_ml=100,
+            is_tester=False, is_refill=False, is_gift_set=False, is_mini=False,
+            canonical_key="dior|sauvage|edp_intense|100|regular",
+        )
+        self.session.add(intense_variant)
+        self.session.commit()
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="SKU-EDP-INTENSE-EXACT",
+            record={
+                "brand_raw": "Dior",
+                "fragrance": "Sauvage",
+                "raw_name": "Dior Sauvage Eau de Parfum Intense 100 ml",
+                "size_ml": 100,
+            },
+        )
+        self.assertEqual(result.match.product_variant_id, intense_variant.id)
+        self.assertEqual(result.match.method, "deterministic_variant")
+
+    def test_edp_intense_does_not_match_standard_edp_variant(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="SKU-EDP-INTENSE",
+            record={
+                "brand_raw": "Dior",
+                "fragrance": "Sauvage",
+                "raw_name": "Dior Sauvage Eau de Parfum Intense 100 ml",
+                "size_ml": 100,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "no_canonical_variant_match")
+
+    def test_generic_structured_edp_cannot_override_intense_title(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="SKU-EDP-CONFLICT",
+            record={
+                "brand_raw": "Dior",
+                "fragrance": "Sauvage",
+                "raw_name": "Dior Sauvage Eau de Parfum Intense 100 ml",
+                "concentration": "EDP",
+                "size_ml": 100,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "no_canonical_variant_match")
+
     def test_unknown_identity_does_not_guess(self):
         result = resolve_canonical_variant(
             self.session, store_id=self.store.id, external_product_id="SKU-3",
@@ -250,6 +298,32 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertIsNotNone(result.match)
         self.assertEqual(result.match.product_variant_id, self.variant.id)
         self.assertEqual(result.match.method, "store_external_id")
+
+    def test_store_product_identity_rejects_explicit_concentration_conflict(self):
+        retailer_product = StoreProduct(
+            store_id=self.store.id,
+            external_product_id="RETAILER-PRODUCT-EDT",
+            product_variant_id=self.variant.id,
+            status="active",
+        )
+        self.session.add(retailer_product)
+        self.session.commit()
+
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id,
+            external_product_id="RETAILER-PRODUCT-EDT",
+            record={
+                "brand": "Dior",
+                "title": "Dior Sauvage Eau de Toilette 100 ml",
+                "concentration": "Eau de Toilette",
+                "size_ml": 100,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(
+            result.reason,
+            "store_external_id_metadata_conflict:concentration",
+        )
 
     def test_stage_match_and_promotion_link_one_stable_store_product(self):
         raw_id = stage_raw_offer(

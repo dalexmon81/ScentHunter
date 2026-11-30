@@ -1,0 +1,58 @@
+name: Phase 11 shadow runtime adapters
+
+on:
+  push:
+    branches:
+      - phase11-shadow-runtime-comparison-20261130
+    paths:
+      - "backend/app/monitoring/shadow_runtime.py"
+      - "backend/app/monitoring/shadow_capture.py"
+      - "backend/app/monitoring/shadow_compare.py"
+      - "backend/app/search/catalog.py"
+      - "backend/product_matcher.py"
+      - "backend/tests/test_product_matcher_family_query_cache.py"
+      - "backend/scenthunter_next_engine/runtime.py"
+      - "backend/app/catalog/normalization.py"
+      - "backend/app/matching/canonical_matching.py"
+      - "backend/tests/test_catalog_normalization.py"
+      - "backend/tests/test_canonical_matching.py"
+      - "backend/app/catalog/normalization.py"
+      - "backend/app/matching/canonical_matching.py"
+      - "backend/tests/test_catalog_normalization.py"
+      - "backend/tests/test_canonical_matching.py"
+      - "backend/tests/test_shadow_runtime.py"
+      - ".github/workflows/phase11-shadow-runtime-adapters.yml"
+  pull_request:
+    branches:
+      - phase11-shadow-snapshot-comparison-20261130
+    paths:
+      - "backend/app/monitoring/shadow_runtime.py"
+      - "backend/product_matcher.py"
+      - "backend/tests/test_product_matcher_family_query_cache.py"
+      - "backend/app/catalog/normalization.py"
+      - "backend/app/matching/canonical_matching.py"
+      - "backend/tests/test_catalog_normalization.py"
+      - "backend/tests/test_canonical_matching.py"
+      - "backend/tests/test_shadow_runtime.py"
+      - ".github/workflows/phase11-shadow-runtime-adapters.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  shadow-runtime-adapters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test runner
+        run: python -m pip install pytest fastapi==0.115.0 httpx sqlalchemy
+      - name: Compile adapter
+        run: python -m compileall -q backend/app/monitoring/shadow_runtime.py backend/app/monitoring/shadow_capture.py backend/app/monitoring/shadow_compare.py backend/app/search/catalog.py backend/scenthunter_next_engine/runtime.py
+      - name: Run adapter and ProductMatcher identity tests
+        env:
+          PYTHONPATH: backend:.
+        run: pytest -q backend/tests/test_shadow_runtime.py backend/tests/test_shadow_compare.py backend/tests/test_product_matcher_family_query_cache.py backend/tests/test_catalog_normalization.py backend/tests/test_canonical_matching.py tests/test_next_engine_runtime_preview.py

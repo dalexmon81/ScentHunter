@@ -259,6 +259,14 @@ def resolve_canonical_variant(
             return CanonicalMatchResult(None, "retailer_identity_conflict")
         known_variant_id = retailer_variant_id or offer_variant_id
         if known_variant_id is not None:
+            variant = session.get(ProductVariant, known_variant_id)
+            if variant is None:
+                return CanonicalMatchResult(None, "store_external_id_target_missing")
+            conflicts = _gtin_metadata_conflicts(session, variant, record)
+            if conflicts:
+                return CanonicalMatchResult(
+                    None, "store_external_id_metadata_conflict:" + ",".join(conflicts)
+                )
             return CanonicalMatchResult(CanonicalMatch(
                 known_variant_id, "store_external_id",
                 Decimal("0.990"), "known_store_external_product_association"

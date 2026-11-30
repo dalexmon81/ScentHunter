@@ -296,7 +296,16 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
             )))
             group = {
                 "catalog_id": str(variant.id),
+                "canonical_product_id": str(fragrance.id),
+                "canonical_name": fragrance.name,
                 "concentration_group_key": suffix,
+                "concentration": concentration or None,
+                "format_flags": {
+                    "tester": variant.is_tester,
+                    "refill": variant.is_refill,
+                    "gift_set": variant.is_gift_set,
+                    "mini": variant.is_mini,
+                },
                 "brand": brand.name,
                 "name": " ".join(filter(None, (
                     _display_fragrance_name(fragrance.name, variant.concentration),
@@ -316,11 +325,19 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
         variant_id = str(variant.id)
         group["variant_ids"].append(variant_id)
         if variant.size_ml is not None:
-            if not any(item["size_ml"] == variant.size_ml for item in group["formats"]):
-                group["formats"].append({
+            format_row = next(
+                (item for item in group["formats"] if item["size_ml"] == variant.size_ml),
+                None,
+            )
+            if format_row is None:
+                format_row = {
                     "size_ml": variant.size_ml,
                     "variant_id": variant_id,
-                })
+                    "variant_ids": [],
+                }
+                group["formats"].append(format_row)
+            if variant_id not in format_row["variant_ids"]:
+                format_row["variant_ids"].append(variant_id)
         group["offers"].extend(offers_by_variant.get(variant.id, []))
 
     results = list(grouped.values())
