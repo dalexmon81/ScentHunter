@@ -1,0 +1,41 @@
+name: Legacy worker counter regression
+
+on:
+  push:
+    branches:
+      - phase2-fixes-legacy-counters-20261130
+    paths:
+      - "backend/app/workers/legacy_runtime.py"
+      - "backend/tests/test_legacy_worker_runtime.py"
+      - ".github/workflows/legacy-worker-counter-regression.yml"
+  pull_request:
+    branches:
+      - phase2-runtime-store-product-linkage-20261129
+    paths:
+      - "backend/app/workers/legacy_runtime.py"
+      - "backend/tests/test_legacy_worker_runtime.py"
+      - ".github/workflows/legacy-worker-counter-regression.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  legacy-worker-counter-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt
+      - name: Compile changed Python modules
+        run: python -m compileall -q backend/app/workers/legacy_runtime.py backend/tests/test_legacy_worker_runtime.py
+      - name: Run legacy worker runtime regression tests
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+        run: python -m unittest discover -s tests -p "test_legacy_worker_runtime.py" -v
