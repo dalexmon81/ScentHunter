@@ -46,7 +46,7 @@ class DiscoveryDispatchTests(unittest.TestCase):
         )
 
     def test_failed_candidate_is_reported_without_blocking_other_candidates(self):
-        def enqueue(store_id, external_id):
+        def enqueue(store_id, external_id, *, event_idempotency_key=None):
             if external_id == "sku-1":
                 raise RuntimeError("queue unavailable")
         result = dispatch_discovered_products(
