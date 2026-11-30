@@ -210,7 +210,7 @@ class CeleryJobAttempt(Base):
         CheckConstraint("last_attempt > 0", name="positive_last_attempt"),
     )
     job_id: Mapped[str] = mapped_column(String(255), primary_key=True)
-    last_attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    last_attempt: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class BrandAlias(Base):
