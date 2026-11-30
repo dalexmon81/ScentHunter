@@ -230,7 +230,7 @@ def persist_connector_record(
         currency=normalized.currency, url=normalized.product_url or "",
         availability=normalized.availability or "",
         source=str(parsed.get("source") or f"{connector.store_key}_connector"),
-        job_id=job_id,
+        job_id=event_job_id,
     )
     return ConnectorIngestionResult(
         raw_id, "promoted", offer_id=offer_id,
