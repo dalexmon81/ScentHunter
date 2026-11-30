@@ -92,6 +92,51 @@ class ProductMatcherIdentityCollisionTests(unittest.TestCase):
         )
         self.assertIsNone(result)
 
+    def test_tester_offer_does_not_match_regular_catalog_product(self):
+        matcher = ProductMatcher(catalog=[{
+            "product_id": "sauvage-edp-regular",
+            "brand_name": "Dior",
+            "canonical_name": "Sauvage",
+            "concentration": "Eau de Parfum",
+            "formats_ml": [100],
+        }])
+        product, method, _score = matcher._best_match({
+            "brand": "Dior",
+            "name": "Sauvage Eau de Parfum Tester 100 ml",
+        })
+        self.assertIsNone(product)
+        self.assertEqual(method, "identity_conflict")
+
+    def test_edt_offer_does_not_match_edp_catalog_product_without_url(self):
+        matcher = ProductMatcher(catalog=[{
+            "product_id": "sauvage-edp",
+            "brand_name": "Dior",
+            "canonical_name": "Sauvage",
+            "concentration": "Eau de Parfum",
+            "formats_ml": [100],
+        }])
+        product, method, _score = matcher._best_match({
+            "brand": "Dior",
+            "name": "Sauvage Eau de Toilette 100 ml",
+        })
+        self.assertIsNone(product)
+        self.assertEqual(method, "identity_conflict")
+
+    def test_multipack_offer_does_not_match_single_bottle_catalog_product(self):
+        matcher = ProductMatcher(catalog=[{
+            "product_id": "sauvage-edp-50",
+            "brand_name": "Dior",
+            "canonical_name": "Sauvage",
+            "concentration": "Eau de Parfum",
+            "formats_ml": [50],
+        }])
+        product, method, _score = matcher._best_match({
+            "brand": "Dior",
+            "name": "Sauvage Eau de Parfum 2 x 50 ml",
+        })
+        self.assertIsNone(product)
+        self.assertEqual(method, "identity_conflict")
+
     def test_shared_brand_only_alias_is_not_a_product_identity(self):
         matcher = ProductMatcher(
             catalog=[
