@@ -25,7 +25,8 @@ _jobs = Table(
     Column("attempts", Integer, nullable=False), Column("max_attempts", Integer, nullable=False),
     Column("available_at", DateTime(timezone=True), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
-    Column("started_at", DateTime(timezone=True)), Column("finished_at", DateTime(timezone=True)),
+    Column("started_at", DateTime(timezone=True)), Column("heartbeat_at", DateTime(timezone=True)),
+    Column("finished_at", DateTime(timezone=True)),
     Column("worker_id", String(200)), Column("last_error", Text),
 )
 _schedule = Table(
@@ -197,11 +198,11 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
             now = _now()
             conn.execute(_jobs.update().where(_jobs.c.id == row["id"]).values(
                 status="running", attempts=_jobs.c.attempts + 1,
-                started_at=now, finished_at=None, worker_id=worker_id, last_error=None,
+                started_at=now, heartbeat_at=now, finished_at=None, worker_id=worker_id, last_error=None,
             ))
             result = dict(row)
             result.update(status="running", attempts=int(row["attempts"]) + 1,
-                          started_at=now, worker_id=worker_id)
+                          started_at=now, heartbeat_at=now, worker_id=worker_id)
             return result
     finally:
         engine.dispose()
@@ -217,7 +218,7 @@ def heartbeat(job_id: str, worker_id: str) -> bool:
                 _jobs.c.id == uuid.UUID(str(job_id)),
                 _jobs.c.status == "running",
                 _jobs.c.worker_id == worker_id,
-            ).values(started_at=_now()))
+            ).values(heartbeat_at=_now()))
             return result.rowcount == 1
     finally:
         engine.dispose()
@@ -235,7 +236,7 @@ def finish(job_id: str, *, worker_id: str | None = None) -> bool:
             if worker_id is not None:
                 conditions.append(_jobs.c.worker_id == worker_id)
             result = conn.execute(_jobs.update().where(*conditions).values(
-                status="completed", finished_at=_now(), worker_id=None))
+                status="completed", finished_at=_now(), heartbeat_at=None, worker_id=None))
             if result.rowcount != 1 and worker_id is None:
                 raise RuntimeError("job is not currently running")
             return result.rowcount == 1
@@ -270,7 +271,7 @@ def fail_or_retry(
                 conditions.append(_jobs.c.worker_id == worker_id)
             result = conn.execute(_jobs.update().where(*conditions).values(
                 status=status, available_at=available,
-                finished_at=now if terminal else None, worker_id=None,
+                finished_at=now if terminal else None, heartbeat_at=None, worker_id=None,
                 last_error=str(error)[:4000]))
             if result.rowcount != 1:
                 if worker_id is not None:
@@ -303,9 +304,9 @@ def recover_stale() -> int:
                 SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'queued' END,
                     available_at = :now,
                     finished_at = CASE WHEN attempts >= max_attempts THEN :now ELSE NULL END,
-                    worker_id = NULL,
+                    worker_id = NULL, heartbeat_at = NULL,
                     last_error = 'worker heartbeat expired; job returned to queue'
-                WHERE status = 'running' AND started_at < :cutoff
+                WHERE status = 'running' AND heartbeat_at < :cutoff
             """), {"now": now, "cutoff": cutoff})
             return int(result.rowcount or 0)
     finally:
