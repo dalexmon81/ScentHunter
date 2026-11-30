@@ -309,7 +309,45 @@ def adapt_legacy_matcher_results(
         concentration = _optional_text(
             match.get("concentration") or record.get("concentration")
         )
-        size = match.get("size_ml") if match.get("size_ml") is not None else record.get("size_ml")
+        # A matcher result is not allowed to overwrite explicit source evidence.
+        # Compare structured concentration and any concentration stated in the
+        # retailer title against the canonical match before adapting the row.
+        from product_matcher import normalize_concentration
+
+        matched_concentration = normalize_concentration(match.get("concentration"))
+        source_concentration = normalize_concentration(record.get("concentration"))
+        title_concentration = normalize_concentration(
+            record.get("name") or record.get("title") or record.get("product_name")
+        )
+        concentration_conflict = (
+            bool(matched_concentration and source_concentration
+                 and matched_concentration != source_concentration)
+            or bool(matched_concentration and title_concentration
+                    and matched_concentration != title_concentration)
+        )
+        matched_size = match.get("size_ml")
+        source_size = record.get("size_ml")
+        size_conflict = False
+        if matched_size is not None and source_size is not None:
+            try:
+                size_conflict = Decimal(_decimal(matched_size, "match.size_ml")) != Decimal(
+                    _decimal(source_size, "record.size_ml")
+                )
+            except (ValueError, InvalidOperation):
+                size_conflict = True
+        if concentration_conflict or size_conflict:
+            reasons = []
+            if concentration_conflict:
+                reasons.append("concentration")
+            if size_conflict:
+                reasons.append("size")
+            uncomparable.append({
+                "index": index,
+                "reason": "matcher_source_metadata_conflict:" + ",".join(reasons),
+            })
+            continue
+
+        size = matched_size if matched_size is not None else source_size
         product_identity = _optional_text(
             match.get("product_identity") or match.get("catalog_id")
         )
