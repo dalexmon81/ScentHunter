@@ -100,6 +100,13 @@ class CanaryGateTests(unittest.TestCase):
                         "5", METRICS, limits, operator_approved=True,
                     )
 
+    def test_non_boolean_operator_approval_is_rejected(self):
+        result = evaluate_rollout_gate(
+            "5", METRICS, LIMITS, operator_approved="true",
+        )
+        self.assertIn("operator_approval_required", result["blockers"])
+        self.assertFalse(result["ready_to_promote"])
+
     def test_missing_metric_is_a_blocker_not_a_pass(self):
         metrics = dict(METRICS)
         del metrics["p95_latency_ms"]
