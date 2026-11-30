@@ -72,11 +72,39 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
             "missing_concentration",
         )
 
-    def test_postgres_adapter_fails_closed_when_variant_identity_is_incomplete(self):
+    def test_postgres_adapter_isolates_offer_with_missing_variant_identity(self):
         payload = catalog_payload()
         payload["results"][0]["offers"][0].pop("variant_id")
-        with self.assertRaisesRegex(ValueError, "variant_id"):
-            adapt_postgres_catalog_result(payload)
+        adapted = adapt_postgres_catalog_result(payload)
+        self.assertEqual(adapted["results"], [])
+        self.assertEqual(
+            adapted["uncomparable"][0]["reason"],
+            "offer.variant_id is missing",
+        )
+
+    def test_postgres_adapter_isolates_missing_size_and_preserves_valid_sibling(self):
+        payload = catalog_payload()
+        invalid = dict(payload["results"][0]["offers"][0])
+        invalid.pop("size_ml")
+        payload["results"][0]["offers"].append(invalid)
+        adapted = adapt_postgres_catalog_result(payload)
+        self.assertEqual(len(adapted["results"]), 1)
+        self.assertEqual(len(adapted["results"][0]["offers"]), 1)
+        self.assertEqual(len(adapted["uncomparable"]), 1)
+        self.assertIn("offer.size_ml", adapted["uncomparable"][0]["reason"])
+
+    def test_postgres_adapter_rejects_zero_size_without_discarding_valid_rows(self):
+        payload = catalog_payload()
+        invalid = dict(payload["results"][0]["offers"][0])
+        invalid["size_ml"] = 0
+        payload["results"][0]["offers"].append(invalid)
+        adapted = adapt_postgres_catalog_result(payload)
+        self.assertEqual(len(adapted["results"]), 1)
+        self.assertEqual(len(adapted["results"][0]["offers"]), 1)
+        self.assertEqual(
+            adapted["uncomparable"][0]["reason"],
+            "offer.size_ml must be greater than zero",
+        )
 
     def test_postgres_adapter_reports_nullable_packaging_flags_as_uncomparable(self):
         payload = catalog_payload()
