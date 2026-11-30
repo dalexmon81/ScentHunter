@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/discovery-dispatch-idempotency.yml"
       - "backend/app/discovery/**"
+      - "backend/alembic/**"
       - "backend/app/offers/ingestion.py"
       - "backend/app/offers/persistence.py"
       - "backend/app/workers/queueing.py"
