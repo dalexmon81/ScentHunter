@@ -88,8 +88,26 @@ def enqueue(stage: str, payload: Mapping[str, Any]) -> str:
     _require_postgresql()
     value, dedupe = _serialize(payload)
     engine = make_engine()
+    event_scoped = bool(value.get("event_idempotency_key"))
+    existing_statuses = ("queued", "running", "completed") if event_scoped else ("queued", "running")
     try:
         with engine.begin() as conn:
+            if event_scoped:
+                # Serialize same-event enqueue attempts, including the narrow
+                # race where the first job completes before the second insert.
+                lock_key = int(dedupe[:16], 16)
+                if lock_key >= 2**63:
+                    lock_key -= 2**64
+                conn.execute(
+                    text("SELECT pg_advisory_xact_lock(:lock_key)"),
+                    {"lock_key": lock_key},
+                )
+                existing = conn.execute(select(_jobs.c.id).where(
+                    _jobs.c.stage == stage, _jobs.c.dedupe_key == dedupe,
+                    _jobs.c.status.in_(existing_statuses),
+                ).order_by(_jobs.c.created_at).limit(1)).scalar_one_or_none()
+                if existing is not None:
+                    return str(existing)
             inserted = conn.execute(
                 pg_insert(_jobs).values(
                     id=uuid.uuid4(), stage=stage, payload=value, dedupe_key=dedupe,
@@ -104,7 +122,7 @@ def enqueue(stage: str, payload: Mapping[str, Any]) -> str:
                 return str(inserted)
             existing = conn.execute(select(_jobs.c.id).where(
                 _jobs.c.stage == stage, _jobs.c.dedupe_key == dedupe,
-                _jobs.c.status.in_(("queued", "running")),
+                _jobs.c.status.in_(existing_statuses),
             ).order_by(_jobs.c.created_at).limit(1)).scalar_one_or_none()
             if existing is None:
                 raise RuntimeError("queue deduplication conflict could not be resolved")
