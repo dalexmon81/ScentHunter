@@ -136,6 +136,17 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(len(adapted["results"][0]["offers"]), 1)
         self.assertEqual(len(adapted["uncomparable"]), 1)
 
+    def test_postgres_adapter_accepts_declared_same_size_variant_not_listed_as_format_representative(self):
+        payload = catalog_payload()
+        payload["results"][0]["variant_ids"].append("variant-100b")
+        alternate = dict(payload["results"][0]["offers"][0])
+        alternate["variant_id"] = "variant-100b"
+        alternate["url"] = "https://www.deloox.be/p/sauvage-alt"
+        payload["results"][0]["offers"].append(alternate)
+        adapted = adapt_postgres_catalog_result(payload)
+        self.assertEqual(len(adapted["results"]), 2)
+        self.assertEqual(len(adapted["uncomparable"]), 0)
+
     def test_postgres_adapter_reports_nullable_packaging_flags_as_uncomparable(self):
         payload = catalog_payload()
         payload["results"][0]["concentration_group_key"] = "edp|u|0|0|0"
