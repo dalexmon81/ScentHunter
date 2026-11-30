@@ -157,7 +157,7 @@ class IngestionRunLifecycleTests(unittest.TestCase):
         self.assertEqual(first.status, "failed")
         self.assertEqual((first.attempt_number, second.attempt_number), (1, 2))
 
-    def test_attempt_metadata_requires_a_complete_valid_pair(self) -> None
+    def test_attempt_metadata_requires_a_complete_valid_pair(self) -> None:
         for kwargs in (
             {"attempt_number": 1},
             {"job_id": "job-zero", "attempt_number": 0},
