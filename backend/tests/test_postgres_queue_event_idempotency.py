@@ -79,8 +79,8 @@ def test_heartbeat_renews_lease_and_only_owner_can_complete():
                 queue._jobs.update()
                 .where(queue._jobs.c.id == uuid.UUID(job_id))
                 .values(
-                    started_at=datetime.now(timezone.utc)
-                    - timedelta(seconds=120),
+                    started_at=datetime.now(timezone.utc) - timedelta(seconds=120),
+                    heartbeat_at=datetime.now(timezone.utc) - timedelta(seconds=120),
                     worker_id="heartbeat-owner",
                 )
             )
@@ -95,13 +95,15 @@ def test_heartbeat_renews_lease_and_only_owner_can_complete():
             row = connection.execute(
                 select(
                     queue._jobs.c.started_at,
+                    queue._jobs.c.heartbeat_at,
                     queue._jobs.c.worker_id,
                     queue._jobs.c.status,
                 ).where(queue._jobs.c.id == uuid.UUID(job_id))
             ).one()
         assert row.worker_id == "heartbeat-owner"
         assert row.status == "running"
-        assert row.started_at > datetime.now(timezone.utc) - timedelta(seconds=30)
+        assert row.started_at < datetime.now(timezone.utc) - timedelta(seconds=100)
+        assert row.heartbeat_at > datetime.now(timezone.utc) - timedelta(seconds=30)
     finally:
         engine.dispose()
 
@@ -161,7 +163,7 @@ def test_stale_event_job_recovers_same_id_and_can_be_reclaimed():
                 .values(
                     status="running",
                     attempts=1,
-                    started_at=datetime.now(timezone.utc)
+                    heartbeat_at=datetime.now(timezone.utc)
                     - timedelta(seconds=queue.STALE_AFTER_SECONDS + 5),
                     worker_id="crashed-worker",
                 )
