@@ -247,7 +247,7 @@ def recover_stale() -> int:
                SET status=CASE WHEN attempts>=? THEN 'failed' ELSE 'queued' END,
                    available_at=?, finished_at=CASE WHEN attempts>=? THEN ? ELSE NULL END,
                    last_error='worker heartbeat expired; job returned to queue',
-                   worker_id=NULL
+                   worker_id=NULL, heartbeat_at=NULL
                WHERE status='running' AND COALESCE(heartbeat_at,started_at)<?""",
             (MAX_ATTEMPTS, now, MAX_ATTEMPTS, now, cutoff),
         )
