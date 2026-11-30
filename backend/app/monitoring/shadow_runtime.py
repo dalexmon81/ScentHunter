@@ -433,13 +433,18 @@ def compare_captured_search_outputs(
     legacy_clean = {"results": legacy_snapshot.get("results", [])}
     catalog_clean = {"results": catalog_snapshot.get("results", [])}
     comparison = compare_search_snapshots(legacy_clean, catalog_clean)
+    legacy_uncomparable = list(legacy_snapshot.get("uncomparable", []))
+    catalog_uncomparable = list(catalog_snapshot.get("uncomparable", []))
+    comparison_complete = not legacy_uncomparable and not catalog_uncomparable
+    # A perfect match among the subset of usable rows is not full parity when
+    # either engine also returned rows that could not be compared safely.
+    if not comparison_complete:
+        comparison["exact_parity"] = None
     return {
         "comparison": comparison,
-        "legacy_uncomparable": list(legacy_snapshot.get("uncomparable", [])),
-        "catalog_uncomparable": list(catalog_snapshot.get("uncomparable", [])),
-        "comparable": (
-            not legacy_snapshot.get("uncomparable", [])
-            and not catalog_snapshot.get("uncomparable", [])
-        ),
+        "legacy_uncomparable": legacy_uncomparable,
+        "catalog_uncomparable": catalog_uncomparable,
+        "comparable": comparison_complete,
+        "comparison_complete": comparison_complete,
         "side_effects": False,
     }
