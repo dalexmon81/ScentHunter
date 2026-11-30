@@ -253,6 +253,25 @@ class CanonicalMatchingTests(unittest.TestCase):
                 "source_updated_at": "2026-11-24T04:00:00+00:00",
             }
         )
+        late_replay_raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={
+                "title": "Dior Sauvage replay after newer observation",
+                "source_updated_at": "2026-11-24T04:00:00+00:00",
+            },
+            external_product_id="RAW-EVENT-REPLAY-1",
+            job_id="fetch-job-replay-raw-1",
+        )
+        late_replay_offer_id = promote_offer(
+            self.session, ingestion_raw_id=late_replay_raw_id,
+            price=Decimal("89.90"), currency="EUR",
+            url="https://notino.fr/p/raw-event-replay-1",
+            availability="in_stock", source="fixture",
+            job_id="fetch-job-replay-raw-1",
+        )
+        self.session.commit()
+        self.assertEqual(late_replay_raw_id, first_raw_id)
+        self.assertEqual(late_replay_offer_id, first_offer_id)
         self.assertNotEqual(first_raw_id, distinct_raw_id)
         self.assertEqual(first_offer_id, distinct_offer_id)
         self.assertEqual(self.session.query(IngestionRaw).filter_by(
