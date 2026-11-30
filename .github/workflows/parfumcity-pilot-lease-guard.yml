@@ -38,8 +38,8 @@ jobs:
 
           path = Path(".github/workflows/parfumcity-targeted-production-pilot.yml")
           source = path.read_text(encoding="utf-8")
-          start_marker = "          python_script=\"$(cat <<'PY'\\n"
-          end_marker = "\\n          PY\\n          )\""
+          start_marker = "          python_script=\"$(cat <<'PY'\n"
+          end_marker = "\n          PY\n          )\""
           start = source.find(start_marker)
           if start < 0:
               raise SystemExit("Unable to locate embedded ParfumCity Python runtime start")
