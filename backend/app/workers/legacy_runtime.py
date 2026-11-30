@@ -76,7 +76,7 @@ def _extraction_evidence(raw_record: Mapping[str, Any]) -> tuple[str, dict[str, 
     return digest, fields
 
 
-def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
+def handle_legacy_discovery(payload: Mapping[str, Any], *, job_id: str | None = None) -> dict[str, Any]:
     store_id = _store_id(payload)
     store, connector_key = _active_store(store_id)
     limit = int(payload.get("limit", 100))
@@ -171,7 +171,7 @@ def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
         raise
 
 
-def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
+def handle_legacy_fetch(payload: Mapping[str, Any], *, job_id: str | None = None) -> dict[str, Any]:
     store_id = _store_id(payload)
     store, connector_key = _active_store(store_id)
     external_id = str(payload.get("external_product_id") or "").strip()
@@ -210,7 +210,7 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
             record_connector_success(session, store_id=store_id)
             result = persist_connector_record(
                 session, connector=connector, store_id=store_id,
-                raw_record=dict(record), matcher=notino_runtime._matcher(),
+                raw_record=dict(record), matcher=notino_runtime._matcher(), job_id=job_id,
             )
             active_extraction_run_id = extraction_run_id
             if active_extraction_run_id is None:
@@ -263,7 +263,7 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
         raise
 
 
-def handle_legacy_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
+def handle_legacy_refresh(payload: Mapping[str, Any], *, job_id: str | None = None) -> dict[str, Any]:
     store_id = _store_id(payload)
     store, connector_key = _active_store(store_id)
     external_id = str(payload.get("external_product_id") or "").strip()
@@ -304,6 +304,7 @@ def handle_legacy_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
                 },
                 source=str(parsed.get("source") or f"{connector.store_key}_legacy_scraper"),
                 currency_explicit=parsed.get("currency_explicit") is True,
+                job_id=job_id,
             )
             record_ingestion_progress(session, run_id=run_id, offers_updated=1)
             finish_ingestion_run(session, run_id=run_id, status="completed")
@@ -320,7 +321,7 @@ def handle_legacy_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
         raise
 
 
-def _dispatch(stage: str, payload: Mapping[str, Any]):
+def _dispatch(stage: str, payload: Mapping[str, Any], *, job_id: str | None = None):
     store_id = _store_id(payload)
     with notino_runtime._sessions()() as session:
         store = session.get(Store, store_id)
@@ -331,16 +332,16 @@ def _dispatch(stage: str, payload: Mapping[str, Any]):
             "fetch": notino_runtime.handle_notino_fetch,
             "refresh": notino_runtime.handle_notino_refresh,
         }[stage]
-        return handler(payload)
+        return handler(payload, job_id=job_id)
     if stage == "discover":
-        return handle_legacy_discovery(payload)
+        return handle_legacy_discovery(payload, job_id=job_id)
     if stage == "fetch":
-        return handle_legacy_fetch(payload)
-    return handle_legacy_refresh(payload)
+        return handle_legacy_fetch(payload, job_id=job_id)
+    return handle_legacy_refresh(payload, job_id=job_id)
 
 
 def register_catalog_handlers() -> None:
     """Register dispatchers while preserving the dedicated Notino implementation."""
-    register_handler("discover", lambda payload: _dispatch("discover", payload))
-    register_handler("fetch", lambda payload: _dispatch("fetch", payload))
-    register_handler("refresh", lambda payload: _dispatch("refresh", payload))
+    register_handler("discover", lambda payload, *, job_id=None: _dispatch("discover", payload, job_id=job_id))
+    register_handler("fetch", lambda payload, *, job_id=None: _dispatch("fetch", payload, job_id=job_id))
+    register_handler("refresh", lambda payload, *, job_id=None: _dispatch("refresh", payload, job_id=job_id))
