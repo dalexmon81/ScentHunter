@@ -91,9 +91,7 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
                     job_id="stable-refresh-job-1",
                 )
         with self.sessions() as session:
-            self.assertEqual(session.scalar(select(PriceHistory).where(
-                PriceHistory.offer_id == self.offer_id
-            ).count()) if False else session.query(PriceHistory).filter_by(
+            self.assertEqual(session.query(PriceHistory).filter_by(
                 offer_id=self.offer_id
             ).count(), 1)
 
