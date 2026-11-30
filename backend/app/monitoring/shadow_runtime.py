@@ -129,6 +129,13 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
     for index, item in enumerate(results):
         if not isinstance(item, Mapping):
             raise ValueError(f"PostgreSQL result {index} must be an object")
+        canonical_product_id = _optional_text(item.get("canonical_product_id"))
+        if canonical_product_id is None:
+            uncomparable.append({
+                "index": index,
+                "reason": "missing_canonical_product_id",
+            })
+            continue
         brand = _required_text(item.get("brand"), f"results[{index}].brand")
         name = _required_text(
             item.get("canonical_name") or item.get("name"),
@@ -140,6 +147,13 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
         )
         key_parts = group_key.split("|")
         concentration = _optional_text(item.get("concentration")) or key_parts[0]
+        if not concentration or concentration.casefold() == "unspecified":
+            uncomparable.append({
+                "index": index,
+                "canonical_product_id": canonical_product_id,
+                "reason": "missing_concentration",
+            })
+            continue
         flag_tokens = key_parts[1:5]
         if len(flag_tokens) != 4 or any(flag not in {"0", "1"} for flag in flag_tokens):
             # Nullable packaging flags are valid catalog data, but they do not
