@@ -169,17 +169,40 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
         return result
 
 
-def finish(job_id: str) -> None:
+def heartbeat(job_id: str, worker_id: str) -> bool:
+    """Extend a running job lease only while this worker still owns it."""
+    now = time.time()
     with db_connection() as conn:
-        conn.execute(
-            """UPDATE ingestion_queue_jobs SET status='completed',finished_at=?
-               WHERE id=? AND status='running'""",
-            (time.time(), job_id),
+        cur = conn.execute(
+            """UPDATE ingestion_queue_jobs SET started_at=?
+               WHERE id=? AND status='running' AND worker_id=?""",
+            (now, job_id, worker_id),
         )
+        return cur.rowcount == 1
+
+
+def finish(job_id: str, *, worker_id: str | None = None) -> bool:
+    with db_connection() as conn:
+        if worker_id is None:
+            cur = conn.execute(
+                """UPDATE ingestion_queue_jobs
+                   SET status='completed',finished_at=?,worker_id=NULL
+                   WHERE id=? AND status='running'""",
+                (time.time(), job_id),
+            )
+        else:
+            cur = conn.execute(
+                """UPDATE ingestion_queue_jobs
+                   SET status='completed',finished_at=?,worker_id=NULL
+                   WHERE id=? AND status='running' AND worker_id=?""",
+                (time.time(), job_id, worker_id),
+            )
+        return cur.rowcount == 1
 
 
 def fail_or_retry(
-    job_id: str, attempts: int, error: str, *, retryable: bool = True
+    job_id: str, attempts: int, error: str, *, retryable: bool = True,
+    worker_id: str | None = None,
 ) -> str:
     now = time.time()
     if not retryable or attempts >= MAX_ATTEMPTS:
@@ -187,12 +210,22 @@ def fail_or_retry(
     else:
         status, available = "queued", now + min(900, 2 ** attempts * 15)
     with db_connection() as conn:
-        conn.execute(
-            """UPDATE ingestion_queue_jobs
-               SET status=?,available_at=?,finished_at=?,last_error=?
-               WHERE id=? AND status='running'""",
-            (status, available, now if status == "failed" else None, error[:4000], job_id),
-        )
+        if worker_id is None:
+            cur = conn.execute(
+                """UPDATE ingestion_queue_jobs
+                   SET status=?,available_at=?,finished_at=?,last_error=?,worker_id=NULL
+                   WHERE id=? AND status='running'""",
+                (status, available, now if status == "failed" else None, error[:4000], job_id),
+            )
+        else:
+            cur = conn.execute(
+                """UPDATE ingestion_queue_jobs
+                   SET status=?,available_at=?,finished_at=?,last_error=?,worker_id=NULL
+                   WHERE id=? AND status='running' AND worker_id=?""",
+                (status, available, now if status == "failed" else None, error[:4000], job_id, worker_id),
+            )
+        if cur.rowcount != 1:
+            return "lease_lost"
     return status
 
 
