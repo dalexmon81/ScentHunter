@@ -236,6 +236,8 @@ def finish(job_id: str, *, worker_id: str | None = None) -> bool:
                 conditions.append(_jobs.c.worker_id == worker_id)
             result = conn.execute(_jobs.update().where(*conditions).values(
                 status="completed", finished_at=_now(), worker_id=None))
+            if result.rowcount != 1 and worker_id is None:
+                raise RuntimeError("job is not currently running")
             return result.rowcount == 1
     finally:
         engine.dispose()
@@ -271,7 +273,9 @@ def fail_or_retry(
                 finished_at=now if terminal else None, worker_id=None,
                 last_error=str(error)[:4000]))
             if result.rowcount != 1:
-                return "lease_lost"
+                if worker_id is not None:
+                    return "lease_lost"
+                raise RuntimeError("job is not currently running")
             # A retailer-wide Retry-After applies to its sibling discovery/fetch
             # jobs too. Keep the cooldown scoped to the same store ID.
             if not terminal and retry_after_seconds is not None and cooldown_store_id:
