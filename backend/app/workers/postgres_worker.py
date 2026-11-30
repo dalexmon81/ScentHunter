@@ -9,7 +9,6 @@ import time
 import traceback
 from datetime import datetime, timezone
 from uuid import UUID
-from uuid import UUID
 
 from sqlalchemy import select
 from app.models import Offer, Store
@@ -20,7 +19,8 @@ from app.workers.postgres_queue import enqueue_daily_once
 from app.db import make_session_factory
 from app.workers import tasks as _registered_tasks  # noqa: F401
 from app.workers.runtime import get_handler
-from app.workers.postgres_queue import claim_next, fail_or_retry, finish, recover_stale
+from app.workers.postgres_queue import claim_next, fail_or_retry, finish, heartbeat, recover_stale
+from app.workers.lease_heartbeat import LeaseHeartbeat
 
 logging.basicConfig(level=os.environ.get("SCENTHUNTER_WORKER_LOG_LEVEL", "INFO"))
 log = logging.getLogger("scenthunter.postgres_worker")
@@ -124,11 +124,15 @@ def main() -> None:
                 raise RuntimeError(f"no registered handler for stage={job['stage']}")
             log.info("Claimed PostgreSQL job=%s stage=%s attempt=%s",
                      job["id"], job["stage"], job["attempts"])
-            result = handler(
-                job["payload"], job_id=str(job["id"]),
-                attempt_number=int(job["attempts"]),
-            )
-            finish(str(job["id"]))
+            with LeaseHeartbeat(heartbeat, str(job["id"]), worker_id, log):
+                result = handler(
+                    job["payload"], job_id=str(job["id"]),
+                    attempt_number=int(job["attempts"]),
+                )
+            if not finish(str(job["id"]), worker_id=worker_id):
+                log.error("PostgreSQL job lease lost before completion job=%s worker=%s",
+                          job["id"], worker_id)
+                continue
             log.info("Completed PostgreSQL job=%s stage=%s result=%s",
                      job["id"], job["stage"], result)
         except Exception as exc:
@@ -152,6 +156,7 @@ def main() -> None:
                     retryable=not isinstance(exc, (ValueError, TypeError, LookupError)),
                     retry_after_seconds=retry_after_seconds,
                     cooldown_store_id=cooldown_store_id,
+                    worker_id=worker_id,
                 )
                 log.exception("PostgreSQL job=%s stage=%s status=%s",
                               job["id"], job["stage"], status)
