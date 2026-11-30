@@ -2890,14 +2890,14 @@ class ProductMatcher:
         mpn = identifier(offer, self.MPN_KEYS)
         if mpn in self._by_mpn and len(self._by_mpn[mpn]) == 1:
             product = self._by_mpn[mpn][0]
-            if self._identity_evidence_compatible(offer, product.name, product.concentration, product.formats_ml):
+            if self._identity_evidence_compatible(offer, product.name, self._product_concentration(product), product.formats_ml):
                 return product, "mpn", 0.99
             return None, "identity_conflict", 0.0
 
         catalog_id = identifier(offer, self.CATALOG_KEYS)
         if catalog_id in self._by_catalog_id:
             product = self._by_catalog_id[catalog_id]
-            if self._identity_evidence_compatible(offer, product.name, product.concentration, product.formats_ml):
+            if self._identity_evidence_compatible(offer, product.name, self._product_concentration(product), product.formats_ml):
                 return product, "catalog_id", 0.98
             return None, "identity_conflict", 0.0
 
