@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.catalog_resources import APPROVED_STORE_SLUGS, _session_engine
 from app.api.phase0_baseline import _authorize
 from app.models import Brand, Fragrance, IngestionRun, Offer, ProductVariant, Store
-from app.monitoring.operations_metrics import build_operations_alerts
+from app.monitoring.operations_metrics import build_operations_alerts, utc_datetime
 
 router = APIRouter()
 
@@ -97,7 +97,7 @@ def operations_summary(authorization: str = Header(default="")):
         def age_seconds(value):
             if value is None:
                 return None
-            timestamp = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+            timestamp = utc_datetime(value)
             return max(0, int((now - timestamp).total_seconds()))
 
         return {
