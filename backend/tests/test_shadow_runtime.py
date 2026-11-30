@@ -223,6 +223,47 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
             "missing_concentration",
         )
 
+    def test_legacy_adapter_aggregates_distinct_variant_ids_for_same_size_format(self):
+        base_row = {
+            "store": "Deloox BE",
+            "name": "Sauvage",
+            "brand": "Dior",
+            "concentration": "Eau de Parfum",
+            "size_ml": 100,
+            "price": "79.95",
+            "currency": "EUR",
+            "availability": "in_stock",
+            "shipping_cost": "4.95",
+        }
+        rows = [
+            {**base_row, "url": "https://www.deloox.be/p/sauvage-a", "sku": "sku-a"},
+            {**base_row, "url": "https://www.deloox.be/p/sauvage-b", "sku": "sku-b"},
+        ]
+        matches = [
+            {
+                "canonical_name": "Sauvage",
+                "canonical_brand": "Dior",
+                "product_identity": "sauvage-id",
+                "variant_id": "legacy-variant-a",
+                "size_ml": 100,
+                "concentration": "Eau de Parfum",
+            },
+            {
+                "canonical_name": "Sauvage",
+                "canonical_brand": "Dior",
+                "product_identity": "sauvage-id",
+                "variant_id": "legacy-variant-b",
+                "size_ml": 100,
+                "concentration": "Eau de Parfum",
+            },
+        ]
+        adapted = adapt_legacy_matcher_results(rows, matches)
+        self.assertEqual(len(adapted["results"]), 1)
+        self.assertEqual(len(adapted["results"][0]["offers"]), 2)
+        self.assertEqual(len(adapted["uncomparable"]), 0)
+        comparison = compare_captured_search_outputs(adapted, adapted)
+        self.assertTrue(comparison["comparison"]["exact_parity"])
+
     def test_legacy_adapter_preserves_external_product_identity(self):
         rows = [{
             "store": "Deloox BE",
