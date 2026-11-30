@@ -8,7 +8,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.models import Offer, Store, StoreProduct
+from app.models import IngestionRaw, Offer, Store, StoreProduct
 from app.offers.persistence import _append_price_history, ensure_store_product_identity, stage_raw_offer
 
 
@@ -96,7 +96,7 @@ def refresh_offer_observation(
         session, store_id=offer.store_id, raw_payload=raw_payload,
         external_product_id=offer.external_product_id, job_id=job_id,
     )
-    raw = session.get(__import__("app.models", fromlist=["IngestionRaw"]).IngestionRaw, raw_id)
+    raw = session.get(IngestionRaw, raw_id)
     if raw is None:
         raise RuntimeError("refresh ingestion event could not be loaded")
     raw.store_product_id = store_product.id if store_product else None
