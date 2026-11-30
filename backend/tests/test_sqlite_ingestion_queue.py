@@ -94,6 +94,33 @@ class SQLiteQueueTests(unittest.TestCase):
         self.assertIsNone(second)
         self.assertIsNotNone(third)
 
+    def test_active_fetch_coalesces_across_dispatch_metadata(self):
+        base = {"store_id": "store-1", "external_product_id": "p-1"}
+        first = sqlite_queue.enqueue(
+            "fetch", {**base, "event_idempotency_key": "event-a", "discovery_batch_id": "batch-a"}
+        )
+        second = sqlite_queue.enqueue(
+            "fetch", {**base, "event_idempotency_key": "event-b", "discovery_batch_id": "batch-b"}
+        )
+        self.assertEqual(first, second)
+
+    def test_existing_queue_rows_receive_dedupe_key_on_schema_upgrade(self):
+        with sqlite_queue.db_connection() as conn:
+            conn.execute("DROP INDEX IF EXISTS ix_ingestion_queue_stage_dedupe")
+            conn.execute("ALTER TABLE ingestion_queue_jobs DROP COLUMN dedupe_key")
+            conn.execute(
+                """INSERT INTO ingestion_queue_jobs
+                   (id,stage,payload_json,status,attempts,available_at,created_at)
+                   VALUES('legacy-row','fetch','{"external_product_id":"legacy"}',
+                          'queued',0,0,0)"""
+            )
+        sqlite_queue.ensure_schema()
+        with sqlite_queue.connect() as conn:
+            row = conn.execute(
+                "SELECT dedupe_key FROM ingestion_queue_jobs WHERE id='legacy-row'"
+            ).fetchone()
+        self.assertTrue(row["dedupe_key"])
+
 
 if __name__ == "__main__":
     unittest.main()
