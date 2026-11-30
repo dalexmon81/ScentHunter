@@ -79,7 +79,7 @@ def test_sqlite_migration_wal_foreign_keys_and_active_offer_integrity(tmp_path, 
         history_columns = {column["name"] for column in inspect(engine).get_columns("price_history")}
         assert "idempotency_key" in history_columns
         history_indexes = {index["name"]: index for index in inspect(engine).get_indexes("price_history")}
-        assert history_indexes["uq_price_history_idempotency_key"]["unique"] is True
+        assert bool(history_indexes["uq_price_history_idempotency_key"]["unique"]) is True
         with engine.begin() as connection:
             store_id = "00000000-0000-0000-0000-000000000001"
             connection.execute(text(
