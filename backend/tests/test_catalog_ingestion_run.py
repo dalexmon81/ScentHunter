@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -104,6 +106,41 @@ class IngestionRunLifecycleTests(unittest.TestCase):
         self.assertEqual(second.status, "running")
         self.assertEqual((first.job_id, first.attempt_number), ("celery-redelivery-123", 1))
         self.assertEqual((second.job_id, second.attempt_number), ("celery-redelivery-123", 2))
+
+    def test_concurrent_celery_deliveries_receive_distinct_attempt_numbers(self) -> None:
+        with TemporaryDirectory() as directory:
+            engine = create_engine(
+                f"sqlite:///{directory}/attempts.db",
+                connect_args={"timeout": 30},
+            )
+            Base.metadata.create_all(engine)
+            with Session(engine) as setup:
+                store = Store(
+                    name="Concurrent Fixture",
+                    slug="concurrent-fixture",
+                    currency="EUR",
+                    status="active",
+                )
+                setup.add(store)
+                setup.commit()
+                store_id = store.id
+
+            def allocate():
+                with Session(engine) as session, session.begin():
+                    return start_ingestion_run(
+                        session, store_id=store_id,
+                        job_id="celery-concurrent-123", allocate_attempt=True,
+                    )
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                run_ids = list(pool.map(lambda _: allocate(), range(2)))
+            with Session(engine) as session:
+                attempts = {
+                    session.get(IngestionRun, run_id).attempt_number
+                    for run_id in run_ids
+                }
+            engine.dispose()
+        self.assertEqual(attempts, {1, 2})
 
     def test_celery_attempt_allocator_advances_after_terminal_attempt(self) -> None:
         first_id = start_ingestion_run(
