@@ -58,6 +58,29 @@ class ShadowSnapshotComparisonTests(unittest.TestCase):
         self.assertEqual(result["missing_products_in_catalog"], 1)
         self.assertEqual(result["extra_products_in_catalog"], 1)
 
+    def test_curated_acqua_di_gio_name_spellings_match(self):
+        cases = (
+            ("Acqua di Gio", "Acqua di Giò"),
+            ("Acqua di Gio Profondo", "Acqua di Giò Profondo"),
+        )
+        for legacy_name, catalog_name in cases:
+            with self.subTest(legacy=legacy_name, catalog=catalog_name):
+                old = snapshot()
+                new = snapshot()
+                old["results"][0]["name"] = legacy_name
+                new["results"][0]["name"] = catalog_name
+                self.assertTrue(compare_search_snapshots(old, new)["exact_parity"])
+
+    def test_generic_accent_difference_does_not_create_name_alias(self):
+        old = snapshot()
+        new = snapshot()
+        old["results"][0]["name"] = "Cafe"
+        new["results"][0]["name"] = "Café"
+        result = compare_search_snapshots(old, new)
+        self.assertFalse(result["exact_parity"])
+        self.assertEqual(result["missing_products_in_catalog"], 1)
+        self.assertEqual(result["extra_products_in_catalog"], 1)
+
     def test_name_punctuation_is_not_removed_to_create_identity(self):
         old = snapshot()
         new = snapshot()
