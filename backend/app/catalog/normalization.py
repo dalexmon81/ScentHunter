@@ -42,6 +42,18 @@ _BRAND_ALIASES = {
 }
 
 _CONCENTRATION_ALIASES = {
+    "eau de parfum intense": "edp_intense",
+    "intense eau de parfum": "edp_intense",
+    "eau parfum intense": "edp_intense",
+    "edp intense": "edp_intense",
+    "intense edp": "edp_intense",
+    "eau de toilette intense": "edt_intense",
+    "intense eau de toilette": "edt_intense",
+    "eau toilette intense": "edt_intense",
+    "edt intense": "edt_intense",
+    "intense edt": "edt_intense",
+    "parfum intense": "parfum_intense",
+    "intense parfum": "parfum_intense",
     "eau de parfum": "edp",
     "eau parfum": "edp",
     "eau de toilette": "edt",
@@ -351,9 +363,16 @@ def build_identity(
     full_title = title or fragrance_name or ""
     title_is_authoritative = bool(title and str(title).strip())
     flags = extract_format_flags(title if title_is_authoritative else None)
+    supplied_concentration = extract_concentration(concentration, market=market)
+    title_concentration = extract_concentration(full_title, market=market)
+    # A generic structured label must not erase a more specific title marker
+    # (e.g. EDP vs EDP Intense). Any disagreement fails closed rather than
+    # silently assigning the offer to either concentration.
     resolved_concentration = (
-        extract_concentration(concentration, market=market)
-        or extract_concentration(full_title, market=market)
+        "conflict"
+        if supplied_concentration and title_concentration
+        and supplied_concentration != title_concentration
+        else title_concentration or supplied_concentration
     )
     resolved_size = extract_size_ml(size_ml)
     if resolved_size is None:
