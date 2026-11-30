@@ -208,6 +208,10 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
             raise LookupError(f"{store.slug}_product_not_found")
         with notino_runtime._sessions()() as session, session.begin():
             record_connector_success(session, store_id=store_id)
+            existing_offer_id = session.scalar(select(Offer.id).where(
+                Offer.store_id == store_id,
+                Offer.external_product_id == external_id,
+            ).limit(1))
             result = persist_connector_record(
                 session, connector=connector, store_id=store_id,
                 raw_record=dict(record), matcher=notino_runtime._matcher(),
@@ -227,9 +231,11 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
                     session, run_id=active_extraction_run_id, status="completed",
                     response_sha256=digest, extracted_fields=fields,
                 )
+            promoted = result.status == "promoted"
             record_ingestion_progress(
                 session, run_id=run_id, products_discovered=1,
-                offers_created=1 if result.status == "promoted" else 0,
+                offers_created=1 if promoted and existing_offer_id is None else 0,
+                offers_updated=1 if promoted and existing_offer_id is not None else 0,
                 offers_rejected=1 if result.status == "rejected" else 0,
             )
             finish_ingestion_run(
