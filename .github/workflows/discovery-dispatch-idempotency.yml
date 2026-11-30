@@ -16,7 +16,10 @@ on:
       - "backend/tests/test_discovery_event_identity.py"
       - "backend/tests/test_sqlite_ingestion_queue.py"
       - "backend/tests/test_postgres_queue_event_idempotency.py"
-      - "backend/tests/test_postgres_queue_event_idempotency.py"
+      - "backend/tests/test_lease_heartbeat.py"
+      - "backend/app/workers/postgres_queue.py"
+      - "backend/app/workers/postgres_worker.py"
+      - "backend/app/workers/lease_heartbeat.py"
       - "backend/tests/test_canonical_matching.py"
       - "backend/tests/test_legacy_worker_runtime.py"
       - "backend/tests/test_notino_worker_runtime.py"
@@ -35,6 +38,11 @@ on:
       - "backend/tests/test_discovery_event_identity.py"
       - "backend/tests/test_sqlite_ingestion_queue.py"
       - "backend/tests/test_postgres_queue_event_idempotency.py"
+      - "backend/tests/test_lease_heartbeat.py"
+      - "backend/app/workers/postgres_queue.py"
+      - "backend/app/workers/postgres_worker.py"
+      - "backend/app/workers/lease_heartbeat.py"
+      - "backend/app/workers/sqlite_worker.py"
       - "backend/tests/test_canonical_matching.py"
       - "backend/tests/test_legacy_worker_runtime.py"
       - "backend/tests/test_notino_worker_runtime.py"
@@ -78,13 +86,16 @@ jobs:
         run: alembic upgrade head
       - name: Compile discovery and ingestion code
         working-directory: backend
-        run: python -m compileall -q app/discovery app/offers/ingestion.py app/offers/persistence.py app/workers/queueing.py app/workers/sqlite_queue.py app/workers/legacy_runtime.py app/workers/notino_runtime.py
+        run: python -m compileall -q app/discovery app/offers/ingestion.py app/offers/persistence.py app/workers/queueing.py app/workers/sqlite_queue.py app/workers/postgres_queue.py app/workers/postgres_worker.py app/workers/sqlite_worker.py app/workers/lease_heartbeat.py app/workers/legacy_runtime.py app/workers/notino_runtime.py
       - name: Verify discovery retry identity and page propagation
         working-directory: backend
         run: pytest -q tests/test_discovery_dispatch.py tests/test_discovery_event_identity.py tests/test_canonical_matching.py
       - name: Verify SQLite queue compatibility and dispatch identity
         working-directory: backend
         run: pytest -q tests/test_sqlite_ingestion_queue.py tests/test_legacy_worker_runtime.py tests/test_notino_worker_runtime.py
-      - name: Verify PostgreSQL completed-event and concurrent dispatch identity
+      - name: Verify PostgreSQL completed-event, concurrency and heartbeat ownership
         working-directory: backend
         run: pytest -q tests/test_postgres_queue_event_idempotency.py
+      - name: Verify worker lease heartbeat lifecycle
+        working-directory: backend
+        run: pytest -q tests/test_lease_heartbeat.py
