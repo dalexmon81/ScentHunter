@@ -87,7 +87,7 @@ def handle_legacy_discovery(payload: Mapping[str, Any], *, job_id: str | None = 
         raise ValueError("cursor must be a non-negative integer")
 
     with notino_runtime._sessions()() as session, session.begin():
-        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=attempt_number if job_id is not None else None)
+        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=(attempt_number if attempt_number is not None else 1) if job_id is not None else None)
         discovery_run_id = start_discovery_run(
             session, store_id=store_id, ingestion_run_id=run_id,
             discovery_method=connector_key,
@@ -179,7 +179,7 @@ def handle_legacy_fetch(payload: Mapping[str, Any], *, job_id: str | None = None
         raise ValueError("external_product_id is required")
 
     with notino_runtime._sessions()() as session, session.begin():
-        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=attempt_number if job_id is not None else None)
+        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=(attempt_number if attempt_number is not None else 1) if job_id is not None else None)
         store_product = session.scalar(select(StoreProduct).where(
             StoreProduct.store_id == store_id,
             StoreProduct.external_product_id == external_id,
@@ -271,7 +271,7 @@ def handle_legacy_refresh(payload: Mapping[str, Any], *, job_id: str | None = No
         raise ValueError("external_product_id is required")
 
     with notino_runtime._sessions()() as session, session.begin():
-        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=attempt_number if job_id is not None else None)
+        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=(attempt_number if attempt_number is not None else 1) if job_id is not None else None)
 
     try:
         connector = build_legacy_connector(connector_key)
