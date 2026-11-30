@@ -35,6 +35,39 @@ class ShadowSnapshotComparisonTests(unittest.TestCase):
         self.assertEqual(result["mismatch_rate"], 0.0)
         self.assertEqual(result["compared_entities"], 2)
 
+    def test_curated_seed_brand_aliases_match_without_fuzzy_brand_matching(self):
+        cases = (
+            ("Dior", "Christian Dior"),
+            ("Nishane", "Nishane Istanbul"),
+        )
+        for legacy_brand, catalog_brand in cases:
+            with self.subTest(legacy=legacy_brand, catalog=catalog_brand):
+                old = snapshot()
+                new = snapshot()
+                old["results"][0]["brand"] = legacy_brand
+                new["results"][0]["brand"] = catalog_brand
+                self.assertTrue(compare_search_snapshots(old, new)["exact_parity"])
+
+    def test_brand_matching_does_not_use_substrings_or_fuzzy_tokens(self):
+        old = snapshot()
+        new = snapshot()
+        old["results"][0]["brand"] = "Dior"
+        new["results"][0]["brand"] = "Dior Homme"
+        result = compare_search_snapshots(old, new)
+        self.assertFalse(result["exact_parity"])
+        self.assertEqual(result["missing_products_in_catalog"], 1)
+        self.assertEqual(result["extra_products_in_catalog"], 1)
+
+    def test_name_punctuation_is_not_removed_to_create_identity(self):
+        old = snapshot()
+        new = snapshot()
+        old["results"][0]["name"] = "L'Homme"
+        new["results"][0]["name"] = "L Homme"
+        result = compare_search_snapshots(old, new)
+        self.assertFalse(result["exact_parity"])
+        self.assertEqual(result["missing_products_in_catalog"], 1)
+        self.assertEqual(result["extra_products_in_catalog"], 1)
+
     def test_intense_concentration_aliases_match_legacy_tokens(self):
         cases = (
             ("edp_intense", "eau de parfum intense"),
