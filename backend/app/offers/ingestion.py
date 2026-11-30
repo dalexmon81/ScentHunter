@@ -35,6 +35,7 @@ class ConnectorIngestionResult:
 def persist_connector_record(
     session: Session, *, connector: StoreConnector, store_id: UUID,
     raw_record: dict, matcher: LegacyOfferMatcher, job_id: str | None = None,
+    event_idempotency_key: str | None = None,
 ) -> ConnectorIngestionResult:
     """Stage, normalize, match and optionally publish one connector record.
 
@@ -44,6 +45,7 @@ def persist_connector_record(
     if not isinstance(raw_record, dict):
         raise TypeError("raw_record must be a dict")
 
+    event_job_id = event_idempotency_key or job_id
     external_id = (
         raw_record.get("external_product_id")
         or raw_record.get("sku")
@@ -57,7 +59,7 @@ def persist_connector_record(
     raw_id = stage_raw_offer(
         session, store_id=store_id, raw_payload=raw_payload,
         external_product_id=str(external_id) if external_id else None,
-        job_id=job_id,
+        job_id=event_job_id,
     )
     staged_event = session.get(IngestionRaw, raw_id)
     if staged_event is not None and staged_event.status == "promoted":
@@ -172,7 +174,7 @@ def persist_connector_record(
             currency=normalized.currency, url=normalized.product_url or "",
             availability=normalized.availability or "",
             source=str(parsed.get("source") or f"{connector.store_key}_connector"),
-            confidence=canonical.match.confidence, job_id=job_id,
+            confidence=canonical.match.confidence, job_id=event_job_id,
         )
         return ConnectorIngestionResult(
             raw_id, "promoted", offer_id=offer_id,
