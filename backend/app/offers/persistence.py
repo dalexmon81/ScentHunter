@@ -178,13 +178,36 @@ def stage_raw_offer(
         session, store_id=store_id,
         external_product_id=normalized_external_id, raw_payload=raw_payload,
     )
-    row = IngestionRaw(
-        store_id=store_id, raw_payload=raw_payload,
-        idempotency_key=idempotency_key,
-        external_product_id=normalized_external_id,
-        store_product_id=store_product.id if store_product else None,
-        status="pending",
-    )
+    values = {
+        "id": uuid4(),
+        "store_id": store_id,
+        "raw_payload": raw_payload,
+        "idempotency_key": idempotency_key,
+        "external_product_id": normalized_external_id,
+        "store_product_id": store_product.id if store_product else None,
+        "status": "pending",
+    }
+    if idempotency_key is not None:
+        dialect = session.get_bind().dialect.name
+        if dialect == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert as dialect_insert
+        elif dialect == "sqlite":
+            from sqlalchemy.dialects.sqlite import insert as dialect_insert
+        else:
+            dialect_insert = None
+        if dialect_insert is not None:
+            session.execute(
+                dialect_insert(IngestionRaw).values(**values).on_conflict_do_nothing(
+                    index_elements=["idempotency_key"]
+                )
+            )
+            event_id = session.scalar(select(IngestionRaw.id).where(
+                IngestionRaw.idempotency_key == idempotency_key
+            ).limit(1))
+            if event_id is None:
+                raise RuntimeError("ingestion event conflict could not be resolved")
+            return event_id
+    row = IngestionRaw(**values)
     session.add(row)
     session.flush()
     return row.id
