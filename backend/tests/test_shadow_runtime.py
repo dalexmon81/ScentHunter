@@ -51,6 +51,21 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(result["offers"][0]["shipping_cost"], "4.95")
         self.assertEqual(result["offers"][0]["url"], "https://www.deloox.be/p/sauvage")
 
+    def test_postgres_adapter_does_not_merge_distinct_canonical_ids_with_same_display_identity(self):
+        payload = catalog_payload()
+        second = dict(payload["results"][0])
+        second["canonical_product_id"] = "fragrance-duplicate"
+        second["variant_ids"] = ["variant-duplicate"]
+        second["formats"] = [{"size_ml": 100, "variant_id": "variant-duplicate"}]
+        second["offers"] = [dict(payload["results"][0]["offers"][0], variant_id="variant-duplicate")]
+        payload["results"].append(second)
+        adapted = adapt_postgres_catalog_result(payload)
+        self.assertEqual(adapted["results"], [])
+        self.assertEqual(
+            adapted["uncomparable"][0]["reason"],
+            "multiple_canonical_product_ids_for_comparison_identity",
+        )
+
     def test_postgres_adapter_requires_canonical_product_identity(self):
         payload = catalog_payload()
         payload["results"][0].pop("canonical_product_id")
@@ -275,6 +290,40 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(
             adapted["uncomparable"][0]["reason"],
             "missing_concentration",
+        )
+
+    def test_legacy_adapter_does_not_merge_distinct_product_identities(self):
+        base = {
+            "store": "Deloox BE",
+            "name": "Sauvage",
+            "brand": "Dior",
+            "concentration": "Eau de Parfum",
+            "size_ml": 100,
+            "price": "79.95",
+            "currency": "EUR",
+            "availability": "in_stock",
+        }
+        rows = [
+            {**base, "url": "https://www.deloox.be/p/sauvage-a"},
+            {**base, "url": "https://www.deloox.be/p/sauvage-b"},
+        ]
+        matches = [
+            {
+                "canonical_name": "Sauvage", "canonical_brand": "Dior",
+                "product_identity": "legacy-product-a", "variant_id": "variant-a",
+                "size_ml": 100, "concentration": "Eau de Parfum",
+            },
+            {
+                "canonical_name": "Sauvage", "canonical_brand": "Dior",
+                "product_identity": "legacy-product-b", "variant_id": "variant-b",
+                "size_ml": 100, "concentration": "Eau de Parfum",
+            },
+        ]
+        adapted = adapt_legacy_matcher_results(rows, matches)
+        self.assertEqual(adapted["results"], [])
+        self.assertEqual(
+            adapted["uncomparable"][0]["reason"],
+            "multiple_legacy_product_identities_for_comparison_identity",
         )
 
     def test_legacy_adapter_aggregates_distinct_variant_ids_for_same_size_format(self):
