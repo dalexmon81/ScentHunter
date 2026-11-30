@@ -89,12 +89,20 @@ def enqueue(stage: str, payload: Mapping[str, Any]) -> str:
     dedupe_key = hashlib.sha256(dedupe_json.encode("utf-8")).hexdigest()
     with db_connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        existing = conn.execute(
-            """SELECT id FROM ingestion_queue_jobs
-               WHERE stage=? AND status IN ('queued','running') AND dedupe_key=?
-               ORDER BY created_at LIMIT 1""",
-            (stage, dedupe_key),
-        ).fetchone()
+        if payload.get("event_idempotency_key"):
+            existing = conn.execute(
+                """SELECT id FROM ingestion_queue_jobs
+                   WHERE stage=? AND status IN ('queued','running','completed') AND dedupe_key=?
+                   ORDER BY created_at LIMIT 1""",
+                (stage, dedupe_key),
+            ).fetchone()
+        else:
+            existing = conn.execute(
+                """SELECT id FROM ingestion_queue_jobs
+                   WHERE stage=? AND status IN ('queued','running') AND dedupe_key=?
+                   ORDER BY created_at LIMIT 1""",
+                (stage, dedupe_key),
+            ).fetchone()
         if existing:
             return str(existing["id"])
         conn.execute(
