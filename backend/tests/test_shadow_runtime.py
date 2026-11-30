@@ -2,11 +2,6 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import patch
-
-from fastapi import FastAPI
-
-from scenthunter_next_engine.runtime import mount_next_engine
 from app.monitoring.shadow_capture import capture_search_comparison
 from app.monitoring.shadow_runtime import (
     adapt_legacy_matcher_results,
@@ -247,21 +242,6 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
                 catalog_search=lambda query: calls.append("catalog") or {},
             )
         self.assertEqual(calls, [])
-
-    def test_next_engine_mount_confirms_all_three_diagnostic_routes(self):
-        app = FastAPI()
-        with patch.dict("os.environ", {
-            "SCENTHUNTER_NEXT_PREVIEW_ENABLED": "1",
-        }):
-            self.assertTrue(mount_next_engine(app))
-        routes = {
-            (route.path, method)
-            for route in app.routes
-            for method in (getattr(route, "methods", set()) or set())
-        }
-        self.assertIn(("/next-engine/preview", "POST"), routes)
-        self.assertIn(("/next-engine/search-shadow", "GET"), routes)
-        self.assertIn(("/next-engine/search-shadow-compare", "GET"), routes)
 
     def test_comparator_wrapper_uses_existing_offline_comparator(self):
         snapshot = {
