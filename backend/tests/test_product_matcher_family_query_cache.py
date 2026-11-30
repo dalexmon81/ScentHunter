@@ -32,9 +32,6 @@ class ProductMatcherSiblingFamilyCacheTests(unittest.TestCase):
         self.assertEqual(len(matcher._family_sibling_cache), 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class ProductMatcherIdentityCollisionTests(unittest.TestCase):
     def _assert_lossy_name_collision_stays_unresolved(self, first_name, second_name, offer_name):
         matcher = ProductMatcher(
@@ -71,3 +68,5 @@ class ProductMatcherIdentityCollisionTests(unittest.TestCase):
             "Cafe", "Café", "Cafe"
         )
 
+if __name__ == "__main__":
+    unittest.main()
