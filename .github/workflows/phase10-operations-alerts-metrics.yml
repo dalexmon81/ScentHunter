@@ -1,0 +1,50 @@
+name: Phase 10 operations summary API
+
+on:
+  push:
+    branches:
+      - phase10-operations-alerts-metrics-20261130
+    paths:
+      - "backend/app/api/operations.py"
+      - "backend/app/monitoring/operations_metrics.py"
+      - "backend/tests/test_operations_metrics.py"
+      - "backend/postgres_main.py"
+      - "backend/tests/test_operations_summary_api.py"
+      - ".github/workflows/phase10-operations-alerts-metrics.yml"
+  pull_request:
+    branches:
+      - phase10-operations-summary-api-20261129
+    paths:
+      - "backend/app/api/operations.py"
+      - "backend/app/monitoring/operations_metrics.py"
+      - "backend/postgres_main.py"
+      - "backend/tests/test_operations_summary_api.py"
+      - "backend/tests/test_operations_metrics.py"
+      - ".github/workflows/phase10-operations-alerts-metrics.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  operations-summary-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt pytest
+      - name: Compile operations API
+        run: python -m compileall -q backend/app/api backend/postgres_main.py
+      - name: Verify authenticated operations summary
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+        run: pytest -q tests/test_operations_summary_api.py tests/test_operations_metrics.py tests/test_catalog_resource_api.py tests/test_postgres_main.py
+      - name: Verify connector health and publication gates
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+        run: pytest -q tests/test_connector_health.py tests/test_catalog_search_token_tolerance.py tests/test_offer_ranking.py
