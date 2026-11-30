@@ -772,16 +772,22 @@ class ProductMatcher:
                     if specificity_key:
                         url_alias_data.append((specificity_key, frozenset(specificity_key.split())))
                 identity_text = " ".join((canonical, *valid_aliases))
+                raw_formats = variant.get("formats_ml") or variant.get("sizes_ml") or ()
+                if isinstance(raw_formats, (str, int, float)):
+                    raw_formats = [raw_formats]
+                normalized_formats = []
+                for raw_format in raw_formats:
+                    try:
+                        size_value = float(raw_format)
+                    except (TypeError, ValueError):
+                        continue
+                    if size_value > 0 and size_value not in normalized_formats:
+                        normalized_formats.append(size_value)
                 variants.append(
                     {
                         "canonical_name": canonical,
                         "concentration": str(variant.get("concentration") or "").strip(),
-                        "formats_ml": tuple(
-                            float(value) for value in (
-                                variant.get("formats_ml") or variant.get("sizes_ml") or ()
-                            )
-                            if str(value).strip()
-                        ),
+                        "formats_ml": tuple(normalized_formats),
                         "is_tester": variant.get("is_tester"),
                         "is_refill": variant.get("is_refill"),
                         "is_gift_set": variant.get("is_gift_set"),
