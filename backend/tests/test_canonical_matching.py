@@ -179,6 +179,29 @@ class CanonicalMatchingTests(unittest.TestCase):
             },
         )
 
+    def test_same_raw_event_accepts_identical_match_replay_only(self):
+        raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={"title": "Dior Sauvage 100 ml"},
+            external_product_id="MATCH-REPLAY-1", job_id="match-job-1",
+        )
+        first_status = record_match(
+            self.session, ingestion_raw_id=raw_id,
+            product_variant_id=self.variant.id, method="gtin_exact",
+        )
+        replay_status = record_match(
+            self.session, ingestion_raw_id=raw_id,
+            product_variant_id=self.variant.id, method="gtin_exact",
+        )
+        self.assertEqual(first_status, "matched")
+        self.assertEqual(replay_status, "matched")
+        with self.assertRaisesRegex(ValueError, "conflicting match decision"):
+            record_match(
+                self.session, ingestion_raw_id=raw_id,
+                product_variant_id=None, method="unresolved",
+                reason="different decision",
+            )
+
     def test_same_fetch_job_reuses_raw_event_and_match_audit(self):
         def stage_and_promote(job_id, payload):
             raw_id = stage_raw_offer(
