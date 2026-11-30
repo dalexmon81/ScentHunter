@@ -260,7 +260,7 @@ class SQLiteQueueTests(unittest.TestCase):
         self.assertEqual(claimed["id"], job_id)
         with sqlite_queue.db_connection() as conn:
             conn.execute(
-                "UPDATE ingestion_queue_jobs SET attempts=?, started_at=? WHERE id=?",
+                "UPDATE ingestion_queue_jobs SET attempts=?, heartbeat_at=? WHERE id=?",
                 (
                     sqlite_queue.MAX_ATTEMPTS,
                     time.time() - sqlite_queue.STALE_AFTER_SECONDS - 5,
@@ -288,7 +288,7 @@ class SQLiteQueueTests(unittest.TestCase):
         old_heartbeat_at = claimed["heartbeat_at"]
         with sqlite_queue.db_connection() as conn:
             conn.execute(
-                "UPDATE ingestion_queue_jobs SET started_at=? WHERE id=?",
+                "UPDATE ingestion_queue_jobs SET heartbeat_at=? WHERE id=?",
                 (time.time() - 120, job_id),
             )
 
