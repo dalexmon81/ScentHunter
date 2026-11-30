@@ -94,6 +94,10 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
             self.assertEqual(session.query(PriceHistory).filter_by(
                 offer_id=self.offer_id
             ).count(), 1)
+            first_raw_id = session.get(Offer, self.offer_id).ingestion_raw_id
+            self.assertEqual(session.query(IngestionRaw).filter_by(
+                idempotency_key=f"stable-refresh-job-1:ingestion_raw:{session.get(Offer, self.offer_id).store_id}:CJ-123"
+            ).count(), 1)
 
         with self.sessions() as session, session.begin():
             refresh_offer_observation(
@@ -111,6 +115,11 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
                     f"stable-refresh-job-2:offer:{self.offer_id}",
                 },
             )
+            second_raw_id = session.get(Offer, self.offer_id).ingestion_raw_id
+            self.assertNotEqual(first_raw_id, second_raw_id)
+            self.assertEqual(session.query(IngestionRaw).filter_by(
+                external_product_id="CJ-123"
+            ).count(), 2)
 
     def test_refresh_rejects_currency_not_explicit_in_source(self):
         with self.sessions() as session, session.begin():
