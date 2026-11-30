@@ -81,7 +81,7 @@ jobs:
         run: python -m pip install -r backend/requirements.txt pytest
       - name: Compile changed backend packages
         working-directory: backend
-        run: python -m compileall -q app/models/catalog.py app/offers app/pricing app/workers
+        run: python -m compileall -q app/models/catalog.py app/offers app/pricing app/workers alembic/versions/0008_price_history_idempotency.py scripts/restore_readonly_smoke.py scripts/migrate_canonical_sqlite_to_postgres.py
       - name: Upgrade disposable PostgreSQL schema to Alembic head
         working-directory: backend
         run: alembic upgrade head
