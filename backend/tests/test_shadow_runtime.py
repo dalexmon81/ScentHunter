@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import unittest
+
+from product_matcher import ProductMatcher
 from app.monitoring.shadow_capture import capture_search_comparison
 from app.monitoring.shadow_runtime import (
     adapt_legacy_matcher_results,
@@ -48,6 +50,27 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(result["size_ml"], 100)
         self.assertEqual(result["offers"][0]["shipping_cost"], "4.95")
         self.assertEqual(result["offers"][0]["url"], "https://www.deloox.be/p/sauvage")
+
+    def test_postgres_adapter_requires_canonical_product_identity(self):
+        payload = catalog_payload()
+        payload["results"][0].pop("canonical_product_id")
+        adapted = adapt_postgres_catalog_result(payload)
+        self.assertEqual(adapted["results"], [])
+        self.assertEqual(
+            adapted["uncomparable"][0]["reason"],
+            "missing_canonical_product_id",
+        )
+
+    def test_postgres_adapter_does_not_treat_unspecified_concentration_as_identity(self):
+        payload = catalog_payload()
+        payload["results"][0]["concentration_group_key"] = "unspecified|0|0|0|0"
+        payload["results"][0]["concentration"] = None
+        adapted = adapt_postgres_catalog_result(payload)
+        self.assertEqual(adapted["results"], [])
+        self.assertEqual(
+            adapted["uncomparable"][0]["reason"],
+            "missing_concentration",
+        )
 
     def test_postgres_adapter_fails_closed_when_variant_identity_is_incomplete(self):
         payload = catalog_payload()
@@ -180,6 +203,40 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
             adapted["uncomparable"][0]["reason"],
             "next_engine_serializer_missing_size_and_concentration",
         )
+
+    def test_actual_product_matcher_output_adapts_to_legacy_shadow_contract(self):
+        matcher = ProductMatcher(catalog=[{
+            "product_id": "legacy-product-1",
+            "brand": "Dior",
+            "canonical_name": "Sauvage",
+            "formats_ml": [100],
+        }])
+        row = {
+            "store": "Deloox BE",
+            "name": "Dior Sauvage Eau de Parfum 100 ml",
+            "brand": "Dior",
+            "size_ml": 100,
+            "price": "79.95",
+            "currency": "EUR",
+            "availability": "in_stock",
+            "url": "https://www.deloox.be/p/sauvage",
+            "shipping_cost": "4.95",
+            "sku": "deloox-sauvage-100",
+        }
+        matched = matcher.match(row, "Dior Sauvage")
+        self.assertIsInstance(matched, dict)
+        self.assertEqual(matched["canonical_name"], "Sauvage")
+        self.assertEqual(matched["canonical_brand"], "Dior")
+        self.assertEqual(matched["variant_id"], "legacy-product-1:100")
+
+        from product_matcher import normalize_concentration
+        matched["concentration"] = normalize_concentration(row["name"])
+        adapted = adapt_legacy_matcher_results([row], [matched])
+        self.assertEqual(len(adapted["results"]), 1)
+        product = adapted["results"][0]
+        self.assertEqual(product["concentration"], "edp")
+        self.assertEqual(product["size_ml"], 100)
+        self.assertEqual(product["offers"][0]["external_product_id"], "deloox-sauvage-100")
 
     def test_live_capture_calls_only_injected_persisted_search_functions(self):
         calls = []
