@@ -19,7 +19,7 @@ def _execute(stage: str, payload: dict, *, job_id: str | None = None):
     handler = get_handler(stage)
     if handler is None:
         raise HandlerNotConfigured(f"worker handler is not configured: {stage}")
-    return handler(payload, job_id=job_id)
+    return handler(payload, job_id=job_id) if job_id is not None else handler(payload)
 
 class RetryableCatalogTask(Task):
     autoretry_for = (TimeoutError, ConnectionError, ConnectorUnavailable)
