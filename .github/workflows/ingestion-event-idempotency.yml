@@ -1,0 +1,72 @@
+name: Ingestion event replay idempotency
+
+on:
+  push:
+    branches: [phase2-ingestion-replay-idempotency-20261130]
+    paths:
+      - ".github/workflows/ingestion-event-idempotency.yml"
+      - "backend/app/models/catalog.py"
+      - "backend/app/offers/**"
+      - "backend/app/pricing/**"
+      - "backend/alembic/**"
+      - "backend/tests/test_canonical_matching.py"
+      - "backend/tests/test_offer_refresh_persistence.py"
+      - "tests/test_phase2_schema_contract.py"
+  pull_request:
+    branches: [phase2-price-history-idempotency-20261130]
+    paths:
+      - ".github/workflows/ingestion-event-idempotency.yml"
+      - "backend/app/models/catalog.py"
+      - "backend/app/offers/**"
+      - "backend/app/pricing/**"
+      - "backend/alembic/**"
+      - "backend/tests/test_canonical_matching.py"
+      - "backend/tests/test_offer_refresh_persistence.py"
+      - "tests/test_phase2_schema_contract.py"
+
+permissions:
+  contents: read
+
+jobs:
+  ingestion-event-idempotency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: phase2
+          POSTGRES_PASSWORD: phase2_ci_only
+          POSTGRES_DB: phase2_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U phase2 -d phase2_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PYTHONPATH: ${{ github.workspace }}/backend:${{ github.workspace }}
+      SCENTHUNTER_CATALOG_DATABASE_URL: postgresql+psycopg://phase2:phase2_ci_only@127.0.0.1:5432/phase2_test
+      SCENTHUNTER_MIGRATION_TARGET_DATABASE_URL: postgresql+psycopg://phase2:phase2_ci_only@127.0.0.1:5432/phase2_test
+      SCENTHUNTER_TEST_POSTGRES_URL: postgresql+psycopg://phase2:phase2_ci_only@127.0.0.1:5432/phase2_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt pytest
+      - name: Compile ingestion persistence and migration
+        working-directory: backend
+        run: python -m compileall -q app/models/catalog.py app/offers app/pricing alembic/versions/0009_ingestion_event_idempotency.py
+      - name: Upgrade disposable PostgreSQL schema to Alembic head
+        working-directory: backend
+        run: alembic upgrade head
+      - name: Verify raw event, match audit and price history replay contracts
+        working-directory: backend
+        run: pytest -q tests/test_canonical_matching.py tests/test_offer_refresh_persistence.py
+      - name: Verify SQLite migration and schema contract
+        run: pytest -q tests/test_phase2_schema_contract.py
