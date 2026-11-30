@@ -125,6 +125,7 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("PostgreSQL search payload results must be a sequence")
 
     grouped: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    uncomparable: list[dict[str, Any]] = []
     for index, item in enumerate(results):
         if not isinstance(item, Mapping):
             raise ValueError(f"PostgreSQL result {index} must be an object")
@@ -141,9 +142,15 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
         concentration = _optional_text(item.get("concentration")) or key_parts[0]
         flag_tokens = key_parts[1:5]
         if len(flag_tokens) != 4 or any(flag not in {"0", "1"} for flag in flag_tokens):
-            raise ValueError(
-                f"results[{index}] has unknown packaging flags; cannot compare format"
-            )
+            # Nullable packaging flags are valid catalog data, but they do not
+            # prove standard packaging. Exclude only this result and preserve
+            # the rest of the search comparison.
+            uncomparable.append({
+                "index": index,
+                "canonical_product_id": _optional_text(item.get("canonical_product_id")),
+                "reason": "unknown_packaging_flags",
+            })
+            continue
         flag_names = ("tester", "refill", "gift_set", "mini")
         active_flags = [
             flag_names[position]
@@ -178,7 +185,7 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
                 store=_required_text(raw_offer.get("store"), "offer.store"),
                 size_ml=size,
             ))
-    return {"results": list(grouped.values())}
+    return {"results": list(grouped.values()), "uncomparable": uncomparable}
 
 
 def adapt_legacy_matcher_results(
@@ -246,6 +253,17 @@ def adapt_legacy_matcher_results(
         if not store:
             uncomparable.append({"index": index, "reason": "missing_store"})
             continue
+        try:
+            normalized_offer = _offer(
+                record,
+                store=store,
+                size_ml=size,
+                external_product_id=record.get("retailer_product_id"),
+            )
+        except ValueError as exc:
+            uncomparable.append({"index": index, "reason": str(exc)})
+            continue
+
         product_key = (brand, canonical_name, concentration, str(size), variant_id)
         product = results.setdefault(product_key, {
             "brand": brand,
@@ -255,15 +273,7 @@ def adapt_legacy_matcher_results(
             "format": _legacy_format(record, match),
             "offers": [],
         })
-        try:
-            product["offers"].append(_offer(
-                record,
-                store=store,
-                size_ml=size,
-                external_product_id=record.get("retailer_product_id"),
-            ))
-        except ValueError as exc:
-            uncomparable.append({"index": index, "reason": str(exc)})
+        product["offers"].append(normalized_offer)
 
     return {
         "results": list(results.values()),
