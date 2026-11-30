@@ -2441,10 +2441,7 @@ class ProductMatcher:
         ):
             return False
         offer_concentration = title_concentration or supplied_concentration
-        canonical_concentration = (
-            normalize_concentration(product_concentration)
-            or normalize_concentration(product_name)
-        )
+        canonical_concentration = normalize_concentration(product_concentration)
         if (
             offer_concentration and canonical_concentration
             and offer_concentration != canonical_concentration
@@ -2886,7 +2883,7 @@ class ProductMatcher:
         gtin = identifier(offer, self.GTIN_KEYS)
         if gtin in self._by_gtin and len(self._by_gtin[gtin]) == 1:
             product = self._by_gtin[gtin][0]
-            if self._identity_evidence_compatible(offer, product.name, product.concentration, product.formats_ml):
+            if self._identity_evidence_compatible(offer, product.name, self._product_concentration(product), product.formats_ml):
                 return product, "gtin", 1.0
             return None, "identity_conflict", 0.0
 
@@ -2917,7 +2914,7 @@ class ProductMatcher:
         eligible = [
             product for product in eligible
             if self._identity_evidence_compatible(
-                offer, product.name, product.concentration, product.formats_ml
+                offer, product.name, self._product_concentration(product), product.formats_ml
             )
         ]
         if not eligible:
