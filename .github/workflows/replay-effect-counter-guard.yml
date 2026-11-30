@@ -1,0 +1,47 @@
+name: Replay effect counter guard
+
+on:
+  push:
+    branches:
+      - phase2-replay-effect-counter-guard-20261130
+    paths:
+      - "backend/app/offers/ingestion.py"
+      - "backend/app/workers/legacy_runtime.py"
+      - "backend/app/workers/notino_runtime.py"
+      - "backend/tests/test_canonical_matching.py"
+      - "backend/tests/test_legacy_worker_runtime.py"
+      - "backend/tests/test_notino_worker_runtime.py"
+      - ".github/workflows/replay-effect-counter-guard.yml"
+  pull_request:
+    branches:
+      - phase2-legacy-counter-fix-stacked-20261130
+    paths:
+      - "backend/app/offers/ingestion.py"
+      - "backend/app/workers/legacy_runtime.py"
+      - "backend/app/workers/notino_runtime.py"
+      - "backend/tests/test_canonical_matching.py"
+      - "backend/tests/test_legacy_worker_runtime.py"
+      - "backend/tests/test_notino_worker_runtime.py"
+      - ".github/workflows/replay-effect-counter-guard.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  replay-effect-counter-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt
+      - name: Compile changed Python modules
+        run: python -m compileall -q backend/app/offers/ingestion.py backend/app/workers/legacy_runtime.py backend/app/workers/notino_runtime.py backend/tests/test_canonical_matching.py backend/tests/test_legacy_worker_runtime.py backend/tests/test_notino_worker_runtime.py
+      - name: Run replay and worker counter regressions
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+        run: python -m unittest discover -s tests -p "test_canonical_matching.py" -v && python -m unittest discover -s tests -p "test_legacy_worker_runtime.py" -v && python -m unittest discover -s tests -p "test_notino_worker_runtime.py" -v
