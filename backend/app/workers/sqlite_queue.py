@@ -73,8 +73,7 @@ def ensure_schema() -> None:
         rows = conn.execute("SELECT id, payload_json FROM ingestion_queue_jobs WHERE dedupe_key IS NULL").fetchall()
         for row in rows:
             payload = json.loads(row["payload_json"])
-            dedupe_payload = {key: value for key, value in payload.items() if key not in {"event_idempotency_key", "discovery_batch_id"}}
-            encoded = json.dumps(dedupe_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
             conn.execute("UPDATE ingestion_queue_jobs SET dedupe_key=? WHERE id=?", (hashlib.sha256(encoded.encode("utf-8")).hexdigest(), row["id"]))
         conn.execute("CREATE INDEX IF NOT EXISTS ix_ingestion_queue_stage_dedupe ON ingestion_queue_jobs(stage, dedupe_key, status)")
 
@@ -86,8 +85,7 @@ def enqueue(stage: str, payload: Mapping[str, Any]) -> str:
     now = time.time()
     job_id = uuid.uuid4().hex
     payload_json = json.dumps(dict(payload), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    dedupe_payload = {key: value for key, value in dict(payload).items() if key not in {"event_idempotency_key", "discovery_batch_id"}}
-    dedupe_json = json.dumps(dedupe_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    dedupe_json = json.dumps(dict(payload), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     dedupe_key = hashlib.sha256(dedupe_json.encode("utf-8")).hexdigest()
     with db_connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
