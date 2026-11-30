@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -263,3 +263,102 @@ def test_search_shadow_rejects_empty_query(monkeypatch):
     assert runtime.mount_next_engine(app) is True
     response = TestClient(app).get("/next-engine/search-shadow", params={"q": "   "})
     assert response.status_code == 422
+
+def test_shadow_compare_route_runs_both_adapters_read_only(monkeypatch):
+    monkeypatch.setenv("SCENTHUNTER_NEXT_PREVIEW_ENABLED", "1")
+    calls = []
+
+    legacy_row = {
+        "store": "Deloox BE",
+        "name": "Dior Sauvage Eau de Parfum 100 ml",
+        "brand": "Dior",
+        "size_ml": 100,
+        "price": "79.95",
+        "currency": "EUR",
+        "availability": "in_stock",
+        "url": "https://shop.invalid/dior-sauvage-100",
+        "shipping_cost": "4.95",
+        "sku": "deloox-sauvage-100",
+    }
+
+    def legacy_search(query, *, per_store):
+        calls.append(("legacy_search", query, per_store))
+        return [legacy_row]
+
+    def legacy_match(row, query):
+        calls.append(("legacy_match", query))
+        return {
+            "canonical_name": "Sauvage",
+            "canonical_brand": "Dior",
+            "catalog_id": "legacy-product-1",
+            "product_identity": "legacy-product-1",
+            "variant_id": "legacy-product-1:100",
+            "size_ml": 100,
+        }
+
+    catalog_module = ModuleType("app.api.catalog_search")
+
+    def postgres_search(query):
+        calls.append(("postgres_search", query))
+        return {
+            "results": [{
+                "brand": "Dior",
+                "name": "Sauvage Eau de Parfum",
+                "canonical_name": "Sauvage",
+                "canonical_product_id": "fragrance-1",
+                "concentration": "eau de parfum",
+                "concentration_group_key": "eau de parfum|0|0|0|0",
+                "formats": [{"size_ml": 100, "variant_id": "variant-100"}],
+                "variant_ids": ["variant-100"],
+                "offers": [{
+                    "store": "Deloox BE",
+                    "url": "https://shop.invalid/dior-sauvage-100",
+                    "product_url": "https://shop.invalid/dior-sauvage-100",
+                    "price": "79.95",
+                    "currency": "EUR",
+                    "availability": "in_stock",
+                    "size_ml": 100,
+                    "variant_id": "variant-100",
+                    "shipping_cost": "4.95",
+                }],
+            }]
+        }
+
+    catalog_module.catalog_search = postgres_search
+    monkeypatch.setitem(
+        sys.modules,
+        "catalog_engine",
+        SimpleNamespace(_search_local_impl=legacy_search),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "main",
+        SimpleNamespace(_resolve_offer_identity=legacy_match),
+    )
+    monkeypatch.setitem(sys.modules, "app.api.catalog_search", catalog_module)
+
+    app = FastAPI()
+    assert runtime.mount_next_engine(app) is True
+    response = TestClient(app).get(
+        "/next-engine/search-shadow-compare",
+        params={"q": "Dior Sauvage", "limit": 10},
+    )
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["mode"] == "read-only-live-shadow-capture"
+    assert data["comparable"] is True
+    assert data["comparison"]["exact_parity"] is True
+    assert data["comparison"]["legacy_offer_count"] == 1
+    assert data["comparison"]["catalog_offer_count"] == 1
+    assert data["snapshot_persisted"] is False
+    assert data["database_mutated"] is False
+    assert data["retailer_requests"] == 0
+    assert data["scraping_started"] is False
+    assert data["workers_started"] is False
+    assert calls == [
+        ("legacy_search", "Dior Sauvage", 10),
+        ("legacy_match", "Dior Sauvage"),
+        ("postgres_search", "Dior Sauvage"),
+    ]
+
