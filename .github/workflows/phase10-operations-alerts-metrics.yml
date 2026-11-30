@@ -16,9 +16,11 @@ on:
       - phase10-operations-summary-api-20261129
     paths:
       - "backend/app/api/operations.py"
+      - "backend/app/monitoring/operations_metrics.py"
       - "backend/postgres_main.py"
       - "backend/tests/test_operations_summary_api.py"
-      - ".github/workflows/phase10-operations-summary-api.yml"
+      - "backend/tests/test_operations_metrics.py"
+      - ".github/workflows/phase10-operations-alerts-metrics.yml"
 
 permissions:
   contents: read
