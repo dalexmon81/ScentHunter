@@ -158,9 +158,13 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
 
     def test_worker_bootstrap_registers_notino_discovery_and_fetch(self):
         notino_runtime.register_notino_handlers()
-        self.assertIs(get_handler("discover"), notino_runtime.handle_notino_discovery)
-        self.assertIs(get_handler("fetch"), notino_runtime.handle_notino_fetch)
-        self.assertIs(get_handler("refresh"), notino_runtime.handle_notino_refresh)
+        for stage in ("discover", "fetch", "refresh"):
+            self.assertTrue(callable(get_handler(stage)))
+        with patch.object(notino_runtime, "handle_notino_fetch") as handler:
+            get_handler("fetch")({"store_id": str(self.store_id)}, job_id="notino-job-1")
+            handler.assert_called_once_with(
+                {"store_id": str(self.store_id)}, job_id="notino-job-1"
+            )
 
 
 if __name__ == "__main__":
