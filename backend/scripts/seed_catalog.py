@@ -89,6 +89,20 @@ def slugify(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", norm(value)).strip("-")
 
 
+def canonical_name_identity(value: str) -> str:
+    """Conservative name equality for collision checks; never uses lossy slugs."""
+    return " ".join(unicodedata.normalize("NFC", str(value)).casefold().split())
+
+
+def assert_same_fragrance_name(existing_name: str, incoming_name: str) -> None:
+    """Reject a slug collision unless the actual canonical names agree."""
+    if canonical_name_identity(existing_name) != canonical_name_identity(incoming_name):
+        raise RuntimeError(
+            "Fragrance slug identity conflict: "
+            f"existing name {existing_name!r} differs from incoming name {incoming_name!r}."
+        )
+
+
 def stable_id(kind: str, source_id: str) -> uuid.UUID:
     return uuid.uuid5(NAMESPACE, f"{kind}:{source_id}")
 
@@ -221,6 +235,30 @@ def validate_catalog(raw: dict) -> tuple[list[dict], dict[str, list[dict]], list
             blocked.append(f"{pid}: missing brand_name")
         if not str(row.get("canonical_name") or "").strip():
             blocked.append(f"{pid}: missing canonical_name")
+
+    # slugify() is intentionally lossy (punctuation and accents are removed).
+    # Detect collisions inside the source before any database work, and fail
+    # closed unless the actual canonical names are equal under NFC/case/space
+    # normalization. This prevents distinct fragrances sharing one DB slug.
+    fragrance_names_by_slug: dict[tuple[str, str], str] = {}
+    for row in products:
+        if not isinstance(row, dict):
+            continue
+        brand_name = str(row.get("brand_name") or "").strip()
+        canonical_name = str(row.get("canonical_name") or "").strip()
+        if not brand_name or not canonical_name:
+            continue
+        identity = (normalize_brand(brand_name), slugify(canonical_name))
+        previous_name = fragrance_names_by_slug.get(identity)
+        if previous_name is not None:
+            try:
+                assert_same_fragrance_name(previous_name, canonical_name)
+            except RuntimeError as exc:
+                blocked.append(
+                    f"{str(row.get('product_id') or '').strip()}: {exc}"
+                )
+        else:
+            fragrance_names_by_slug[identity] = canonical_name
 
     for index, row in enumerate(variants):
         if not isinstance(row, dict):
@@ -358,6 +396,10 @@ def main() -> int:
                     Fragrance.brand_id == brand.id,
                     Fragrance.slug == slugify(name),
                 ))
+                if fragrance is not None:
+                    # A matching slug is only a lookup candidate, not proof of
+                    # identity. Slugs discard punctuation and accents.
+                    assert_same_fragrance_name(fragrance.name, name)
                 if fragrance is None:
                     fragrance = Fragrance(
                         id=stable_id("fragrance", pid),
