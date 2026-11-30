@@ -1259,8 +1259,14 @@ class ProductMatcher:
 
             if not conflicting_url_variant:
                 return name_variant
+        elif len(exact_family_matches) > 1:
+            # The registry normalizer intentionally folds punctuation and
+            # diacritics for lookup. If that makes multiple registered variants
+            # identical, do not let later token/subset heuristics pick the first
+            # entry in registry order.
+            return None
         else:
-            name_variant = exact_family_matches[0] if exact_family_matches else None
+            name_variant = None
 
         # A conflicting brand may be ignored only when removing that brand
         # exposed an exact registered family alias. Do not let editorial/fuzzy
