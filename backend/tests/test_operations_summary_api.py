@@ -26,9 +26,8 @@ def _operations_client(monkeypatch):
             "INSERT INTO ingestion_queue_jobs (stage, status, created_at, started_at) VALUES "
             "('discover', 'queued', :queued_at, NULL), "
             "('fetch', 'running', :running_at, :running_at), "
-            "('refresh', 'failed', :failed_at, NULL)",
-            {"queued_at": now, "running_at": now, "failed_at": now}
-        ))
+            "('refresh', 'failed', :failed_at, NULL)"
+        ), {"queued_at": now, "running_at": now, "failed_at": now})
 
     with Session(engine) as session:
         approved = Store(
