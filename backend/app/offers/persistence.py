@@ -311,9 +311,21 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         raise ValueError("unknown ingestion_raw_id")
     if row.status == "promoted":
         if job_id and row.idempotency_key and row.idempotency_key.startswith(f"{job_id}:ingestion_raw:"):
-            prior_offer_id = session.scalar(select(Offer.id).where(
-                Offer.ingestion_raw_id == row.id
-            ).limit(1))
+            prior_offer_query = select(Offer.id).where(
+                Offer.store_id == row.store_id
+            )
+            if row.external_product_id:
+                prior_offer_query = prior_offer_query.where(
+                    Offer.external_product_id == row.external_product_id
+                )
+            else:
+                prior_offer_query = prior_offer_query.where(
+                    Offer.product_variant_id == row.product_variant_id,
+                    Offer.external_product_id.is_(None),
+                )
+            prior_offer_id = session.scalar(
+                prior_offer_query.order_by(Offer.captured_at.desc()).limit(1)
+            )
             if prior_offer_id is not None:
                 return prior_offer_id
         raise PromotionRejected("ingestion row was already promoted by another execution")
