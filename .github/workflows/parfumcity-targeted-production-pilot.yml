@@ -42,16 +42,21 @@ jobs:
 
           python_script="$(cat <<'PY'
           import json
+          import logging
           from datetime import datetime, timezone
           from sqlalchemy import text
           from app.db import make_engine
           from app.workers import tasks as _registered_tasks
           from app.workers.runtime import get_handler
-          from app.workers.postgres_queue import finish, fail_or_retry
+          from app.workers.postgres_queue import finish, fail_or_retry, heartbeat
+          from app.workers.lease_heartbeat import LeaseHeartbeat
 
           STORE_ID = "bd8c751f-d9a5-48d4-b308-914e2dad9992"
           PILOT_WORKER = "parfumcity-targeted-pilot"
+          log = logging.getLogger("scenthunter.parfumcity_pilot")
 
+          # Import the lease API before claiming anything. If the deployed image
+          # predates heartbeat support, fail closed without taking production jobs.
           engine = make_engine()
 
           def claim_queued_discovery():
@@ -69,7 +74,7 @@ jobs:
                       )
                       UPDATE ingestion_queue_jobs AS job
                       SET status='running', attempts=attempts+1,
-                          started_at=now(), finished_at=NULL,
+                          started_at=now(), heartbeat_at=now(), finished_at=NULL,
                           worker_id=:worker_id, last_error=NULL
                       FROM candidate
                       WHERE job.id=candidate.id
@@ -85,7 +90,7 @@ jobs:
                   row = conn.execute(text("""
                       UPDATE ingestion_queue_jobs
                       SET status='running', attempts=attempts+1,
-                          started_at=now(), finished_at=NULL,
+                          started_at=now(), heartbeat_at=now(), finished_at=NULL,
                           worker_id=:worker_id, last_error=NULL
                       WHERE id=:job_id AND stage=:stage AND status='queued'
                       RETURNING id::text AS id, stage, payload, attempts
@@ -114,9 +119,22 @@ jobs:
               if handler is None:
                   raise RuntimeError("No handler registered for " + job["stage"])
               try:
-                  result = handler(job["payload"], job_id=str(job["id"]))
-                  finish(job["id"])
-                  return {"id": job["id"], "stage": job["stage"], "status": "completed", "result": result}
+                  with LeaseHeartbeat(heartbeat, str(job["id"]), PILOT_WORKER, log):
+                      result = handler(
+                          job["payload"],
+                          job_id=str(job["id"]),
+                          attempt_number=int(job["attempts"]),
+                      )
+                  if not finish(job["id"], worker_id=PILOT_WORKER):
+                      return {
+                          "id": job["id"], "stage": job["stage"],
+                          "status": "lease_lost",
+                          "error": "Worker no longer owns the job at completion",
+                      }
+                  return {
+                      "id": job["id"], "stage": job["stage"],
+                      "status": "completed", "result": result,
+                  }
               except Exception as exc:
                   retryable = not isinstance(exc, (ValueError, TypeError, LookupError))
                   retry_after_seconds = getattr(exc, "retry_after_seconds", None)
@@ -126,9 +144,12 @@ jobs:
                       retryable=retryable,
                       retry_after_seconds=retry_after_seconds,
                       cooldown_store_id=STORE_ID if retry_after_seconds is not None else None,
+                      worker_id=PILOT_WORKER,
                   )
-                  return {"id": job["id"], "stage": job["stage"], "status": status,
-                          "error": type(exc).__name__ + ": " + str(exc)}
+                  return {
+                      "id": job["id"], "stage": job["stage"], "status": status,
+                      "error": type(exc).__name__ + ": " + str(exc),
+                  }
 
           try:
               discovery_started = datetime.now(timezone.utc)
