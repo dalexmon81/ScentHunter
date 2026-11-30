@@ -191,7 +191,7 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
         # Public search deduplicates formats by size, so a format row may
         # expose only one representative variant_id even when variant_ids
         # contains several canonical variants of that same size.
-        declared_sizes: set[Decimal] = set()
+        declared_variant_sizes: dict[str, set[Decimal]] = {}
         for declared_format in declared_formats:
             if not isinstance(declared_format, Mapping):
                 continue
@@ -202,8 +202,15 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
                 parsed_size = Decimal(_decimal(declared_size, "format.size_ml"))
             except (ValueError, InvalidOperation):
                 continue
-            if parsed_size > 0:
-                declared_sizes.add(parsed_size)
+            if parsed_size <= 0:
+                continue
+            format_variant_ids = declared_format.get("variant_ids")
+            if not isinstance(format_variant_ids, Sequence) or isinstance(format_variant_ids, (str, bytes)):
+                format_variant_ids = [declared_format.get("variant_id")]
+            for format_variant_id in format_variant_ids:
+                normalized_id = _optional_text(format_variant_id)
+                if normalized_id:
+                    declared_variant_sizes.setdefault(normalized_id, set()).add(parsed_size)
         declared_ids = {
             str(value).strip()
             for value in declared_variant_ids
@@ -232,8 +239,10 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
                         raise ValueError("offer.variant_id is missing")
                     if variant_id not in declared_ids:
                         raise ValueError("offer.variant_id is not declared by product result")
-                    if normalized_size is None or Decimal(normalized_size) not in declared_sizes:
-                        raise ValueError("offer.size_ml conflicts with declared product formats")
+                    if variant_id not in declared_variant_sizes:
+                        raise ValueError("offer.variant_id has no declared size mapping")
+                    if normalized_size is None or Decimal(normalized_size) not in declared_variant_sizes[variant_id]:
+                        raise ValueError("offer.size_ml conflicts with declared variant size")
                     normalized_offer = _offer(
                         raw_offer,
                         store=_required_text(raw_offer.get("store"), "offer.store"),
