@@ -99,14 +99,23 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
                 idempotency_key=f"stable-refresh-job-1:ingestion_raw:{session.get(Offer, self.offer_id).store_id}:CJ-123"
             ).count(), 1)
 
+        newer_observation = {**observation, "price": "69.90"}
+        with self.sessions() as session, session.begin():
+            refresh_offer_observation(
+                session, offer_id=self.offer_id, observation=newer_observation,
+                source="authorized_cj_feed", currency_explicit=True,
+                job_id="stable-refresh-job-2",
+            )
+        # A late retry of job 1 must not restore its older 79.90 snapshot.
         with self.sessions() as session, session.begin():
             refresh_offer_observation(
                 session, offer_id=self.offer_id, observation=observation,
                 source="authorized_cj_feed", currency_explicit=True,
-                job_id="stable-refresh-job-2",
+                job_id="stable-refresh-job-1",
             )
         with self.sessions() as session:
             rows = session.query(PriceHistory).filter_by(offer_id=self.offer_id).all()
+            self.assertEqual(session.get(Offer, self.offer_id).price, Decimal("69.90"))
             self.assertEqual(len(rows), 2)
             self.assertEqual(
                 {row.idempotency_key for row in rows},
