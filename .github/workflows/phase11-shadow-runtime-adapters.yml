@@ -12,6 +12,10 @@ on:
       - "backend/product_matcher.py"
       - "backend/tests/test_product_matcher_family_query_cache.py"
       - "backend/scenthunter_next_engine/runtime.py"
+      - "backend/app/catalog/normalization.py"
+      - "backend/app/matching/canonical_matching.py"
+      - "backend/tests/test_catalog_normalization.py"
+      - "backend/tests/test_canonical_matching.py"
       - "backend/tests/test_shadow_runtime.py"
       - ".github/workflows/phase11-shadow-runtime-adapters.yml"
   pull_request:
@@ -43,4 +47,4 @@ jobs:
       - name: Run adapter and ProductMatcher identity tests
         env:
           PYTHONPATH: backend:.
-        run: pytest -q backend/tests/test_shadow_runtime.py backend/tests/test_shadow_compare.py backend/tests/test_product_matcher_family_query_cache.py tests/test_next_engine_runtime_preview.py
+        run: pytest -q backend/tests/test_shadow_runtime.py backend/tests/test_shadow_compare.py backend/tests/test_product_matcher_family_query_cache.py backend/tests/test_catalog_normalization.py backend/tests/test_canonical_matching.py tests/test_next_engine_runtime_preview.py
