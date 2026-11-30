@@ -61,11 +61,21 @@ def persist_connector_record(
     )
     staged_event = session.get(IngestionRaw, raw_id)
     if staged_event is not None and staged_event.status == "promoted":
-        prior_offer_id = session.scalar(select(Offer.id).where(
-            Offer.ingestion_raw_id == raw_id
-        ).limit(1))
+        prior_offer_query = select(Offer.id).where(Offer.store_id == store_id)
+        if staged_event.external_product_id:
+            prior_offer_query = prior_offer_query.where(
+                Offer.external_product_id == staged_event.external_product_id
+            )
+        else:
+            prior_offer_query = prior_offer_query.where(
+                Offer.product_variant_id == staged_event.product_variant_id,
+                Offer.external_product_id.is_(None),
+            )
+        prior_offer_id = session.scalar(
+            prior_offer_query.order_by(Offer.captured_at.desc()).limit(1)
+        )
         if prior_offer_id is None:
-            raise RuntimeError("promoted ingestion event has no linked offer")
+            raise RuntimeError("promoted ingestion event has no current linked offer")
         return ConnectorIngestionResult(
             raw_id, "promoted", offer_id=prior_offer_id,
             product_variant_id=staged_event.product_variant_id,
