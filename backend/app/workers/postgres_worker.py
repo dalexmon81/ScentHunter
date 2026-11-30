@@ -124,7 +124,10 @@ def main() -> None:
                 raise RuntimeError(f"no registered handler for stage={job['stage']}")
             log.info("Claimed PostgreSQL job=%s stage=%s attempt=%s",
                      job["id"], job["stage"], job["attempts"])
-            result = handler(job["payload"], job_id=str(job["id"]))
+            result = handler(
+                job["payload"], job_id=str(job["id"]),
+                attempt_number=int(job["attempts"]),
+            )
             finish(str(job["id"]))
             log.info("Completed PostgreSQL job=%s stage=%s result=%s",
                      job["id"], job["stage"], result)

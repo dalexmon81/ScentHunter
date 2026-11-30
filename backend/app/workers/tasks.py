@@ -12,14 +12,22 @@ from app.workers.celery_app import celery_app
 class HandlerNotConfigured(RuntimeError):
     pass
 
-def _execute(stage: str, payload: dict, *, job_id: str | None = None):
+def _execute(
+    stage: str, payload: dict, *, job_id: str | None = None,
+    attempt_number: int | None = None,
+):
     if not isinstance(payload, dict):
         raise TypeError("task payload must be a JSON object")
     from app.workers.runtime import get_handler
     handler = get_handler(stage)
     if handler is None:
         raise HandlerNotConfigured(f"worker handler is not configured: {stage}")
-    return handler(payload, job_id=job_id) if job_id is not None else handler(payload)
+    if job_id is None:
+        return handler(payload)
+    return handler(
+        payload, job_id=job_id,
+        attempt_number=attempt_number if attempt_number is not None else 1,
+    )
 
 class RetryableCatalogTask(Task):
     autoretry_for = (TimeoutError, ConnectionError, ConnectorUnavailable)
@@ -32,15 +40,15 @@ class RetryableCatalogTask(Task):
 
 @celery_app.task(bind=True, base=RetryableCatalogTask, name="app.workers.tasks.discover_store_products")
 def discover_store_products(self, payload: dict):
-    return _execute("discover", payload, job_id=self.request.id)
+    return _execute("discover", payload, job_id=self.request.id, attempt_number=self.request.retries + 1)
 
 @celery_app.task(bind=True, base=RetryableCatalogTask, name="app.workers.tasks.fetch_store_offers")
 def fetch_store_offers(self, payload: dict):
-    return _execute("fetch", payload, job_id=self.request.id)
+    return _execute("fetch", payload, job_id=self.request.id, attempt_number=self.request.retries + 1)
 
 @celery_app.task(bind=True, base=RetryableCatalogTask, name="app.workers.tasks.refresh_price_and_stock")
 def refresh_price_and_stock(self, payload: dict):
-    return _execute("refresh", payload, job_id=self.request.id)
+    return _execute("refresh", payload, job_id=self.request.id, attempt_number=self.request.retries + 1)
 
 # Bootstrap registration is local-only: no DB engine, feed download or Redis
 # connection is created until a task is actually executed.

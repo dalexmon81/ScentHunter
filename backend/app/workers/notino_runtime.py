@@ -87,7 +87,7 @@ def _extraction_evidence(raw_record: Mapping[str, Any]) -> tuple[str, dict[str, 
     return digest, fields
 
 
-def handle_notino_discovery(payload: Mapping[str, Any], *, job_id: str | None = None) -> dict[str, Any]:
+def handle_notino_discovery(payload: Mapping[str, Any], *, job_id: str | None = None, attempt_number: int | None = None) -> dict[str, Any]:
     store_id = _store_id(payload)
     limit = int(payload.get("limit", 500))
     if limit < 1 or limit > 1000:
@@ -98,7 +98,7 @@ def handle_notino_discovery(payload: Mapping[str, Any], *, job_id: str | None = 
 
     with _sessions()() as session, session.begin():
         _active_notino_store(session, store_id)
-        run_id = start_ingestion_run(session, store_id=store_id)
+        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=(attempt_number if attempt_number is not None else 1) if job_id is not None else None)
         discovery_run_id = start_discovery_run(
             session, store_id=store_id, ingestion_run_id=run_id,
             discovery_method="notino_authorized_cj_viv_feed",
@@ -188,7 +188,7 @@ def handle_notino_discovery(payload: Mapping[str, Any], *, job_id: str | None = 
         raise
 
 
-def handle_notino_fetch(payload: Mapping[str, Any], *, job_id: str | None = None) -> dict[str, Any]:
+def handle_notino_fetch(payload: Mapping[str, Any], *, job_id: str | None = None, attempt_number: int | None = None) -> dict[str, Any]:
     store_id = _store_id(payload)
     external_id = str(payload.get("external_product_id") or "").strip()
     if not external_id:
@@ -196,7 +196,7 @@ def handle_notino_fetch(payload: Mapping[str, Any], *, job_id: str | None = None
 
     with _sessions()() as session, session.begin():
         _active_notino_store(session, store_id)
-        run_id = start_ingestion_run(session, store_id=store_id)
+        run_id = start_ingestion_run(session, store_id=store_id, job_id=job_id, attempt_number=(attempt_number if attempt_number is not None else 1) if job_id is not None else None)
         store_product = session.scalar(select(StoreProduct).where(
             StoreProduct.store_id == store_id,
             StoreProduct.external_product_id == external_id,
@@ -305,7 +305,7 @@ def handle_notino_fetch(payload: Mapping[str, Any], *, job_id: str | None = None
 
 
 
-def handle_notino_refresh(payload: Mapping[str, Any], *, job_id: str | None = None) -> dict[str, Any]:
+def handle_notino_refresh(payload: Mapping[str, Any], *, job_id: str | None = None, attempt_number: int | None = None) -> dict[str, Any]:
     """Refresh one existing Notino offer without changing its canonical identity."""
     store_id = _store_id(payload)
     external_id = str(payload.get("external_product_id") or "").strip()
@@ -322,7 +322,7 @@ def handle_notino_refresh(payload: Mapping[str, Any], *, job_id: str | None = No
         if offer is None:
             raise ValueError("active Notino offer not found for refresh")
         offer_id = offer.id
-        run_id = start_ingestion_run(session, store_id=store.id)
+        run_id = start_ingestion_run(session, store_id=store.id, job_id=job_id, attempt_number=(attempt_number if attempt_number is not None else 1) if job_id is not None else None)
 
     try:
         observation = asyncio.run(extract_price_stock_observation(_connector(), external_id))
@@ -368,6 +368,6 @@ def handle_notino_refresh(payload: Mapping[str, Any], *, job_id: str | None = No
 
 def register_notino_handlers() -> None:
     """Register the validated Notino discovery, fetch and refresh stages."""
-    register_handler("discover", lambda payload, *, job_id=None: handle_notino_discovery(payload, job_id=job_id))
-    register_handler("fetch", lambda payload, *, job_id=None: handle_notino_fetch(payload, job_id=job_id))
-    register_handler("refresh", lambda payload, *, job_id=None: handle_notino_refresh(payload, job_id=job_id))
+    register_handler("discover", lambda payload, *, job_id=None, attempt_number=None: handle_notino_discovery(payload, job_id=job_id, attempt_number=attempt_number))
+    register_handler("fetch", lambda payload, *, job_id=None, attempt_number=None: handle_notino_fetch(payload, job_id=job_id, attempt_number=attempt_number))
+    register_handler("refresh", lambda payload, *, job_id=None, attempt_number=None: handle_notino_refresh(payload, job_id=job_id, attempt_number=attempt_number))

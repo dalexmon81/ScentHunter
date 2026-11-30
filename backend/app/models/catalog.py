@@ -177,9 +177,20 @@ class MatchAudit(Base):
 
 class IngestionRun(Base):
     __tablename__ = "ingestion_runs"
-    __table_args__ = (CheckConstraint("products_discovered >= 0 AND offers_created >= 0 AND offers_updated >= 0 AND offers_rejected >= 0", name="nonnegative_counters"), Index("ix_ingestion_runs_store_started_at", "store_id", "started_at"))
+    __table_args__ = (
+        CheckConstraint("products_discovered >= 0 AND offers_created >= 0 AND offers_updated >= 0 AND offers_rejected >= 0", name="nonnegative_counters"),
+        CheckConstraint("attempt_number IS NULL OR attempt_number > 0", name="positive_attempt_number"),
+        Index("ix_ingestion_runs_store_started_at", "store_id", "started_at"),
+        Index(
+            "uq_ingestion_runs_job_attempt", "job_id", "attempt_number", unique=True,
+            postgresql_where=text("job_id IS NOT NULL AND attempt_number IS NOT NULL"),
+            sqlite_where=text("job_id IS NOT NULL AND attempt_number IS NOT NULL"),
+        ),
+    )
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     store_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("stores.id", ondelete="RESTRICT"), nullable=False)
+    job_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    attempt_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued", server_default="queued")
