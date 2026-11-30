@@ -142,6 +142,7 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
         alternate = dict(payload["results"][0]["offers"][0])
         alternate["variant_id"] = "variant-100b"
         alternate["url"] = "https://www.deloox.be/p/sauvage-alt"
+        alternate["product_url"] = alternate["url"]
         payload["results"][0]["offers"].append(alternate)
         adapted = adapt_postgres_catalog_result(payload)
         self.assertEqual(len(adapted["results"]), 1)
