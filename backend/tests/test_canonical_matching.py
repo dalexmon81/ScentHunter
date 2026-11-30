@@ -199,11 +199,17 @@ class CanonicalMatchingTests(unittest.TestCase):
             return raw_id, offer_id
 
         first_raw_id, first_offer_id = stage_and_promote(
-            "fetch-job-replay-raw-1", {"title": "Dior Sauvage 100 ml"}
+            "fetch-job-replay-raw-1", {
+                "title": "Dior Sauvage 100 ml",
+                "source_updated_at": "2026-11-24T04:00:00+00:00",
+            }
         )
         replay_raw_id = stage_raw_offer(
             self.session, store_id=self.store.id,
-            raw_payload={"title": "Updated payload from same replay"},
+            raw_payload={
+                "title": "Updated payload from same replay",
+                "source_updated_at": "2026-11-24T04:00:00+00:00",
+            },
             external_product_id="RAW-EVENT-REPLAY-1",
             job_id="fetch-job-replay-raw-1",
         )
@@ -219,7 +225,10 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertEqual(replay_offer_id, first_offer_id)
 
         distinct_raw_id, distinct_offer_id = stage_and_promote(
-            "fetch-job-replay-raw-2", {"title": "Dior Sauvage 100 ml"}
+            "fetch-job-replay-raw-2", {
+                "title": "Dior Sauvage 100 ml",
+                "source_updated_at": "2026-11-24T04:00:00+00:00",
+            }
         )
         self.assertNotEqual(first_raw_id, distinct_raw_id)
         self.assertEqual(first_offer_id, distinct_offer_id)
