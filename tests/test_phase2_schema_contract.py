@@ -44,6 +44,10 @@ def test_variant_attributes_and_fixed_precision_prices():
     assert any(index.name == "uq_ingestion_raw_idempotency_key" and index.unique for index in raw_table.indexes)
     assert MatchAudit.__table__.c.ingestion_raw_id.nullable is True
     assert any(index.name == "uq_match_audit_ingestion_raw_id" and index.unique for index in MatchAudit.__table__.indexes)
+    run_table = Base.metadata.tables["ingestion_runs"]
+    assert run_table.c.job_id.nullable is True
+    assert run_table.c.attempt_number.nullable is True
+    assert any(index.name == "uq_ingestion_runs_job_attempt" and index.unique for index in run_table.indexes)
     assert any(isinstance(fk, ForeignKey) for fk in MatchAudit.__table__.c.offer_id.foreign_keys)
     assert any(isinstance(fk, ForeignKey) for fk in MatchAudit.__table__.c.ingestion_raw_id.foreign_keys)
 
