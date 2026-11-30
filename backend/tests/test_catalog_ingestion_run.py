@@ -4,6 +4,7 @@ import unittest
 from uuid import uuid4
 
 from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import Base, Store, IngestionRun, DiscoveryRun, ExtractionRun, StoreProduct
@@ -62,6 +63,46 @@ class IngestionRunLifecycleTests(unittest.TestCase):
         self.assertEqual(row.offers_updated, 2)
         self.assertEqual(row.offers_rejected, 1)
         self.assertEqual(row.errors, ["one product could not be parsed"])
+
+    def test_queue_job_attempts_are_distinct_and_idempotently_identified(self) -> None:
+        first_id = start_ingestion_run(
+            self.session, store_id=self.store.id,
+            job_id="queue-job-123", attempt_number=1,
+        )
+        retry_id = start_ingestion_run(
+            self.session, store_id=self.store.id,
+            job_id="queue-job-123", attempt_number=2,
+        )
+        first = self.session.get(IngestionRun, first_id)
+        retry = self.session.get(IngestionRun, retry_id)
+        self.assertNotEqual(first.id, retry.id)
+        self.assertEqual((first.job_id, first.attempt_number), ("queue-job-123", 1))
+        self.assertEqual((retry.job_id, retry.attempt_number), ("queue-job-123", 2))
+
+        with self.assertRaises(IntegrityError):
+            with self.session.begin_nested():
+                start_ingestion_run(
+                    self.session, store_id=self.store.id,
+                    job_id="queue-job-123", attempt_number=2,
+                )
+
+    def test_attempt_metadata_requires_a_complete_valid_pair(self) -> None:
+        for kwargs in (
+            {"job_id": "job-without-attempt"},
+            {"attempt_number": 1},
+            {"job_id": "job-zero", "attempt_number": 0},
+            {"job_id": "job-bool", "attempt_number": True},
+            {"job_id": "   ", "attempt_number": 1},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    start_ingestion_run(self.session, store_id=self.store.id, **kwargs)
+
+    def test_manual_run_remains_compatible_without_job_metadata(self) -> None:
+        run_id = start_ingestion_run(self.session, store_id=self.store.id)
+        row = self.session.get(IngestionRun, run_id)
+        self.assertIsNone(row.job_id)
+        self.assertIsNone(row.attempt_number)
 
     def test_unknown_store_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "unknown store_id"):
