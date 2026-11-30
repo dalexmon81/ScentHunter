@@ -123,7 +123,7 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(adapted["results"], [])
         self.assertEqual(
             adapted["uncomparable"][0]["reason"],
-            "offer.size_ml conflicts with declared variant format",
+            "offer.size_ml conflicts with declared product formats",
         )
 
     def test_postgres_adapter_preserves_valid_offer_when_sibling_has_wrong_variant(self):
