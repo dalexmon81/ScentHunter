@@ -202,7 +202,7 @@ def finish(job_id: str, *, worker_id: str | None = None) -> bool:
         else:
             cur = conn.execute(
                 """UPDATE ingestion_queue_jobs
-                   SET status='completed',finished_at=?,worker_id=NULL
+                   SET status='completed',finished_at=?,heartbeat_at=NULL,worker_id=NULL
                    WHERE id=? AND status='running' AND worker_id=?""",
                 (time.time(), job_id, worker_id),
             )
@@ -229,11 +229,11 @@ def fail_or_retry(
         else:
             cur = conn.execute(
                 """UPDATE ingestion_queue_jobs
-                   SET status=?,available_at=?,finished_at=?,last_error=?,worker_id=NULL
+                   SET status=?,available_at=?,finished_at=?,last_error=?,heartbeat_at=NULL,worker_id=NULL
                    WHERE id=? AND status='running' AND worker_id=?""",
                 (status, available, now if status == "failed" else None, error[:4000], job_id, worker_id),
             )
-        if cur.rowcount != 1:
+        if cur.rowcount != 1 and worker_id is not None:
             return "lease_lost"
     return status
 
