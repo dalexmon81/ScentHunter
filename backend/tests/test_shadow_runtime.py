@@ -197,6 +197,60 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(adapted["results"], [])
         self.assertEqual(len(adapted["uncomparable"]), 1)
 
+    def test_legacy_adapter_rejects_matcher_concentration_conflicting_with_source(self):
+        row = {
+            "store": "Deloox BE",
+            "name": "Sauvage Eau de Toilette 100 ml",
+            "brand": "Dior",
+            "concentration": "Eau de Toilette",
+            "size_ml": 100,
+            "price": "79.95",
+            "currency": "EUR",
+            "availability": "in_stock",
+            "url": "https://www.deloox.be/p/sauvage-edt",
+        }
+        match = {
+            "canonical_name": "Sauvage",
+            "canonical_brand": "Dior",
+            "product_identity": "sauvage-id",
+            "variant_id": "sauvage-edp-100",
+            "size_ml": 100,
+            "concentration": "Eau de Parfum",
+        }
+        adapted = adapt_legacy_matcher_results([row], [match])
+        self.assertEqual(adapted["results"], [])
+        self.assertEqual(
+            adapted["uncomparable"][0]["reason"],
+            "matcher_source_metadata_conflict:concentration",
+        )
+
+    def test_legacy_adapter_rejects_matcher_size_conflicting_with_source(self):
+        row = {
+            "store": "Deloox BE",
+            "name": "Sauvage Eau de Parfum 50 ml",
+            "brand": "Dior",
+            "concentration": "Eau de Parfum",
+            "size_ml": 50,
+            "price": "79.95",
+            "currency": "EUR",
+            "availability": "in_stock",
+            "url": "https://www.deloox.be/p/sauvage-50",
+        }
+        match = {
+            "canonical_name": "Sauvage",
+            "canonical_brand": "Dior",
+            "product_identity": "sauvage-id",
+            "variant_id": "sauvage-edp-100",
+            "size_ml": 100,
+            "concentration": "Eau de Parfum",
+        }
+        adapted = adapt_legacy_matcher_results([row], [match])
+        self.assertEqual(adapted["results"], [])
+        self.assertEqual(
+            adapted["uncomparable"][0]["reason"],
+            "matcher_source_metadata_conflict:size",
+        )
+
     def test_legacy_adapter_does_not_guess_missing_concentration(self):
         rows = [{
             "store": "Deloox BE",
