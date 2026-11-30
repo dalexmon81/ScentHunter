@@ -37,9 +37,17 @@ def _concentration_key(value: Any) -> str:
     token = _text(value, "product.concentration", optional=True)
     aliases = {
         "eau de parfum": "edp",
+        "eau de parfum intense": "edp_intense",
+        "intense eau de parfum": "edp_intense",
+        "edp intense": "edp_intense",
         "eau de toilette": "edt",
+        "eau de toilette intense": "edt_intense",
+        "intense eau de toilette": "edt_intense",
+        "edt intense": "edt_intense",
         "eau de cologne": "edc",
         "extrait de parfum": "extrait",
+        "parfum intense": "parfum_intense",
+        "intense parfum": "parfum_intense",
         "eau fraiche": "eau_fraiche",
         "eau fraîche": "eau_fraiche",
     }
