@@ -6,6 +6,7 @@ retailer I/O, canonical matching, database writes or offer publication.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from typing import Any, Callable, Sequence
 from uuid import UUID
 
@@ -27,6 +28,7 @@ def dispatch_discovered_products(
     limit: int,
     enqueue_fetch: Callable[[UUID, str], Any],
     enqueue_next_page: Callable[..., Any],
+    discovery_batch_id: str | None = None,
 ) -> DiscoveryDispatchResult:
     """Queue every discovered reference and continue pagination when a page is full.
 
@@ -42,7 +44,14 @@ def dispatch_discovered_products(
     errors: list[str] = []
     for product in products:
         try:
-            enqueue_fetch(store_id, product.external_product_id)
+            event_key = None
+            if discovery_batch_id:
+                material = f"{discovery_batch_id}:{store_id}:{product.external_product_id}"
+                event_key = hashlib.sha256(material.encode("utf-8")).hexdigest()
+            enqueue_fetch(
+                store_id, product.external_product_id,
+                event_idempotency_key=event_key,
+            )
             queued += 1
         except Exception as exc:
             errors.append(
@@ -53,7 +62,10 @@ def dispatch_discovered_products(
     if len(products) == limit:
         next_cursor = str(int(cursor or 0) + len(products))
         try:
-            enqueue_next_page(store_id, cursor=next_cursor, limit=limit)
+            enqueue_next_page(
+                store_id, cursor=next_cursor, limit=limit,
+                discovery_batch_id=discovery_batch_id,
+            )
         except Exception as exc:
             errors.append(f"enqueue_next_page:{type(exc).__name__}:{exc}")
 
