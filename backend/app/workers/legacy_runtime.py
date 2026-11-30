@@ -127,6 +127,7 @@ def handle_legacy_discovery(payload: Mapping[str, Any], *, job_id: str | None = 
             store_id, products, cursor=str(cursor) if cursor is not None else None,
             limit=limit, enqueue_fetch=enqueue_offer_fetch,
             enqueue_next_page=enqueue_discovery,
+            discovery_batch_id=str(payload.get("discovery_batch_id") or job_id or "") or None,
         )
         queued = dispatch.fetch_jobs_queued
         next_cursor = dispatch.next_cursor
@@ -211,6 +212,7 @@ def handle_legacy_fetch(payload: Mapping[str, Any], *, job_id: str | None = None
             result = persist_connector_record(
                 session, connector=connector, store_id=store_id,
                 raw_record=dict(record), matcher=notino_runtime._matcher(), job_id=job_id,
+                event_idempotency_key=payload.get("event_idempotency_key"),
             )
             active_extraction_run_id = extraction_run_id
             if active_extraction_run_id is None:
@@ -332,12 +334,22 @@ def _dispatch(stage: str, payload: Mapping[str, Any], *, job_id: str | None = No
             "fetch": notino_runtime.handle_notino_fetch,
             "refresh": notino_runtime.handle_notino_refresh,
         }[stage]
-        return handler(payload, job_id=job_id, attempt_number=attempt_number)
+        kwargs = {}
+        if job_id is not None:
+            kwargs["job_id"] = job_id
+        if attempt_number is not None:
+            kwargs["attempt_number"] = attempt_number
+        return handler(payload, **kwargs)
+    kwargs = {}
+    if job_id is not None:
+        kwargs["job_id"] = job_id
+    if attempt_number is not None:
+        kwargs["attempt_number"] = attempt_number
     if stage == "discover":
-        return handle_legacy_discovery(payload, job_id=job_id, attempt_number=attempt_number)
+        return handle_legacy_discovery(payload, **kwargs)
     if stage == "fetch":
-        return handle_legacy_fetch(payload, job_id=job_id, attempt_number=attempt_number)
-    return handle_legacy_refresh(payload, job_id=job_id, attempt_number=attempt_number)
+        return handle_legacy_fetch(payload, **kwargs)
+    return handle_legacy_refresh(payload, **kwargs)
 
 
 def register_catalog_handlers() -> None:

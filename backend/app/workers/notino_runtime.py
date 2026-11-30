@@ -139,6 +139,7 @@ def handle_notino_discovery(payload: Mapping[str, Any], *, job_id: str | None = 
             store_id, products, cursor=str(cursor) if cursor is not None else None,
             limit=limit, enqueue_fetch=enqueue_offer_fetch,
             enqueue_next_page=enqueue_discovery,
+            discovery_batch_id=str(payload.get("discovery_batch_id") or job_id or "") or None,
         )
         queued = dispatch.fetch_jobs_queued
         next_cursor = dispatch.next_cursor
@@ -245,6 +246,7 @@ def handle_notino_fetch(payload: Mapping[str, Any], *, job_id: str | None = None
                 raw_record=dict(raw_record),
                 matcher=_matcher(),
                 job_id=job_id,
+                event_idempotency_key=payload.get("event_idempotency_key"),
             )
             active_extraction_run_id = extraction_run_id
             if active_extraction_run_id is None:
@@ -366,8 +368,17 @@ def handle_notino_refresh(payload: Mapping[str, Any], *, job_id: str | None = No
         raise
 
 
+def _handler_kwargs(job_id: str | None, attempt_number: int | None) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {}
+    if job_id is not None:
+        kwargs["job_id"] = job_id
+    if attempt_number is not None:
+        kwargs["attempt_number"] = attempt_number
+    return kwargs
+
+
 def register_notino_handlers() -> None:
     """Register the validated Notino discovery, fetch and refresh stages."""
-    register_handler("discover", lambda payload, *, job_id=None, attempt_number=None: handle_notino_discovery(payload, job_id=job_id, attempt_number=attempt_number))
-    register_handler("fetch", lambda payload, *, job_id=None, attempt_number=None: handle_notino_fetch(payload, job_id=job_id, attempt_number=attempt_number))
-    register_handler("refresh", lambda payload, *, job_id=None, attempt_number=None: handle_notino_refresh(payload, job_id=job_id, attempt_number=attempt_number))
+    register_handler("discover", lambda payload, *, job_id=None, attempt_number=None: handle_notino_discovery(payload, **_handler_kwargs(job_id, attempt_number)))
+    register_handler("fetch", lambda payload, *, job_id=None, attempt_number=None: handle_notino_fetch(payload, **_handler_kwargs(job_id, attempt_number)))
+    register_handler("refresh", lambda payload, *, job_id=None, attempt_number=None: handle_notino_refresh(payload, **_handler_kwargs(job_id, attempt_number)))

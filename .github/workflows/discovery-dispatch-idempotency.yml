@@ -1,0 +1,103 @@
+name: Discovery dispatch replay idempotency
+
+on:
+  push:
+    branches: [phase2-discovery-dispatch-idempotency-20261130]
+    paths:
+      - ".github/workflows/discovery-dispatch-idempotency.yml"
+      - "backend/app/discovery/**"
+      - "backend/alembic/**"
+      - "backend/app/offers/ingestion.py"
+      - "backend/app/offers/persistence.py"
+      - "backend/app/workers/queueing.py"
+      - "backend/app/workers/sqlite_queue.py"
+      - "backend/app/workers/legacy_runtime.py"
+      - "backend/app/workers/notino_runtime.py"
+      - "backend/tests/test_discovery_dispatch.py"
+      - "backend/tests/test_discovery_event_identity.py"
+      - "backend/tests/test_sqlite_ingestion_queue.py"
+      - "backend/tests/test_postgres_queue_event_idempotency.py"
+      - "backend/tests/test_lease_heartbeat.py"
+      - "backend/app/workers/postgres_queue.py"
+      - "backend/app/workers/postgres_worker.py"
+      - "backend/app/workers/lease_heartbeat.py"
+      - "backend/app/workers/sqlite_worker.py"
+      - "backend/tests/test_canonical_matching.py"
+      - "backend/tests/test_legacy_worker_runtime.py"
+      - "backend/tests/test_notino_worker_runtime.py"
+  pull_request:
+    branches: [phase2-ingestion-run-attempt-metadata-20261130]
+    paths:
+      - ".github/workflows/discovery-dispatch-idempotency.yml"
+      - "backend/app/discovery/**"
+      - "backend/app/offers/ingestion.py"
+      - "backend/app/offers/persistence.py"
+      - "backend/app/workers/queueing.py"
+      - "backend/app/workers/sqlite_queue.py"
+      - "backend/app/workers/legacy_runtime.py"
+      - "backend/app/workers/notino_runtime.py"
+      - "backend/tests/test_discovery_dispatch.py"
+      - "backend/tests/test_discovery_event_identity.py"
+      - "backend/tests/test_sqlite_ingestion_queue.py"
+      - "backend/tests/test_postgres_queue_event_idempotency.py"
+      - "backend/tests/test_lease_heartbeat.py"
+      - "backend/app/workers/postgres_queue.py"
+      - "backend/app/workers/postgres_worker.py"
+      - "backend/app/workers/lease_heartbeat.py"
+      - "backend/app/workers/sqlite_worker.py"
+      - "backend/tests/test_canonical_matching.py"
+      - "backend/tests/test_legacy_worker_runtime.py"
+      - "backend/tests/test_notino_worker_runtime.py"
+
+permissions:
+  contents: read
+
+jobs:
+  discovery-dispatch-idempotency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: phase2
+          POSTGRES_PASSWORD: phase2_ci_only
+          POSTGRES_DB: phase2_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U phase2 -d phase2_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PYTHONPATH: ${{ github.workspace }}/backend:${{ github.workspace }}
+      SCENTHUNTER_CATALOG_DATABASE_URL: postgresql+psycopg://phase2:phase2_ci_only@127.0.0.1:5432/phase2_test
+      SCENTHUNTER_TEST_POSTGRES_URL: postgresql+psycopg://phase2:phase2_ci_only@127.0.0.1:5432/phase2_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt pytest
+      - name: Upgrade disposable PostgreSQL schema to Alembic head
+        working-directory: backend
+        run: alembic upgrade head
+      - name: Compile discovery and ingestion code
+        working-directory: backend
+        run: python -m compileall -q app/discovery app/offers/ingestion.py app/offers/persistence.py app/workers/queueing.py app/workers/sqlite_queue.py app/workers/postgres_queue.py app/workers/postgres_worker.py app/workers/sqlite_worker.py app/workers/lease_heartbeat.py app/workers/legacy_runtime.py app/workers/notino_runtime.py
+      - name: Verify discovery retry identity and page propagation
+        working-directory: backend
+        run: pytest -q tests/test_discovery_dispatch.py tests/test_discovery_event_identity.py tests/test_canonical_matching.py
+      - name: Verify SQLite queue compatibility and dispatch identity
+        working-directory: backend
+        run: pytest -q tests/test_sqlite_ingestion_queue.py tests/test_legacy_worker_runtime.py tests/test_notino_worker_runtime.py
+      - name: Verify PostgreSQL completed-event, concurrency and heartbeat ownership
+        working-directory: backend
+        run: pytest -q tests/test_postgres_queue_event_idempotency.py
+      - name: Verify worker lease heartbeat lifecycle
+        working-directory: backend
+        run: pytest -q tests/test_lease_heartbeat.py

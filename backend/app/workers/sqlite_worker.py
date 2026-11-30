@@ -15,10 +15,11 @@ from app.db import make_session_factory
 from app.models import Offer, Store
 from app.workers import tasks as _registered_tasks  # registers the validated Notino handlers
 from app.workers.runtime import get_handler
+from app.workers.lease_heartbeat import LeaseHeartbeat
 from app.workers.queueing import enqueue_offer_refresh
 from app.connectors.legacy_scrapers import STORE_SLUGS
 from app.workers.sqlite_queue import (
-    claim_next, enqueue_daily_once, ensure_schema, fail_or_retry, finish, recover_stale,
+    claim_next, enqueue_daily_once, ensure_schema, fail_or_retry, finish, heartbeat, recover_stale,
 )
 
 logging.basicConfig(level=os.environ.get("SCENTHUNTER_WORKER_LOG_LEVEL", "INFO"))
@@ -144,11 +145,15 @@ def main() -> None:
                 raise RuntimeError(f"no registered handler for stage={job['stage']}")
             log.info("Claimed ingestion job=%s stage=%s attempt=%s",
                      job["id"], job["stage"], job["attempts"])
-            result = handler(
-                job["payload"], job_id=str(job["id"]),
-                attempt_number=int(job["attempts"]),
-            )
-            finish(job["id"])
+            with LeaseHeartbeat(heartbeat, str(job["id"]), worker_id, log):
+                result = handler(
+                    job["payload"], job_id=str(job["id"]),
+                    attempt_number=int(job["attempts"]),
+                )
+            if not finish(job["id"], worker_id=worker_id):
+                log.error("SQLite job lease lost before completion job=%s worker=%s",
+                          job["id"], worker_id)
+                continue
             log.info("Completed ingestion job=%s stage=%s result=%s",
                      job["id"], job["stage"], result)
         except Exception as exc:
@@ -157,6 +162,7 @@ def main() -> None:
                     job["id"], int(job["attempts"]),
                     f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}",
                     retryable=not isinstance(exc, (ValueError, TypeError, LookupError)),
+                    worker_id=worker_id,
                 )
                 log.exception("Ingestion job=%s stage=%s status=%s",
                               job["id"], job["stage"], status)

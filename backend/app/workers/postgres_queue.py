@@ -25,7 +25,8 @@ _jobs = Table(
     Column("attempts", Integer, nullable=False), Column("max_attempts", Integer, nullable=False),
     Column("available_at", DateTime(timezone=True), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
-    Column("started_at", DateTime(timezone=True)), Column("finished_at", DateTime(timezone=True)),
+    Column("started_at", DateTime(timezone=True)), Column("heartbeat_at", DateTime(timezone=True)),
+    Column("finished_at", DateTime(timezone=True)),
     Column("worker_id", String(200)), Column("last_error", Text),
 )
 _schedule = Table(
@@ -88,8 +89,26 @@ def enqueue(stage: str, payload: Mapping[str, Any]) -> str:
     _require_postgresql()
     value, dedupe = _serialize(payload)
     engine = make_engine()
+    event_scoped = bool(value.get("event_idempotency_key"))
+    existing_statuses = ("queued", "running", "completed") if event_scoped else ("queued", "running")
     try:
         with engine.begin() as conn:
+            if event_scoped:
+                # Serialize same-event enqueue attempts, including the narrow
+                # race where the first job completes before the second insert.
+                lock_key = int(dedupe[:16], 16)
+                if lock_key >= 2**63:
+                    lock_key -= 2**64
+                conn.execute(
+                    text("SELECT pg_advisory_xact_lock(:lock_key)"),
+                    {"lock_key": lock_key},
+                )
+                existing = conn.execute(select(_jobs.c.id).where(
+                    _jobs.c.stage == stage, _jobs.c.dedupe_key == dedupe,
+                    _jobs.c.status.in_(existing_statuses),
+                ).order_by(_jobs.c.created_at).limit(1)).scalar_one_or_none()
+                if existing is not None:
+                    return str(existing)
             inserted = conn.execute(
                 pg_insert(_jobs).values(
                     id=uuid.uuid4(), stage=stage, payload=value, dedupe_key=dedupe,
@@ -104,7 +123,7 @@ def enqueue(stage: str, payload: Mapping[str, Any]) -> str:
                 return str(inserted)
             existing = conn.execute(select(_jobs.c.id).where(
                 _jobs.c.stage == stage, _jobs.c.dedupe_key == dedupe,
-                _jobs.c.status.in_(("queued", "running")),
+                _jobs.c.status.in_(existing_statuses),
             ).order_by(_jobs.c.created_at).limit(1)).scalar_one_or_none()
             if existing is None:
                 raise RuntimeError("queue deduplication conflict could not be resolved")
@@ -179,26 +198,48 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
             now = _now()
             conn.execute(_jobs.update().where(_jobs.c.id == row["id"]).values(
                 status="running", attempts=_jobs.c.attempts + 1,
-                started_at=now, finished_at=None, worker_id=worker_id, last_error=None,
+                started_at=now, heartbeat_at=now, finished_at=None, worker_id=worker_id, last_error=None,
             ))
             result = dict(row)
             result.update(status="running", attempts=int(row["attempts"]) + 1,
-                          started_at=now, worker_id=worker_id)
+                          started_at=now, heartbeat_at=now, worker_id=worker_id)
             return result
     finally:
         engine.dispose()
 
 
-def finish(job_id: str) -> None:
+def heartbeat(job_id: str, worker_id: str) -> bool:
+    """Extend a running job lease only while this worker still owns it."""
     _require_postgresql()
     engine = make_engine()
     try:
         with engine.begin() as conn:
             result = conn.execute(_jobs.update().where(
-                _jobs.c.id == uuid.UUID(str(job_id)), _jobs.c.status == "running"
-            ).values(status="completed", finished_at=_now(), worker_id=None))
-            if result.rowcount != 1:
+                _jobs.c.id == uuid.UUID(str(job_id)),
+                _jobs.c.status == "running",
+                _jobs.c.worker_id == worker_id,
+            ).values(heartbeat_at=_now()))
+            return result.rowcount == 1
+    finally:
+        engine.dispose()
+
+
+def finish(job_id: str, *, worker_id: str | None = None) -> bool:
+    _require_postgresql()
+    engine = make_engine()
+    try:
+        with engine.begin() as conn:
+            conditions = [
+                _jobs.c.id == uuid.UUID(str(job_id)),
+                _jobs.c.status == "running",
+            ]
+            if worker_id is not None:
+                conditions.append(_jobs.c.worker_id == worker_id)
+            result = conn.execute(_jobs.update().where(*conditions).values(
+                status="completed", finished_at=_now(), heartbeat_at=None, worker_id=None))
+            if result.rowcount != 1 and worker_id is None:
                 raise RuntimeError("job is not currently running")
+            return result.rowcount == 1
     finally:
         engine.dispose()
 
@@ -206,6 +247,7 @@ def finish(job_id: str) -> None:
 def fail_or_retry(
     job_id: str, attempts: int, error: str, *, retryable: bool = True,
     retry_after_seconds: int | None = None, cooldown_store_id: str | None = None,
+    worker_id: str | None = None,
 ) -> str:
     _require_postgresql()
     terminal = not retryable or attempts >= MAX_ATTEMPTS
@@ -221,12 +263,19 @@ def fail_or_retry(
     engine = make_engine()
     try:
         with engine.begin() as conn:
-            result = conn.execute(_jobs.update().where(
-                _jobs.c.id == uuid.UUID(str(job_id)), _jobs.c.status == "running"
-            ).values(status=status, available_at=available,
-                     finished_at=now if terminal else None, worker_id=None,
-                     last_error=str(error)[:4000]))
+            conditions = [
+                _jobs.c.id == uuid.UUID(str(job_id)),
+                _jobs.c.status == "running",
+            ]
+            if worker_id is not None:
+                conditions.append(_jobs.c.worker_id == worker_id)
+            result = conn.execute(_jobs.update().where(*conditions).values(
+                status=status, available_at=available,
+                finished_at=now if terminal else None, heartbeat_at=None, worker_id=None,
+                last_error=str(error)[:4000]))
             if result.rowcount != 1:
+                if worker_id is not None:
+                    return "lease_lost"
                 raise RuntimeError("job is not currently running")
             # A retailer-wide Retry-After applies to its sibling discovery/fetch
             # jobs too. Keep the cooldown scoped to the same store ID.
@@ -255,9 +304,9 @@ def recover_stale() -> int:
                 SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'queued' END,
                     available_at = :now,
                     finished_at = CASE WHEN attempts >= max_attempts THEN :now ELSE NULL END,
-                    worker_id = NULL,
+                    worker_id = NULL, heartbeat_at = NULL,
                     last_error = 'worker heartbeat expired; job returned to queue'
-                WHERE status = 'running' AND started_at < :cutoff
+                WHERE status = 'running' AND heartbeat_at < :cutoff
             """), {"now": now, "cutoff": cutoff})
             return int(result.rowcount or 0)
     finally:

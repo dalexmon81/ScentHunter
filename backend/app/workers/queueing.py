@@ -41,16 +41,28 @@ def _enqueue(stage: str, payload: Mapping[str, Any]):
     return celery_app.send_task(TASKS[stage], kwargs={"payload": safe_payload})
 
 
-def enqueue_discovery(store_id: UUID | str, *, cursor: str | None = None, limit: int = 100):
+def enqueue_discovery(
+    store_id: UUID | str, *, cursor: str | None = None, limit: int = 100,
+    discovery_batch_id: str | None = None,
+):
     if limit < 1 or limit > 1000:
         raise ValueError("limit must be between 1 and 1000")
-    return _enqueue("discover", {"store_id": str(store_id), "cursor": cursor, "limit": limit})
+    payload = {"store_id": str(store_id), "cursor": cursor, "limit": limit}
+    if discovery_batch_id:
+        payload["discovery_batch_id"] = str(discovery_batch_id)
+    return _enqueue("discover", payload)
 
 
-def enqueue_offer_fetch(store_id: UUID | str, external_product_id: str):
+def enqueue_offer_fetch(
+    store_id: UUID | str, external_product_id: str, *,
+    event_idempotency_key: str | None = None,
+):
     if not str(external_product_id).strip():
         raise ValueError("external_product_id is required")
-    return _enqueue("fetch", {"store_id": str(store_id), "external_product_id": str(external_product_id)})
+    payload = {"store_id": str(store_id), "external_product_id": str(external_product_id)}
+    if event_idempotency_key:
+        payload["event_idempotency_key"] = str(event_idempotency_key)
+    return _enqueue("fetch", payload)
 
 
 def enqueue_offer_refresh(store_id: UUID | str, external_product_id: str):
