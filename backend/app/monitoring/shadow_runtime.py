@@ -214,7 +214,7 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
                 "brand": brand,
                 "name": name,
                 "concentration": concentration,
-                "size_ml": normalized_size,
+                "size_ml": size,
                 "format": product_format,
                 "offers": [],
             })
