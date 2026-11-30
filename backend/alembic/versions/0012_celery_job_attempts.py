@@ -15,7 +15,7 @@ def upgrade() -> None:
     op.create_table(
         "celery_job_attempts",
         sa.Column("job_id", sa.String(length=255), primary_key=True, nullable=False),
-        sa.Column("last_attempt", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("last_attempt", sa.Integer(), nullable=False),
         sa.CheckConstraint("last_attempt > 0", name="positive_last_attempt"),
     )
 
