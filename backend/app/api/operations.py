@@ -1,7 +1,7 @@
 """Authenticated read-only operations summary for the catalog runtime."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Header
 from sqlalchemy import func, select, text
@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.api.catalog_resources import APPROVED_STORE_SLUGS, _session_engine
 from app.api.phase0_baseline import _authorize
-from app.models import Brand, Fragrance, IngestionRun, ProductVariant, Store
+from app.models import Brand, Fragrance, IngestionRun, Offer, ProductVariant, Store
+from app.monitoring.operations_metrics import build_operations_alerts
 
 router = APIRouter()
 
@@ -66,6 +67,18 @@ def operations_summary(authorization: str = Header(default="")):
                 "publishable_offers": publishable_by_store.get(store.slug, 0),
             })
 
+        oldest_queued_at = session.scalar(text(
+            "SELECT MIN(created_at) FROM ingestion_queue_jobs WHERE status = :status"
+        ), {"status": "queued"})
+        oldest_running_at = session.scalar(text(
+            "SELECT MIN(started_at) FROM ingestion_queue_jobs WHERE status = :status"
+        ), {"status": "running"})
+        stale_active_offers = session.scalar(
+            select(func.count()).select_from(Offer).where(
+                Offer.status == "active", Offer.captured_at < now - timedelta(hours=24)
+            )
+        ) or 0
+
         queue = [
             {"stage": stage, "status": status, "count": int(count)}
             for stage, status, count in session.execute(text(
@@ -73,6 +86,19 @@ def operations_summary(authorization: str = Header(default="")):
                 "GROUP BY stage, status ORDER BY stage, status"
             )).all()
         ]
+
+        alerts = build_operations_alerts(
+            stores=store_health,
+            oldest_queued_at=oldest_queued_at,
+            oldest_running_at=oldest_running_at,
+            now=now,
+        )
+
+        def age_seconds(value):
+            if value is None:
+                return None
+            timestamp = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+            return max(0, int((now - timestamp).total_seconds()))
 
         return {
             "report": "operations-summary",
@@ -86,6 +112,15 @@ def operations_summary(authorization: str = Header(default="")):
             },
             "queue": queue,
             "stores": store_health,
+            "metrics": {
+                "active_offers_older_than_24h": int(stale_active_offers),
+                "oldest_queued_job_age_seconds": age_seconds(oldest_queued_at),
+                "oldest_running_job_age_seconds": age_seconds(oldest_running_at),
+                "connector_sync_stale_threshold_hours": 26,
+                "queue_wait_warning_threshold_minutes": 30,
+                "queue_running_warning_threshold_minutes": 15,
+            },
+            "alerts": alerts,
             "totals": {
                 "approved_stores": len(APPROVED_STORE_SLUGS),
                 "stores_present": len(stores),
