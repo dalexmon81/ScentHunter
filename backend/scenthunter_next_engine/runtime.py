@@ -167,6 +167,67 @@ def mount_next_engine(app: FastAPI) -> bool:
             "note": "Diagnostic only; normal /search behavior is unchanged.",
         }
 
+    def shadow_compare_search(q: str, limit: int = 20) -> dict[str, Any]:
+        """Compare live persisted legacy and PostgreSQL search results in memory."""
+        query = str(q or "").strip()
+        if not query:
+            raise HTTPException(status_code=422, detail="q must be non-empty")
+        if len(query) > 120:
+            raise HTTPException(status_code=422, detail="q must be at most 120 characters")
+        try:
+            import catalog_engine
+            import main as legacy_main
+            from app.api.catalog_search import catalog_search as postgres_search
+            from app.monitoring.shadow_capture import capture_search_comparison
+
+            legacy_impl = getattr(catalog_engine, "_search_local_impl", None)
+            legacy_matcher = getattr(legacy_main, "_resolve_offer_identity", None)
+            if not callable(legacy_impl) or not callable(legacy_matcher):
+                raise RuntimeError("legacy_search_or_matcher_unavailable")
+
+            def read_legacy(search_query: str, bounded_limit: int):
+                return legacy_impl(search_query, per_store=bounded_limit) or []
+
+            def match_legacy(row: Mapping[str, Any], search_query: str):
+                return legacy_matcher(dict(row), search_query)
+
+            result = capture_search_comparison(
+                query,
+                legacy_search=read_legacy,
+                legacy_match=match_legacy,
+                catalog_search=postgres_search,
+                limit=max(1, min(int(limit), 50)),
+            )
+            return {
+                **result,
+                "database_mutated": False,
+                "catalog_modified": False,
+                "retailer_requests": 0,
+                "scraping_started": False,
+                "workers_started": False,
+            }
+        except HTTPException:
+            raise
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="shadow_comparison_input_error") from exc
+        except Exception as exc:
+            print(
+                f"NEXT_ENGINE_SHADOW_COMPARE_ERROR: {type(exc).__name__}",
+                flush=True,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail="shadow_comparison_unavailable",
+            ) from exc
+
+    app.add_api_route(
+        "/next-engine/search-shadow-compare",
+        shadow_compare_search,
+        methods=["GET"],
+        tags=["next-engine-preview"],
+        name="next_engine_read_only_search_shadow_compare",
+    )
+
     app.add_api_route(
         "/next-engine/preview",
         preview_offers,
@@ -183,7 +244,7 @@ def mount_next_engine(app: FastAPI) -> bool:
     )
     print(
         "NEXT_ENGINE_PREVIEW_MOUNTED: POST /next-engine/preview; "
-        "GET /next-engine/search-shadow",
+        "GET /next-engine/search-shadow; GET /next-engine/search-shadow-compare",
         flush=True,
     )
     return any(
