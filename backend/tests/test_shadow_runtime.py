@@ -21,7 +21,7 @@ def catalog_payload():
             "canonical_name": "Sauvage",
             "canonical_product_id": "fragrance-1",
             "concentration_group_key": "eau de parfum|0|0|0|0",
-            "formats": [{"size_ml": 100, "variant_id": "variant-100"}],
+            "formats": [{"size_ml": 100, "variant_id": "variant-100", "variant_ids": ["variant-100"]}],
             "variant_ids": ["variant-100"],
             "offers": [{
                 "store": "Deloox BE",
@@ -131,6 +131,23 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
             "offer.variant_id is not declared by product result",
         )
 
+    def test_postgres_adapter_rejects_offer_size_that_belongs_to_another_variant(self):
+        payload = catalog_payload()
+        payload["results"][0]["variant_ids"].append("variant-50")
+        payload["results"][0]["formats"].append({
+            "size_ml": 50,
+            "variant_id": "variant-50",
+            "variant_ids": ["variant-50"],
+        })
+        payload["results"][0]["offers"][0]["variant_id"] = "variant-50"
+        # The offer claims 100 ml, but this exact variant is declared as 50 ml.
+        adapted = adapt_postgres_catalog_result(payload)
+        self.assertEqual(adapted["results"], [])
+        self.assertEqual(
+            adapted["uncomparable"][0]["reason"],
+            "offer.size_ml conflicts with declared variant size",
+        )
+
     def test_postgres_adapter_rejects_offer_size_conflicting_with_declared_variant(self):
         payload = catalog_payload()
         payload["results"][0]["offers"][0]["size_ml"] = 50
@@ -154,6 +171,7 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
     def test_postgres_adapter_accepts_declared_same_size_variant_not_listed_as_format_representative(self):
         payload = catalog_payload()
         payload["results"][0]["variant_ids"].append("variant-100b")
+        payload["results"][0]["formats"][0]["variant_ids"].append("variant-100b")
         alternate = dict(payload["results"][0]["offers"][0])
         alternate["variant_id"] = "variant-100b"
         alternate["url"] = "https://www.deloox.be/p/sauvage-alt"
