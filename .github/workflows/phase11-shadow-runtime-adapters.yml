@@ -38,5 +38,5 @@ jobs:
         run: python -m compileall -q backend/app/monitoring/shadow_runtime.py backend/app/monitoring/shadow_capture.py backend/app/monitoring/shadow_compare.py backend/app/search/catalog.py backend/scenthunter_next_engine/runtime.py
       - name: Run adapter tests
         env:
-          PYTHONPATH: backend
+          PYTHONPATH: backend:.
         run: pytest -q backend/tests/test_shadow_runtime.py backend/tests/test_shadow_compare.py tests/test_next_engine_runtime_preview.py
