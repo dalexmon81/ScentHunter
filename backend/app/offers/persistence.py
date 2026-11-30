@@ -20,6 +20,41 @@ _CURRENCY = re.compile(r"^[A-Z]{3}$")
 _ALLOWED_AVAILABILITY = {"in_stock", "out_of_stock"}
 
 
+def _append_price_history(
+    session: Session, *, offer_id: UUID, price: Decimal, currency: str,
+    availability: str | None, captured_at: datetime, job_id: str | None,
+) -> None:
+    """Append every distinct observation; suppress only a replay of the same job/offer."""
+    idempotency_key = f"{job_id}:offer:{offer_id}" if job_id else None
+    values = {
+        "offer_id": offer_id, "price": price, "currency": currency,
+        "availability": availability, "captured_at": captured_at,
+        "idempotency_key": idempotency_key,
+    }
+    if idempotency_key is None:
+        session.add(PriceHistory(**values))
+        return
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as dialect_insert
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert as dialect_insert
+    else:
+        dialect_insert = None
+    if dialect_insert is not None:
+        session.execute(
+            dialect_insert(PriceHistory).values(**values).on_conflict_do_nothing(
+                index_elements=["idempotency_key"]
+            )
+        )
+        return
+    existing = session.scalar(select(PriceHistory.id).where(
+        PriceHistory.idempotency_key == idempotency_key
+    ).limit(1))
+    if existing is None:
+        session.add(PriceHistory(**values))
+
+
 class PromotionRejected(ValueError):
     """A staged retailer row failed the publication contract."""
 
@@ -219,7 +254,7 @@ def record_legacy_match(
 
 def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
                   currency: str, url: str, availability: str, source: str,
-                  confidence: Decimal | None = None) -> UUID:
+                  confidence: Decimal | None = None, job_id: str | None = None) -> UUID:
     """Idempotently create/update one store offer and append price history."""
     row = session.get(IngestionRaw, ingestion_raw_id)
     if row is None:
@@ -316,9 +351,10 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         )
         session.add(offer)
         session.flush()
-        session.add(PriceHistory(offer_id=offer.id, price=price,
-                                 currency=currency, availability=availability,
-                                 captured_at=captured_at))
+        _append_price_history(
+            session, offer_id=offer.id, price=price, currency=currency,
+            availability=availability, captured_at=captured_at, job_id=job_id,
+        )
         offer_id = offer.id
     else:
         existing.ingestion_raw_id = row.id
@@ -337,11 +373,10 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         # Keep one current Offer row per store/product, but preserve every
         # successful refresh observation in price history. Identical prices at
         # different capture times are still useful evidence of price stability.
-        session.add(PriceHistory(
-            offer_id=existing.id, price=price,
-            currency=currency, availability=availability,
-            captured_at=captured_at,
-        ))
+        _append_price_history(
+            session, offer_id=existing.id, price=price, currency=currency,
+            availability=availability, captured_at=captured_at, job_id=job_id,
+        )
         offer_id = existing.id
         session.flush()
 
