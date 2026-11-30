@@ -1,0 +1,303 @@
+"""Adapters that convert existing search-engine outputs to the Phase 11 contract.
+
+This module is deliberately side-effect free: it does not execute a search,
+open a database session, access retailer sites, persist snapshots, or promote
+a rollout. Callers must supply outputs already captured from each engine.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+
+def _decimal(value: Any, field: str, *, allow_none: bool = False):
+    if value is None and allow_none:
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be a finite non-negative number")
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError(f"{field} must be a finite non-negative number") from None
+    if not number.is_finite() or number < 0:
+        raise ValueError(f"{field} must be a finite non-negative number")
+    return str(number)
+
+
+def _required_text(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} is missing; this result cannot be compared safely")
+    return " ".join(value.split())
+
+
+def _optional_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return " ".join(value.split())
+
+
+def _offer(
+    offer: Mapping[str, Any],
+    *,
+    store: str,
+    size_ml: Any,
+    external_product_id: Any = None,
+) -> dict[str, Any]:
+    url = _optional_text(
+        offer.get("product_url") or offer.get("url") or offer.get("productUrl")
+    )
+    external_id = _optional_text(
+        offer.get("external_product_id")
+        or offer.get("retailer_product_id")
+        or offer.get("sku")
+        or external_product_id
+    )
+    price = _decimal(offer.get("price"), "offer.price")
+    currency = _required_text(offer.get("currency"), "offer.currency").upper()
+    availability = _required_text(offer.get("availability"), "offer.availability")
+    shipping = _decimal(
+        offer.get("shipping_cost"),
+        "offer.shipping_cost",
+        allow_none=True,
+    )
+    normalized = {
+        "store": store,
+        "url": url,
+        "external_product_id": external_id,
+        "price": price,
+        "currency": currency,
+        "availability": availability,
+        "shipping_cost": shipping,
+        "size_ml": _decimal(size_ml, "offer.size_ml", allow_none=True),
+    }
+    if not normalized["url"] and not normalized["external_product_id"]:
+        raise ValueError("offer needs a URL or retailer external product ID")
+    return normalized
+
+
+def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Expand the PostgreSQL public-search response into comparable variant rows.
+
+    PostgreSQL groups public results by fragrance/concentration/packaging and
+    places sellable sizes in formats[]. Offers already carry variant_id and
+    size_ml. We only compare variants with an actual offer. No concentration
+    or format is fabricated; missing product identity fails closed.
+    """
+    if not isinstance(payload, Mapping):
+        raise TypeError("PostgreSQL search payload must be a mapping")
+    results = payload.get("results")
+    if not isinstance(results, Sequence) or isinstance(results, (str, bytes)):
+        raise ValueError("PostgreSQL search payload results must be a sequence")
+
+    grouped: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for index, item in enumerate(results):
+        if not isinstance(item, Mapping):
+            raise ValueError(f"PostgreSQL result {index} must be an object")
+        brand = _required_text(item.get("brand"), f"results[{index}].brand")
+        name = _required_text(item.get("name"), f"results[{index}].name")
+        group_key = _required_text(
+            item.get("concentration_group_key"),
+            f"results[{index}].concentration_group_key",
+        )
+        offers = item.get("offers", [])
+        if not isinstance(offers, Sequence) or isinstance(offers, (str, bytes)):
+            raise ValueError(f"results[{index}].offers must be a sequence")
+        for offer_index, raw_offer in enumerate(offers):
+            if not isinstance(raw_offer, Mapping):
+                raise ValueError(f"results[{index}].offers[{offer_index}] must be an object")
+            size = raw_offer.get("size_ml")
+            variant_id = _required_text(
+                str(raw_offer.get("variant_id") or ""),
+                f"results[{index}].offers[{offer_index}].variant_id",
+            )
+            if size is None:
+                raise ValueError("PostgreSQL offer has no explicit size_ml")
+            product_key = (brand, name, group_key, variant_id)
+            product = grouped.setdefault(product_key, {
+                "brand": brand,
+                "name": name,
+                "concentration": group_key,
+                "size_ml": size,
+                "format": "standard",
+                "offers": [],
+            })
+            product["offers"].append(_offer(
+                raw_offer,
+                store=_required_text(raw_offer.get("store"), "offer.store"),
+                size_ml=size,
+            ))
+    return {"results": list(grouped.values())}
+
+
+def adapt_legacy_matcher_results(
+    records: Sequence[Mapping[str, Any]],
+    match_results: Sequence[Mapping[str, Any] | None],
+) -> dict[str, Any]:
+    """Adapt raw legacy rows plus ProductMatcher outputs, never guessing misses.
+
+    ProductMatcher returns canonical_name/product_identity/variant_id and the
+    cleaned retailer row may include concentration, size, price and URL.
+    A row without a confident canonical match, explicit concentration, or
+    explicit size is reported as uncomparable instead of assigned a fake key.
+    """
+    if len(records) != len(match_results):
+        raise ValueError("legacy records and match_results must have equal length")
+    results: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
+    uncomparable: list[dict[str, Any]] = []
+
+    for index, (record, match) in enumerate(zip(records, match_results)):
+        if not isinstance(record, Mapping):
+            raise TypeError(f"legacy records[{index}] must be an object")
+        if not isinstance(match, Mapping):
+            uncomparable.append({"index": index, "reason": "no_canonical_match"})
+            continue
+
+        # ProductMatcher's legacy output is identity metadata, not proof by
+        # itself. Preserve its exact canonical fields and refuse partial IDs.
+        canonical_name = _optional_text(
+            match.get("canonical_name") or match.get("name")
+        )
+        brand = _optional_text(
+            match.get("canonical_brand")
+            or match.get("brand")
+            or record.get("canonical_brand")
+            or record.get("brand")
+            or record.get("manufacturer")
+        )
+        concentration = _optional_text(
+            match.get("concentration") or record.get("concentration")
+        )
+        size = match.get("size_ml") if match.get("size_ml") is not None else record.get("size_ml")
+        product_identity = _optional_text(
+            match.get("product_identity") or match.get("catalog_id")
+        )
+        variant_id = _optional_text(match.get("variant_id") or record.get("variant_id"))
+
+        missing = [
+            label for label, value in (
+                ("canonical brand", brand),
+                ("canonical name", canonical_name),
+                ("concentration", concentration),
+                ("explicit size", size),
+                ("canonical product identity", product_identity),
+                ("canonical variant identity", variant_id),
+            ) if value is None
+        ]
+        if missing:
+            uncomparable.append({
+                "index": index,
+                "reason": "missing_" + "_".join(missing).replace(" ", "_"),
+            })
+            continue
+
+        store = _optional_text(record.get("store") or record.get("shop"))
+        if not store:
+            uncomparable.append({"index": index, "reason": "missing_store"})
+            continue
+        product_key = (brand, canonical_name, concentration, str(size), variant_id)
+        product = results.setdefault(product_key, {
+            "brand": brand,
+            "name": canonical_name,
+            "concentration": concentration,
+            "size_ml": size,
+            "format": "standard",
+            "offers": [],
+        })
+        try:
+            product["offers"].append(_offer(
+                record,
+                store=store,
+                size_ml=size,
+                external_product_id=record.get("retailer_product_id"),
+            ))
+        except ValueError as exc:
+            uncomparable.append({"index": index, "reason": str(exc)})
+
+    return {
+        "results": list(results.values()),
+        "uncomparable": uncomparable,
+    }
+
+
+def adapt_next_engine_shadow_results(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Adapt the existing Next Engine /next-engine/search-shadow response.
+
+    Groups have canonical product and variant IDs but the current runtime
+    serializer does not expose concentration, size, or shipping. Those fields
+    remain explicitly unavailable, so this adapter reports the matched data as
+    uncomparable until the runtime serializer supplies verified values.
+    """
+    if not isinstance(payload, Mapping):
+        raise TypeError("Next Engine shadow payload must be a mapping")
+    retailers = payload.get("retailers")
+    if not isinstance(retailers, Sequence) or isinstance(retailers, (str, bytes)):
+        raise ValueError("Next Engine shadow payload retailers must be a sequence")
+
+    uncomparable: list[dict[str, Any]] = []
+    products: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
+    for retailer_index, retailer_result in enumerate(retailers):
+        if not isinstance(retailer_result, Mapping):
+            raise ValueError(f"retailers[{retailer_index}] must be an object")
+        retailer = _required_text(
+            retailer_result.get("retailer"),
+            f"retailers[{retailer_index}].retailer",
+        )
+        groups = retailer_result.get("groups", [])
+        if not isinstance(groups, Sequence) or isinstance(groups, (str, bytes)):
+            raise ValueError(f"retailers[{retailer_index}].groups must be a sequence")
+        for group_index, group in enumerate(groups):
+            if not isinstance(group, Mapping):
+                raise ValueError("Next Engine group must be an object")
+            canonical_name = _optional_text(group.get("canonical_name"))
+            canonical_brand = _optional_text(group.get("canonical_brand"))
+            canonical_product_id = _optional_text(group.get("canonical_product_id"))
+            canonical_variant_id = _optional_text(group.get("canonical_variant_id"))
+            if not all((canonical_name, canonical_brand, canonical_product_id, canonical_variant_id)):
+                uncomparable.append({
+                    "retailer": retailer,
+                    "group_index": group_index,
+                    "reason": "missing_canonical_identity",
+                })
+                continue
+            offers = group.get("offers", [])
+            if not isinstance(offers, Sequence) or isinstance(offers, (str, bytes)):
+                raise ValueError("Next Engine group offers must be a sequence")
+            for offer in offers:
+                if not isinstance(offer, Mapping):
+                    raise ValueError("Next Engine offer must be an object")
+                # The current serializer has no concentration/size/shipping,
+                # so it cannot safely produce the Phase 11 comparison identity.
+                if offer.get("size_ml") is None:
+                    uncomparable.append({
+                        "retailer": retailer,
+                        "canonical_product_id": canonical_product_id,
+                        "canonical_variant_id": canonical_variant_id,
+                        "reason": "next_engine_serializer_missing_size_and_concentration",
+                    })
+                    continue
+    return {"results": list(products.values()), "uncomparable": uncomparable}
+
+
+def compare_captured_search_outputs(
+    legacy_snapshot: Mapping[str, Any],
+    catalog_snapshot: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Call the existing Phase 11 comparator with already-captured snapshots."""
+    from app.monitoring.shadow_compare import compare_search_snapshots
+
+    legacy_clean = {"results": legacy_snapshot.get("results", [])}
+    catalog_clean = {"results": catalog_snapshot.get("results", [])}
+    comparison = compare_search_snapshots(legacy_clean, catalog_clean)
+    return {
+        "comparison": comparison,
+        "legacy_uncomparable": list(legacy_snapshot.get("uncomparable", [])),
+        "catalog_uncomparable": list(catalog_snapshot.get("uncomparable", [])),
+        "comparable": (
+            not legacy_clean.get("uncomparable")
+            and not catalog_clean.get("uncomparable")
+        ),
+        "side_effects": False,
+    }
