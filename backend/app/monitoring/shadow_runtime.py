@@ -136,15 +136,16 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
                 "reason": "missing_canonical_product_id",
             })
             continue
-        brand = _required_text(item.get("brand"), f"results[{index}].brand")
-        name = _required_text(
-            item.get("canonical_name") or item.get("name"),
-            f"results[{index}].canonical_name",
-        )
-        group_key = _required_text(
-            item.get("concentration_group_key"),
-            f"results[{index}].concentration_group_key",
-        )
+        brand = _optional_text(item.get("brand"))
+        name = _optional_text(item.get("canonical_name") or item.get("name"))
+        group_key = _optional_text(item.get("concentration_group_key"))
+        if not brand or not name or not group_key:
+            uncomparable.append({
+                "index": index,
+                "canonical_product_id": canonical_product_id,
+                "reason": "missing_canonical_product_fields",
+            })
+            continue
         key_parts = group_key.split("|")
         concentration = _optional_text(item.get("concentration")) or key_parts[0]
         if not concentration or concentration.casefold() == "unspecified":
@@ -161,7 +162,7 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
             # the rest of the search comparison.
             uncomparable.append({
                 "index": index,
-                "canonical_product_id": _optional_text(item.get("canonical_product_id")),
+                "canonical_product_id": canonical_product_id,
                 "reason": "unknown_packaging_flags",
             })
             continue
@@ -174,31 +175,50 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
         product_format = "+".join(active_flags) if active_flags else "standard"
         offers = item.get("offers", [])
         if not isinstance(offers, Sequence) or isinstance(offers, (str, bytes)):
-            raise ValueError(f"results[{index}].offers must be a sequence")
+            uncomparable.append({
+                "index": index,
+                "canonical_product_id": canonical_product_id,
+                "reason": "invalid_offers_collection",
+            })
+            continue
         for offer_index, raw_offer in enumerate(offers):
+            reason = None
             if not isinstance(raw_offer, Mapping):
-                raise ValueError(f"results[{index}].offers[{offer_index}] must be an object")
-            size = raw_offer.get("size_ml")
-            variant_id = _required_text(
-                str(raw_offer.get("variant_id") or ""),
-                f"results[{index}].offers[{offer_index}].variant_id",
-            )
-            if size is None:
-                raise ValueError("PostgreSQL offer has no explicit size_ml")
+                reason = "invalid_offer"
+            else:
+                size = raw_offer.get("size_ml")
+                variant_id = _optional_text(raw_offer.get("variant_id"))
+                try:
+                    normalized_size = _decimal(size, "offer.size_ml")
+                    if Decimal(normalized_size) <= 0:
+                        raise ValueError("offer.size_ml must be greater than zero")
+                    if not variant_id:
+                        raise ValueError("offer.variant_id is missing")
+                    normalized_offer = _offer(
+                        raw_offer,
+                        store=_required_text(raw_offer.get("store"), "offer.store"),
+                        size_ml=normalized_size,
+                    )
+                except ValueError as exc:
+                    reason = str(exc)
+            if reason:
+                uncomparable.append({
+                    "index": index,
+                    "offer_index": offer_index,
+                    "canonical_product_id": canonical_product_id,
+                    "reason": reason,
+                })
+                continue
             product_key = (brand, name, group_key, variant_id)
             product = grouped.setdefault(product_key, {
                 "brand": brand,
                 "name": name,
                 "concentration": concentration,
-                "size_ml": size,
+                "size_ml": normalized_size,
                 "format": product_format,
                 "offers": [],
             })
-            product["offers"].append(_offer(
-                raw_offer,
-                store=_required_text(raw_offer.get("store"), "offer.store"),
-                size_ml=size,
-            ))
+            product["offers"].append(normalized_offer)
     return {"results": list(grouped.values()), "uncomparable": uncomparable}
 
 
