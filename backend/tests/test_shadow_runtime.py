@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import unittest
 
+from app.monitoring.shadow_capture import capture_search_comparison
 from app.monitoring.shadow_runtime import (
     adapt_legacy_matcher_results,
     adapt_next_engine_shadow_results,
@@ -16,6 +17,7 @@ def catalog_payload():
         "results": [{
             "brand": "Dior",
             "name": "Sauvage Eau de Parfum",
+            "canonical_name": "Sauvage",
             "concentration_group_key": "eau de parfum|0|0|0|0",
             "formats": [{"size_ml": 100, "variant_id": "variant-100"}],
             "variant_ids": ["variant-100"],
@@ -41,7 +43,8 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(len(adapted["results"]), 1)
         result = adapted["results"][0]
         self.assertEqual(result["brand"], "Dior")
-        self.assertEqual(result["concentration"], "eau de parfum|0|0|0|0")
+        self.assertEqual(result["concentration"], "eau de parfum")
+        self.assertEqual(result["format"], "standard")
         self.assertEqual(result["size_ml"], 100)
         self.assertEqual(result["offers"][0]["shipping_cost"], "4.95")
         self.assertEqual(result["offers"][0]["url"], "https://www.deloox.be/p/sauvage")
@@ -131,6 +134,68 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
             adapted["uncomparable"][0]["reason"],
             "next_engine_serializer_missing_size_and_concentration",
         )
+
+    def test_live_capture_calls_only_injected_persisted_search_functions(self):
+        calls = []
+        legacy_rows = [{
+            "store": "Deloox BE",
+            "name": "Sauvage Eau de Parfum 100 ml",
+            "brand": "Dior",
+            "size_ml": 100,
+            "price": "79.95",
+            "currency": "EUR",
+            "availability": "in_stock",
+            "url": "https://www.deloox.be/p/sauvage?legacy=1",
+            "shipping_cost": "4.95",
+        }]
+
+        def legacy_search(query, limit):
+            calls.append(("legacy_search", query, limit))
+            return legacy_rows
+
+        def legacy_match(row, query):
+            calls.append(("legacy_match", query))
+            return {
+                "canonical_name": "Sauvage",
+                "canonical_brand": "Dior",
+                "catalog_id": "legacy-product-1",
+                "variant_id": "legacy-variant-100",
+                "size_ml": 100,
+            }
+
+        def postgres_search(query):
+            calls.append(("postgres_search", query))
+            return catalog_payload()
+
+        result = capture_search_comparison(
+            "Dior Sauvage",
+            legacy_search=legacy_search,
+            legacy_match=legacy_match,
+            catalog_search=postgres_search,
+            limit=12,
+        )
+        self.assertEqual(calls, [
+            ("legacy_search", "Dior Sauvage", 12),
+            ("legacy_match", "Dior Sauvage"),
+            ("postgres_search", "Dior Sauvage"),
+        ])
+        self.assertEqual(result["mode"], "read-only-live-shadow-capture")
+        self.assertFalse(result["side_effects"])
+        self.assertFalse(result["snapshot_persisted"])
+        self.assertEqual(result["retailer_requests"], 0)
+        self.assertTrue(result["comparable"])
+        self.assertTrue(result["comparison"]["exact_parity"])
+
+    def test_capture_rejects_invalid_query_before_calling_engines(self):
+        calls = []
+        with self.assertRaisesRegex(ValueError, "query"):
+            capture_search_comparison(
+                "",
+                legacy_search=lambda query, limit: calls.append("legacy") or [],
+                legacy_match=lambda row, query: None,
+                catalog_search=lambda query: calls.append("catalog") or {},
+            )
+        self.assertEqual(calls, [])
 
     def test_comparator_wrapper_uses_existing_offline_comparator(self):
         snapshot = {
