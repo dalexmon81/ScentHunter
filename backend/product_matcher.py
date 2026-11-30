@@ -1271,6 +1271,12 @@ class ProductMatcher:
                     break
 
             if not conflicting_url_variant:
+                if not self._identity_evidence_compatible(
+                    offer, name_variant.get("canonical_name", ""),
+                    name_variant.get("concentration", ""),
+                    name_variant.get("formats_ml") or name_variant.get("sizes_ml") or (),
+                ):
+                    return None
                 return name_variant
         elif len(exact_family_matches) > 1:
             # The registry normalizer intentionally folds punctuation and
@@ -1596,6 +1602,12 @@ class ProductMatcher:
                     url_is_nondiscriminative = True
 
             if url_is_nondiscriminative:
+                if name_variant is not None and not self._identity_evidence_compatible(
+                    offer, name_variant.get("canonical_name", ""),
+                    name_variant.get("concentration", ""),
+                    name_variant.get("formats_ml") or name_variant.get("sizes_ml") or (),
+                ):
+                    return None
                 return name_variant
 
             if name_variant is None or (
@@ -1608,8 +1620,20 @@ class ProductMatcher:
                 url_best_specificity > name_specificity
                 and url_best_score >= 0.72
             ):
+                if url_best is not None and not self._identity_evidence_compatible(
+                    offer, url_best.get("canonical_name", ""),
+                    url_best.get("concentration", ""),
+                    url_best.get("formats_ml") or url_best.get("sizes_ml") or (),
+                ):
+                    return None
                 return url_best
 
+        if name_variant is not None and not self._identity_evidence_compatible(
+            offer, name_variant.get("canonical_name", ""),
+            name_variant.get("concentration", ""),
+            name_variant.get("formats_ml") or name_variant.get("sizes_ml") or (),
+        ):
+            return None
         return name_variant
 
     def _catalog_product_for_family_variant(
@@ -2380,6 +2404,68 @@ class ProductMatcher:
         return ProductMatcher._url_identity_text(str(value or ""))
 
     @staticmethod
+    def _format_identity_flags(value: Any) -> Dict[str, bool]:
+        raw = str(value or "")
+        normalized = catalog_norm(raw)
+        patterns = {
+            "is_tester": (r"\\b(?:tester|testeur|probiergroesse)\\b",),
+            "is_refill": (r"\\b(?:refill|recharge|ricarica|nachfullbar|navulbaar)\\b",),
+            "is_gift_set": (r"\\b(?:gift set|coffret|geschenkset|confezione regalo|cadeauset)\\b",),
+            "is_mini": (r"\\b(?:mini|miniature|minature|miniflasche|miniflesje)\\b",),
+        }
+        flags = {
+            key: any(re.search(pattern, normalized, flags=re.I) for pattern in values)
+            for key, values in patterns.items()
+        }
+        flags["is_multi_pack"] = bool(
+            re.search(r"(?<!\\w)\\d+\\s*[x×]\\s*\\d+(?:[.,]\\d+)?\\s*(?:ml|cl|l)(?!\\w)", raw, flags=re.I)
+        )
+        return flags
+
+    def _identity_evidence_compatible(
+        self,
+        offer: Dict[str, Any],
+        product_name: str,
+        product_concentration: str = "",
+        product_sizes: Sequence[float] = (),
+    ) -> bool:
+        """Reject explicit concentration, sellable-format, or size conflicts."""
+        offer_name = self._offer_name(offer)
+        supplied_concentration = normalize_concentration(
+            first_value(offer, ("concentration",))
+        )
+        title_concentration = normalize_concentration(offer_name)
+        if (
+            supplied_concentration and title_concentration
+            and supplied_concentration != title_concentration
+        ):
+            return False
+        offer_concentration = title_concentration or supplied_concentration
+        canonical_concentration = (
+            normalize_concentration(product_concentration)
+            or normalize_concentration(product_name)
+        )
+        if (
+            offer_concentration and canonical_concentration
+            and offer_concentration != canonical_concentration
+        ):
+            return False
+
+        offer_flags = self._format_identity_flags(offer_name)
+        product_flags = self._format_identity_flags(product_name)
+        if offer_flags != product_flags:
+            return False
+
+        resolved_size = size_ml(offer)
+        if resolved_size is not None and product_sizes:
+            try:
+                if float(resolved_size) not in {float(value) for value in product_sizes}:
+                    return False
+            except (TypeError, ValueError):
+                return False
+        return True
+
+    @staticmethod
     def _product_concentration(product: CatalogProduct) -> str:
         """Resolve a concentration descriptor that is safe to compare with an offer URL.
 
@@ -2799,15 +2885,24 @@ class ProductMatcher:
         """
         gtin = identifier(offer, self.GTIN_KEYS)
         if gtin in self._by_gtin and len(self._by_gtin[gtin]) == 1:
-            return self._by_gtin[gtin][0], "gtin", 1.0
+            product = self._by_gtin[gtin][0]
+            if self._identity_evidence_compatible(offer, product.name, product.concentration, product.formats_ml):
+                return product, "gtin", 1.0
+            return None, "identity_conflict", 0.0
 
         mpn = identifier(offer, self.MPN_KEYS)
         if mpn in self._by_mpn and len(self._by_mpn[mpn]) == 1:
-            return self._by_mpn[mpn][0], "mpn", 0.99
+            product = self._by_mpn[mpn][0]
+            if self._identity_evidence_compatible(offer, product.name, product.concentration, product.formats_ml):
+                return product, "mpn", 0.99
+            return None, "identity_conflict", 0.0
 
         catalog_id = identifier(offer, self.CATALOG_KEYS)
         if catalog_id in self._by_catalog_id:
-            return self._by_catalog_id[catalog_id], "catalog_id", 0.98
+            product = self._by_catalog_id[catalog_id]
+            if self._identity_evidence_compatible(offer, product.name, product.concentration, product.formats_ml):
+                return product, "catalog_id", 0.98
+            return None, "identity_conflict", 0.0
 
         brand = self._offer_brand(offer)
         name = self._offer_name(offer)
@@ -2819,6 +2914,14 @@ class ProductMatcher:
             eligible = list(self._brand_compatible_products(normalized_brand))
         else:
             eligible = list(self.catalog)
+        eligible = [
+            product for product in eligible
+            if self._identity_evidence_compatible(
+                offer, product.name, product.concentration, product.formats_ml
+            )
+        ]
+        if not eligible:
+            return None, "identity_conflict", 0.0
 
         # Generic identity resolution previously scanned a large portion of
         # the entire catalog for every offer when retailer metadata omitted the
