@@ -109,12 +109,20 @@ class SQLiteQueueTests(unittest.TestCase):
     def test_existing_queue_rows_receive_dedupe_key_on_schema_upgrade(self):
         with sqlite_queue.db_connection() as conn:
             conn.execute("DROP INDEX IF EXISTS ix_ingestion_queue_stage_dedupe")
+            conn.execute("DROP INDEX IF EXISTS ix_ingestion_queue_stale")
             conn.execute("ALTER TABLE ingestion_queue_jobs DROP COLUMN dedupe_key")
+            conn.execute("ALTER TABLE ingestion_queue_jobs DROP COLUMN heartbeat_at")
             conn.execute(
                 """INSERT INTO ingestion_queue_jobs
                    (id,stage,payload_json,status,attempts,available_at,created_at)
                    VALUES('legacy-row','fetch','{"external_product_id":"legacy"}',
                           'queued',0,0,0)"""
+            )
+            conn.execute(
+                """INSERT INTO ingestion_queue_jobs
+                   (id,stage,payload_json,status,attempts,available_at,created_at,started_at)
+                   VALUES('legacy-running','fetch','{"external_product_id":"legacy-running"}',
+                          'running',1,0,0,123.5)"""
             )
         sqlite_queue.ensure_schema()
         with sqlite_queue.connect() as conn:
@@ -122,6 +130,11 @@ class SQLiteQueueTests(unittest.TestCase):
                 "SELECT dedupe_key FROM ingestion_queue_jobs WHERE id='legacy-row'"
             ).fetchone()
         self.assertTrue(row["dedupe_key"])
+        with sqlite_queue.connect() as conn:
+            running = conn.execute(
+                "SELECT heartbeat_at FROM ingestion_queue_jobs WHERE id='legacy-running'"
+            ).fetchone()
+        self.assertEqual(running["heartbeat_at"], 123.5)
 
 
     def test_fetch_helper_carries_event_identity_and_discovery_helper_carries_batch(self):
