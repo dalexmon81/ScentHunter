@@ -63,6 +63,88 @@ def test_failed_event_can_be_enqueued_again():
     assert retry != first
 
 
+
+def test_heartbeat_renews_lease_and_only_owner_can_complete():
+    payload = {
+        "store_id": "test-store",
+        "external_product_id": "test-product",
+        "event_idempotency_key": "test-event-heartbeat",
+    }
+    job_id = queue.enqueue("fetch", payload)
+    _mark_running(job_id)
+    engine = queue.make_engine()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                queue._jobs.update()
+                .where(queue._jobs.c.id == uuid.UUID(job_id))
+                .values(
+                    started_at=datetime.now(timezone.utc)
+                    - timedelta(seconds=120),
+                    worker_id="heartbeat-owner",
+                )
+            )
+    finally:
+        engine.dispose()
+
+    assert queue.heartbeat(job_id, "another-worker") is False
+    assert queue.heartbeat(job_id, "heartbeat-owner") is True
+    engine = queue.make_engine()
+    try:
+        with engine.connect() as connection:
+            row = connection.execute(
+                select(
+                    queue._jobs.c.started_at,
+                    queue._jobs.c.worker_id,
+                    queue._jobs.c.status,
+                ).where(queue._jobs.c.id == uuid.UUID(job_id))
+            ).one()
+        assert row.worker_id == "heartbeat-owner"
+        assert row.status == "running"
+        assert row.started_at > datetime.now(timezone.utc) - timedelta(seconds=30)
+    finally:
+        engine.dispose()
+
+    assert queue.finish(job_id, worker_id="another-worker") is False
+    assert queue.finish(job_id, worker_id="heartbeat-owner") is True
+
+
+def test_old_postgres_worker_cannot_fail_job_after_ownership_changes():
+    payload = {
+        "store_id": "test-store",
+        "external_product_id": "test-product",
+        "event_idempotency_key": "test-event-fence",
+    }
+    job_id = queue.enqueue("fetch", payload)
+    _mark_running(job_id)
+    engine = queue.make_engine()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                queue._jobs.update()
+                .where(queue._jobs.c.id == uuid.UUID(job_id))
+                .values(worker_id="current-owner")
+            )
+    finally:
+        engine.dispose()
+
+    assert queue.fail_or_retry(
+        job_id, 1, "stale worker", worker_id="old-owner"
+    ) == "lease_lost"
+    engine = queue.make_engine()
+    try:
+        with engine.connect() as connection:
+            row = connection.execute(
+                select(queue._jobs.c.status, queue._jobs.c.worker_id).where(
+                    queue._jobs.c.id == uuid.UUID(job_id)
+                )
+            ).one()
+        assert row.status == "running"
+        assert row.worker_id == "current-owner"
+    finally:
+        engine.dispose()
+
+
 def test_stale_event_job_recovers_same_id_and_can_be_reclaimed():
     payload = {
         "store_id": "test-store",
