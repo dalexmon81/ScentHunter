@@ -89,10 +89,15 @@ class LegacyVariantIdMap(Base):
 
 class IngestionRaw(Base):
     __tablename__ = "ingestion_raw"
-    __table_args__ = (Index("ix_ingestion_raw_store_status", "store_id", "status"), CheckConstraint("status IN ('pending','unmatched','matched','promoted','rejected')", name="ingestion_raw_status"))
+    __table_args__ = (
+        Index("ix_ingestion_raw_store_status", "store_id", "status"),
+        Index("uq_ingestion_raw_idempotency_key", "idempotency_key", unique=True),
+        CheckConstraint("status IN ('pending','unmatched','matched','promoted','rejected')", name="ingestion_raw_status"),
+    )
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     store_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("stores.id", ondelete="RESTRICT"), nullable=False)
     raw_payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    idempotency_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     external_product_id: Mapped[str | None] = mapped_column(String(240))
     legacy_product_id: Mapped[str | None] = mapped_column(String(80))
     legacy_variant_id: Mapped[str | None] = mapped_column(String(100))
@@ -154,8 +159,13 @@ class PriceHistory(Base):
 
 class MatchAudit(Base):
     __tablename__ = "match_audit"
-    __table_args__ = (CheckConstraint("confidence IS NULL OR (confidence >= 0 AND confidence <= 1)", name="confidence_range"), Index("ix_match_audit_offer_id", "offer_id"))
+    __table_args__ = (
+        CheckConstraint("confidence IS NULL OR (confidence >= 0 AND confidence <= 1)", name="confidence_range"),
+        Index("ix_match_audit_offer_id", "offer_id"),
+        Index("uq_match_audit_ingestion_raw_id", "ingestion_raw_id", unique=True),
+    )
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    ingestion_raw_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("ingestion_raw.id", ondelete="SET NULL"), nullable=True)
     offer_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("offers.id", ondelete="CASCADE"), nullable=False)
     product_variant_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("product_variants.id", ondelete="RESTRICT"))
     method: Mapped[str] = mapped_column(String(60), nullable=False)

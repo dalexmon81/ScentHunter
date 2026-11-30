@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.models import (
-    Base, Brand, BrandAlias, Fragrance, FragranceAlias, Offer, PriceHistory,
+    Base, Brand, BrandAlias, Fragrance, FragranceAlias, MatchAudit, Offer, PriceHistory,
     ProductVariant, ProductVariantAlias, ProductVariantGtin, Store, StoreProduct, IngestionRaw,
 )
 from decimal import Decimal
@@ -178,6 +178,111 @@ class CanonicalMatchingTests(unittest.TestCase):
                 f"fetch-job-2:offer:{first_offer_id}",
             },
         )
+
+    def test_same_raw_event_accepts_identical_match_replay_only(self):
+        raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={"title": "Dior Sauvage 100 ml"},
+            external_product_id="MATCH-REPLAY-1", job_id="match-job-1",
+        )
+        first_status = record_match(
+            self.session, ingestion_raw_id=raw_id,
+            product_variant_id=self.variant.id, method="gtin_exact",
+        )
+        replay_status = record_match(
+            self.session, ingestion_raw_id=raw_id,
+            product_variant_id=self.variant.id, method="gtin_exact",
+        )
+        self.assertEqual(first_status, "matched")
+        self.assertEqual(replay_status, "matched")
+        with self.assertRaisesRegex(ValueError, "conflicting match decision"):
+            record_match(
+                self.session, ingestion_raw_id=raw_id,
+                product_variant_id=None, method="unresolved",
+                reason="different decision",
+            )
+
+    def test_same_fetch_job_reuses_raw_event_and_match_audit(self):
+        def stage_and_promote(job_id, payload):
+            raw_id = stage_raw_offer(
+                self.session, store_id=self.store.id, raw_payload=payload,
+                external_product_id="RAW-EVENT-REPLAY-1", job_id=job_id,
+            )
+            record_match(
+                self.session, ingestion_raw_id=raw_id,
+                product_variant_id=self.variant.id, method="gtin_exact",
+            )
+            offer_id = promote_offer(
+                self.session, ingestion_raw_id=raw_id,
+                price=Decimal("89.90"), currency="EUR",
+                url="https://notino.fr/p/raw-event-replay-1",
+                availability="in_stock", source="fixture", job_id=job_id,
+            )
+            self.session.commit()
+            return raw_id, offer_id
+
+        first_raw_id, first_offer_id = stage_and_promote(
+            "fetch-job-replay-raw-1", {
+                "title": "Dior Sauvage 100 ml",
+                "source_updated_at": "2026-11-24T04:00:00+00:00",
+            }
+        )
+        replay_raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={
+                "title": "Updated payload from same replay",
+                "source_updated_at": "2026-11-24T04:00:00+00:00",
+            },
+            external_product_id="RAW-EVENT-REPLAY-1",
+            job_id="fetch-job-replay-raw-1",
+        )
+        self.assertEqual(replay_raw_id, first_raw_id)
+        replay_offer_id = promote_offer(
+            self.session, ingestion_raw_id=replay_raw_id,
+            price=Decimal("89.90"), currency="EUR",
+            url="https://notino.fr/p/raw-event-replay-1",
+            availability="in_stock", source="fixture",
+            job_id="fetch-job-replay-raw-1",
+        )
+        self.session.commit()
+        self.assertEqual(replay_offer_id, first_offer_id)
+
+        distinct_raw_id, distinct_offer_id = stage_and_promote(
+            "fetch-job-replay-raw-2", {
+                "title": "Dior Sauvage 100 ml",
+                "source_updated_at": "2026-11-24T04:00:00+00:00",
+            }
+        )
+        late_replay_raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={
+                "title": "Dior Sauvage replay after newer observation",
+                "source_updated_at": "2026-11-24T04:00:00+00:00",
+            },
+            external_product_id="RAW-EVENT-REPLAY-1",
+            job_id="fetch-job-replay-raw-1",
+        )
+        late_replay_offer_id = promote_offer(
+            self.session, ingestion_raw_id=late_replay_raw_id,
+            price=Decimal("89.90"), currency="EUR",
+            url="https://notino.fr/p/raw-event-replay-1",
+            availability="in_stock", source="fixture",
+            job_id="fetch-job-replay-raw-1",
+        )
+        self.session.commit()
+        self.assertEqual(late_replay_raw_id, first_raw_id)
+        self.assertEqual(late_replay_offer_id, first_offer_id)
+        self.assertNotEqual(first_raw_id, distinct_raw_id)
+        self.assertEqual(first_offer_id, distinct_offer_id)
+        self.assertEqual(self.session.query(IngestionRaw).filter_by(
+            external_product_id="RAW-EVENT-REPLAY-1"
+        ).count(), 2)
+        self.assertEqual(self.session.query(MatchAudit).filter_by(
+            offer_id=first_offer_id
+        ).count(), 2)
+        self.assertEqual(self.session.query(PriceHistory).filter_by(
+            offer_id=first_offer_id
+        ).count(), 2)
 
     def test_valid_gtin_accepts_standard_spacing_and_hyphen_formatting(self):
         self.variant.gtin = "3348901486392"

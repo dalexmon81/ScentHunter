@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.models import IngestionRaw, Offer, Store, StoreProduct
-from app.offers.persistence import _append_price_history, ensure_store_product_identity
+from app.offers.persistence import _append_price_history, ensure_store_product_identity, stage_raw_offer
 
 
 def refresh_offer_observation(
@@ -92,17 +92,24 @@ def refresh_offer_observation(
         elif store_product.product_variant_id != offer.product_variant_id:
             raise ValueError("retailer product is linked to a different canonical variant")
 
-    raw = IngestionRaw(
-        store_id=offer.store_id,
-        external_product_id=offer.external_product_id,
-        store_product_id=store_product.id if store_product else None,
-        raw_payload=raw_payload,
-        status="promoted",
-        product_variant_id=offer.product_variant_id,
-        match_method="existing_offer_identity_refresh",
-        match_confidence=offer.confidence,
+    raw_id = stage_raw_offer(
+        session, store_id=offer.store_id, raw_payload=raw_payload,
+        external_product_id=offer.external_product_id, job_id=job_id,
     )
-    session.add(raw)
+    raw = session.get(IngestionRaw, raw_id)
+    if raw is None:
+        raise RuntimeError("refresh ingestion event could not be loaded")
+    if (
+        job_id and raw.status == "promoted" and raw.idempotency_key
+        and raw.idempotency_key.startswith(f"{job_id}:ingestion_raw:")
+    ):
+        # A late retry must not roll the current Offer back to an older snapshot.
+        return offer.id
+    raw.store_product_id = store_product.id if store_product else None
+    raw.status = "promoted"
+    raw.product_variant_id = offer.product_variant_id
+    raw.match_method = "existing_offer_identity_refresh"
+    raw.match_confidence = offer.confidence
     session.flush()
 
     offer.ingestion_raw_id = raw.id

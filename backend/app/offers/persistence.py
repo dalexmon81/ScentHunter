@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import hashlib
+import json
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from decimal import Decimal
@@ -148,9 +150,11 @@ def ensure_store_product_identity(
     return product
 
 
-def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
-                    external_product_id: str | None = None) -> UUID:
-    """Persist original retailer payload and link its stable store identity."""
+def stage_raw_offer(
+    session: Session, *, store_id: UUID, raw_payload: dict,
+    external_product_id: str | None = None, job_id: str | None = None,
+) -> UUID:
+    """Persist one retailer event; the same job/event reuses its original row."""
     if not isinstance(raw_payload, dict):
         raise TypeError("raw_payload must be a dict")
     if session.get(Store, store_id) is None:
@@ -158,16 +162,52 @@ def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
     normalized_external_id = (
         str(external_product_id).strip() if external_product_id is not None else ""
     ) or None
+    idempotency_key = None
+    if job_id:
+        identity = normalized_external_id or hashlib.sha256(
+            json.dumps(raw_payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+        ).hexdigest()
+        idempotency_key = f"{job_id}:ingestion_raw:{store_id}:{identity}"
+        existing_id = session.scalar(select(IngestionRaw.id).where(
+            IngestionRaw.idempotency_key == idempotency_key
+        ).limit(1))
+        if existing_id is not None:
+            return existing_id
+
     store_product = ensure_store_product_identity(
         session, store_id=store_id,
         external_product_id=normalized_external_id, raw_payload=raw_payload,
     )
-    row = IngestionRaw(
-        store_id=store_id, raw_payload=raw_payload,
-        external_product_id=normalized_external_id,
-        store_product_id=store_product.id if store_product else None,
-        status="pending",
-    )
+    values = {
+        "id": uuid4(),
+        "store_id": store_id,
+        "raw_payload": raw_payload,
+        "idempotency_key": idempotency_key,
+        "external_product_id": normalized_external_id,
+        "store_product_id": store_product.id if store_product else None,
+        "status": "pending",
+    }
+    if idempotency_key is not None:
+        dialect = session.get_bind().dialect.name
+        if dialect == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert as dialect_insert
+        elif dialect == "sqlite":
+            from sqlalchemy.dialects.sqlite import insert as dialect_insert
+        else:
+            dialect_insert = None
+        if dialect_insert is not None:
+            session.execute(
+                dialect_insert(IngestionRaw).values(**values).on_conflict_do_nothing(
+                    index_elements=["idempotency_key"]
+                )
+            )
+            event_id = session.scalar(select(IngestionRaw.id).where(
+                IngestionRaw.idempotency_key == idempotency_key
+            ).limit(1))
+            if event_id is None:
+                raise RuntimeError("ingestion event conflict could not be resolved")
+            return event_id
+    row = IngestionRaw(**values)
     session.add(row)
     session.flush()
     return row.id
@@ -181,6 +221,16 @@ def record_match(session: Session, *, ingestion_raw_id: UUID,
     row = session.get(IngestionRaw, ingestion_raw_id)
     if row is None:
         raise ValueError("unknown ingestion_raw_id")
+    if row.status == "matched":
+        same_decision = (
+            row.product_variant_id == product_variant_id
+            and row.match_method == method
+            and row.match_confidence == confidence
+            and row.rejection_reason == (reason if product_variant_id is None else None)
+        )
+        if same_decision:
+            return row.status
+        raise ValueError("replayed ingestion event produced a conflicting match decision")
     if row.status not in {"pending", "unmatched"}:
         raise ValueError(f"cannot match row in status {row.status}")
     if not method or not method.strip():
@@ -259,6 +309,26 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
     row = session.get(IngestionRaw, ingestion_raw_id)
     if row is None:
         raise ValueError("unknown ingestion_raw_id")
+    if row.status == "promoted":
+        if job_id and row.idempotency_key and row.idempotency_key.startswith(f"{job_id}:ingestion_raw:"):
+            prior_offer_query = select(Offer.id).where(
+                Offer.store_id == row.store_id
+            )
+            if row.external_product_id:
+                prior_offer_query = prior_offer_query.where(
+                    Offer.external_product_id == row.external_product_id
+                )
+            else:
+                prior_offer_query = prior_offer_query.where(
+                    Offer.product_variant_id == row.product_variant_id,
+                    Offer.external_product_id.is_(None),
+                )
+            prior_offer_id = session.scalar(
+                prior_offer_query.order_by(Offer.captured_at.desc()).limit(1)
+            )
+            if prior_offer_id is not None:
+                return prior_offer_id
+        raise PromotionRejected("ingestion row was already promoted by another execution")
     if row.status != "matched" or row.product_variant_id is None:
         raise PromotionRejected("only rows with a resolved UUID match can be promoted")
     store = session.get(Store, row.store_id)
@@ -380,12 +450,31 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         offer_id = existing.id
         session.flush()
 
-    session.add(MatchAudit(
-        offer_id=offer_id, product_variant_id=row.product_variant_id,
-        method=row.match_method or "unspecified",
-        confidence=confidence if confidence is not None else row.match_confidence,
-        reason="promoted_from_resolved_canonical_variant_match",
-    ))
+    audit_values = {
+        "ingestion_raw_id": row.id,
+        "offer_id": offer_id,
+        "product_variant_id": row.product_variant_id,
+        "method": row.match_method or "unspecified",
+        "confidence": confidence if confidence is not None else row.match_confidence,
+        "reason": "promoted_from_resolved_canonical_variant_match",
+    }
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as dialect_insert
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert as dialect_insert
+    else:
+        dialect_insert = None
+    if dialect_insert is not None:
+        session.execute(
+            dialect_insert(MatchAudit).values(**audit_values).on_conflict_do_nothing(
+                index_elements=["ingestion_raw_id"]
+            )
+        )
+    elif session.scalar(select(MatchAudit.id).where(
+        MatchAudit.ingestion_raw_id == row.id
+    ).limit(1)) is None:
+        session.add(MatchAudit(**audit_values))
     row.status = "promoted"
     session.flush()
     return offer_id
