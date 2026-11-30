@@ -1,6 +1,7 @@
 """Durable single-machine SQLite queue for the isolated Fly pilot."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -47,6 +48,7 @@ def ensure_schema() -> None:
             id TEXT PRIMARY KEY,
             stage TEXT NOT NULL,
             payload_json TEXT NOT NULL,
+            dedupe_key TEXT,
             status TEXT NOT NULL CHECK(status IN ('queued','running','completed','failed')),
             attempts INTEGER NOT NULL DEFAULT 0,
             available_at REAL NOT NULL,
@@ -65,6 +67,16 @@ def ensure_schema() -> None:
             value TEXT NOT NULL
         );
         """)
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(ingestion_queue_jobs)").fetchall()}
+        if "dedupe_key" not in columns:
+            conn.execute("ALTER TABLE ingestion_queue_jobs ADD COLUMN dedupe_key TEXT")
+        rows = conn.execute("SELECT id, payload_json FROM ingestion_queue_jobs WHERE dedupe_key IS NULL").fetchall()
+        for row in rows:
+            payload = json.loads(row["payload_json"])
+            dedupe_payload = {key: value for key, value in payload.items() if key not in {"event_idempotency_key", "discovery_batch_id"}}
+            encoded = json.dumps(dedupe_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            conn.execute("UPDATE ingestion_queue_jobs SET dedupe_key=? WHERE id=?", (hashlib.sha256(encoded.encode("utf-8")).hexdigest(), row["id"]))
+        conn.execute("CREATE INDEX IF NOT EXISTS ix_ingestion_queue_stage_dedupe ON ingestion_queue_jobs(stage, dedupe_key, status)")
 
 
 def enqueue(stage: str, payload: Mapping[str, Any]) -> str:
@@ -74,21 +86,24 @@ def enqueue(stage: str, payload: Mapping[str, Any]) -> str:
     now = time.time()
     job_id = uuid.uuid4().hex
     payload_json = json.dumps(dict(payload), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    dedupe_payload = {key: value for key, value in dict(payload).items() if key not in {"event_idempotency_key", "discovery_batch_id"}}
+    dedupe_json = json.dumps(dedupe_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    dedupe_key = hashlib.sha256(dedupe_json.encode("utf-8")).hexdigest()
     with db_connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute(
             """SELECT id FROM ingestion_queue_jobs
-               WHERE stage=? AND status IN ('queued','running') AND payload_json=?
+               WHERE stage=? AND status IN ('queued','running') AND dedupe_key=?
                ORDER BY created_at LIMIT 1""",
-            (stage, payload_json),
+            (stage, dedupe_key),
         ).fetchone()
         if existing:
             return str(existing["id"])
         conn.execute(
             """INSERT INTO ingestion_queue_jobs
-               (id,stage,payload_json,status,attempts,available_at,created_at)
-               VALUES(?,?,?,'queued',0,?,?)""",
-            (job_id, stage, payload_json, now, now),
+               (id,stage,payload_json,dedupe_key,status,attempts,available_at,created_at)
+               VALUES(?,?,?,?, 'queued',0,?,?)""",
+            (job_id, stage, payload_json, dedupe_key, now, now),
         )
     return job_id
 
