@@ -316,14 +316,9 @@ def adapt_legacy_matcher_results(
 
         matched_concentration = normalize_concentration(match.get("concentration"))
         source_concentration = normalize_concentration(record.get("concentration"))
-        title_concentration = normalize_concentration(
-            record.get("name") or record.get("title") or record.get("product_name")
-        )
-        concentration_conflict = (
-            bool(matched_concentration and source_concentration
-                 and matched_concentration != source_concentration)
-            or bool(matched_concentration and title_concentration
-                    and matched_concentration != title_concentration)
+        concentration_conflict = bool(
+            matched_concentration and source_concentration
+            and matched_concentration != source_concentration
         )
         matched_size = match.get("size_ml")
         source_size = record.get("size_ml")
