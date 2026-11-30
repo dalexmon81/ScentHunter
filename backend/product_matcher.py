@@ -2837,6 +2837,14 @@ class ProductMatcher:
             product for product in self._text_exact_index.get(offer_text, ())
             if id(product) in eligible_by_id
         ]
+        # Lossy text normalization can collapse distinct canonical names
+        # (for example "L'Homme" and "L Homme", or "Cafe" and "Café").
+        # Such a collision is not identity evidence: only a uniquely
+        # discriminating URL may resolve it; otherwise fail closed.
+        ambiguous_exact_identity = len({
+            product.catalog_id or str(id(product))
+            for product in exact_products
+        }) > 1
         if len(exact_products) == 1:
             # Exact title plus strong URL agreement is sufficient. This avoids
             # building/scoring the full text and URL candidate sets for common
@@ -2961,7 +2969,7 @@ class ProductMatcher:
                 url_ids.update(postings)
 
         url_products = [eligible_by_id[pid] for pid in url_ids if pid in eligible_by_id]
-        if best_text_product is not None and best_text_score >= 0.94:
+        if best_text_product is not None and best_text_score >= 0.94 and not ambiguous_exact_identity:
             # With near-exact text confidence, URL evidence can only override
             # the text match when a candidate is more specific. Skip scoring
             # all candidates that cannot possibly win that tie-break.
@@ -2989,6 +2997,34 @@ class ProductMatcher:
                 best_url_product = product
                 best_url_score = score
                 best_url_specificity = specificity
+
+        if ambiguous_exact_identity:
+            if best_url_product is None or best_url_score < 0.72:
+                return None, "ambiguous_identity", best_text_score
+            tied_url_products = [
+                product
+                for product in url_products
+                if id(product) in {
+                    id(candidate)
+                    for candidate in url_products
+                    if abs(
+                        self._url_candidate_score(offer, candidate, url_context)[0]
+                        - best_url_score
+                    ) < 0.03
+                    and self._text_specificity(candidate) == best_url_specificity
+                }
+                and abs(
+                    self._url_candidate_score(offer, product, url_context)[0]
+                    - best_url_score
+                ) < 0.03
+                and self._text_specificity(product) == best_url_specificity
+            ]
+            if len({
+                product.catalog_id or str(id(product))
+                for product in tied_url_products
+            }) > 1:
+                return None, "ambiguous_identity", best_url_score
+            return best_url_product, "url_identity", best_url_score
 
         if best_url_product is not None and best_url_score >= 0.72:
             if (
