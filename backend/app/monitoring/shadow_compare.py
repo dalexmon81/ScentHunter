@@ -33,11 +33,24 @@ def _number(value: Any, field: str, *, optional: bool = False):
     return result
 
 
+def _concentration_key(value: Any) -> str:
+    token = _text(value, "product.concentration", optional=True)
+    aliases = {
+        "eau de parfum": "edp",
+        "eau de toilette": "edt",
+        "eau de cologne": "edc",
+        "extrait de parfum": "extrait",
+        "eau fraiche": "eau_fraiche",
+        "eau fraîche": "eau_fraiche",
+    }
+    return aliases.get(token, token)
+
+
 def _product_key(product: Mapping[str, Any]):
     return (
         _text(product.get("brand"), "product.brand"),
         _text(product.get("name"), "product.name"),
-        _text(product.get("concentration"), "product.concentration", optional=True),
+        _concentration_key(product.get("concentration")),
         _number(product.get("size_ml"), "product.size_ml", optional=True),
         _text(product.get("format"), "product.format", optional=True),
     )
