@@ -99,6 +99,12 @@ def refresh_offer_observation(
     raw = session.get(IngestionRaw, raw_id)
     if raw is None:
         raise RuntimeError("refresh ingestion event could not be loaded")
+    if (
+        job_id and raw.status == "promoted" and raw.idempotency_key
+        and raw.idempotency_key.startswith(f"{job_id}:ingestion_raw:")
+    ):
+        # A late retry must not roll the current Offer back to an older snapshot.
+        return offer.id
     raw.store_product_id = store_product.id if store_product else None
     raw.status = "promoted"
     raw.product_variant_id = offer.product_variant_id
