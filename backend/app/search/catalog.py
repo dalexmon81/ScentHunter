@@ -325,11 +325,19 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
         variant_id = str(variant.id)
         group["variant_ids"].append(variant_id)
         if variant.size_ml is not None:
-            if not any(item["size_ml"] == variant.size_ml for item in group["formats"]):
-                group["formats"].append({
+            format_row = next(
+                (item for item in group["formats"] if item["size_ml"] == variant.size_ml),
+                None,
+            )
+            if format_row is None:
+                format_row = {
                     "size_ml": variant.size_ml,
                     "variant_id": variant_id,
-                })
+                    "variant_ids": [],
+                }
+                group["formats"].append(format_row)
+            if variant_id not in format_row["variant_ids"]:
+                format_row["variant_ids"].append(variant_id)
         group["offers"].extend(offers_by_variant.get(variant.id, []))
 
     results = list(grouped.values())
