@@ -207,7 +207,7 @@ def test_stale_event_at_attempt_limit_dead_letters_and_allows_requeue():
                 .values(
                     status="running",
                     attempts=queue.MAX_ATTEMPTS,
-                    started_at=datetime.now(timezone.utc)
+                    heartbeat_at=datetime.now(timezone.utc)
                     - timedelta(seconds=queue.STALE_AFTER_SECONDS + 5),
                     worker_id="crashed-worker",
                 )
