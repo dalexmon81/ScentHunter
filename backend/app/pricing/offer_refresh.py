@@ -9,12 +9,12 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.models import IngestionRaw, Offer, PriceHistory, Store, StoreProduct
-from app.offers.persistence import ensure_store_product_identity
+from app.offers.persistence import _append_price_history, ensure_store_product_identity
 
 
 def refresh_offer_observation(
     session: Session, *, offer_id: UUID, observation: dict,
-    source: str, currency_explicit: bool,
+    source: str, currency_explicit: bool, job_id: str | None = None,
 ) -> UUID:
     """Update one existing offer and append price history after strict validation.
 
@@ -115,9 +115,9 @@ def refresh_offer_observation(
     offer.captured_at = captured_at
     offer.valid_until = None
     offer.status = "active"
-    session.add(PriceHistory(
-        offer_id=offer.id, price=price, currency=currency,
-        availability=availability, captured_at=captured_at,
-    ))
+    _append_price_history(
+        session, offer_id=offer.id, price=price, currency=currency,
+        availability=availability, captured_at=captured_at, job_id=job_id,
+    )
     session.flush()
     return offer.id
