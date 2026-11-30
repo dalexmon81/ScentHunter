@@ -34,3 +34,40 @@ class ProductMatcherSiblingFamilyCacheTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ProductMatcherIdentityCollisionTests(unittest.TestCase):
+    def _assert_lossy_name_collision_stays_unresolved(self, first_name, second_name, offer_name):
+        matcher = ProductMatcher(
+            catalog=[
+                {
+                    "product_id": "canonical-1",
+                    "brand_name": "Maison Test",
+                    "canonical_name": first_name,
+                },
+                {
+                    "product_id": "canonical-2",
+                    "brand_name": "Maison Test",
+                    "canonical_name": second_name,
+                },
+            ]
+        )
+        product, method, _score = matcher._best_match(
+            {
+                "brand": "Maison Test",
+                "name": offer_name,
+                "url": "https://shop.example/maison-test-product-100ml",
+            }
+        )
+        self.assertIsNone(product)
+        self.assertEqual(method, "ambiguous_identity")
+
+    def test_apostrophe_collision_does_not_choose_first_catalog_row(self):
+        self._assert_lossy_name_collision_stays_unresolved(
+            "L'Homme", "L Homme", "L'Homme"
+        )
+
+    def test_accent_collision_does_not_choose_first_catalog_row(self):
+        self._assert_lossy_name_collision_stays_unresolved(
+            "Cafe", "Café", "Cafe"
+        )
+
