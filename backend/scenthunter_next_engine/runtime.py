@@ -248,12 +248,16 @@ def mount_next_engine(app: FastAPI) -> bool:
         "GET /next-engine/search-shadow; GET /next-engine/search-shadow-compare",
         flush=True,
     )
-    return any(
-        getattr(route, "path", None) == "/next-engine/preview"
-        and "POST" in (getattr(route, "methods", set()) or set())
-        for route in app.routes
-    ) and any(
-        getattr(route, "path", None) == "/next-engine/search-shadow"
-        and "GET" in (getattr(route, "methods", set()) or set())
-        for route in app.routes
+    required_routes = (
+        ("/next-engine/preview", "POST"),
+        ("/next-engine/search-shadow", "GET"),
+        ("/next-engine/search-shadow-compare", "GET"),
+    )
+    return all(
+        any(
+            getattr(route, "path", None) == path
+            and method in (getattr(route, "methods", set()) or set())
+            for route in app.routes
+        )
+        for path, method in required_routes
     )
