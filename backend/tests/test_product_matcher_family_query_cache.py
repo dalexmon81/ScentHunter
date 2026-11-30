@@ -137,6 +137,50 @@ class ProductMatcherIdentityCollisionTests(unittest.TestCase):
         self.assertIsNone(product)
         self.assertEqual(method, "identity_conflict")
 
+    def test_family_variant_rejects_explicit_concentration_conflict(self):
+        matcher = ProductMatcher(
+            catalog=[],
+            family_registry=[{
+                "family_id": "sauvage-family",
+                "brand": "Dior",
+                "query_aliases": ["Sauvage"],
+                "variants": [{
+                    "canonical_name": "Sauvage",
+                    "concentration": "Eau de Parfum",
+                    "formats_ml": [100],
+                }],
+            }],
+        )
+        family = matcher._family_for_query("Sauvage")
+        result = matcher._family_variant_for_offer(
+            {
+                "brand": "Dior",
+                "name": "Sauvage Eau de Toilette 100 ml",
+            },
+            family,
+        )
+        self.assertIsNone(result)
+
+    def test_family_variant_rejects_tester_when_registry_is_regular(self):
+        matcher = ProductMatcher(
+            catalog=[],
+            family_registry=[{
+                "family_id": "sauvage-family",
+                "brand": "Dior",
+                "query_aliases": ["Sauvage"],
+                "variants": [{"canonical_name": "Sauvage"}],
+            }],
+        )
+        family = matcher._family_for_query("Sauvage")
+        result = matcher._family_variant_for_offer(
+            {
+                "brand": "Dior",
+                "name": "Sauvage Eau de Parfum Tester 100 ml",
+            },
+            family,
+        )
+        self.assertIsNone(result)
+
     def test_shared_brand_only_alias_is_not_a_product_identity(self):
         matcher = ProductMatcher(
             catalog=[
