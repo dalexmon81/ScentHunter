@@ -169,6 +169,38 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(run.offers_updated, 1)
             self.assertEqual(run.offers_rejected, 0)
 
+    def test_legacy_fetch_replay_does_not_count_existing_offer_again(self):
+        external_id = "https://www.deloox.be/product/123"
+        with self.sessions() as session, session.begin():
+            session.add(Offer(
+                store_id=self.store_id, external_product_id=external_id,
+                url=external_id, price=Decimal("89.90"), currency="EUR",
+                availability="in_stock", source="existing_feed", status="active",
+            ))
+        fake_result = ConnectorIngestionResult(
+            ingestion_raw_id=uuid4(), status="promoted",
+            offer_id=uuid4(), product_variant_id=uuid4(), replayed=True,
+        )
+        patches = [
+            patch.object(notino_runtime, "_sessions", return_value=self.sessions),
+            patch.object(notino_runtime, "_matcher", return_value=object()),
+            patch.object(legacy_runtime, "build_legacy_connector", return_value=FakeLegacyConnector()),
+            patch.object(legacy_runtime, "persist_connector_record", return_value=fake_result),
+        ]
+        for item in patches:
+            item.start()
+        try:
+            result = legacy_runtime.handle_legacy_fetch({
+                "store_id": str(self.store_id), "external_product_id": external_id,
+            })
+        finally:
+            for item in reversed(patches):
+                item.stop()
+        with self.sessions() as session:
+            run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
+            self.assertEqual(run.offers_created, 0)
+            self.assertEqual(run.offers_updated, 0)
+
     def test_discovery_closes_runs_when_connector_initialization_fails(self):
         with patch.object(notino_runtime, "_sessions", return_value=self.sessions), \
              patch.object(

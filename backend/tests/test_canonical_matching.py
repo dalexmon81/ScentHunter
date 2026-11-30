@@ -12,6 +12,7 @@ from app.models import (
 )
 from decimal import Decimal
 from app.offers.persistence import promote_offer, record_match, stage_raw_offer
+from app.offers.ingestion import persist_connector_record
 from app.matching.canonical_matching import _gtin, resolve_canonical_variant
 from app.catalog.normalization import normalize_text
 
@@ -140,6 +141,38 @@ class CanonicalMatchingTests(unittest.TestCase):
         store_product = self.session.get(StoreProduct, offer.store_product_id)
         self.assertEqual(store_product.product_variant_id, self.variant.id)
         self.assertEqual(store_product.external_product_id, "REDELIVERED-1")
+
+    def test_persist_connector_record_marks_already_promoted_event_as_replay(self):
+        class ReplayConnector:
+            store_key = "notino"
+
+        raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={"title": "Dior Sauvage 100 ml"},
+            external_product_id="PERSIST-REPLAY-1", job_id="persist-replay-job",
+        )
+        raw = self.session.get(IngestionRaw, raw_id)
+        raw.status = "promoted"
+        raw.product_variant_id = self.variant.id
+        offer = Offer(
+            store_id=self.store.id, product_variant_id=self.variant.id,
+            external_product_id="PERSIST-REPLAY-1",
+            url="https://notino.fr/p/persist-replay-1",
+            price=Decimal("89.90"), currency="EUR",
+            availability="in_stock", source="fixture", status="active",
+        )
+        self.session.add(offer)
+        self.session.flush()
+
+        result = persist_connector_record(
+            self.session, connector=ReplayConnector(), store_id=self.store.id,
+            raw_record={"external_product_id": "PERSIST-REPLAY-1"},
+            matcher=object(), event_idempotency_key="persist-replay-job",
+        )
+        self.assertEqual(result.status, "promoted")
+        self.assertTrue(result.replayed)
+        self.assertEqual(result.ingestion_raw_id, raw_id)
+        self.assertEqual(result.offer_id, offer.id)
 
     def test_same_fetch_job_replay_deduplicates_history_only_for_that_job(self):
         def promote(job_id):

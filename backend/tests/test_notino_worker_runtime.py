@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import unittest
+from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import Base, DiscoveryRun, ExtractionRun, IngestionRun, Store, StoreProduct
+from app.models import Base, DiscoveryRun, ExtractionRun, IngestionRun, Offer, Store, StoreProduct
 from app.connectors.base import ConnectorUnavailable, DiscoveredProduct
 from app.offers.ingestion import ConnectorIngestionResult
 from app.workers import notino_runtime
@@ -131,6 +132,29 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(extraction.requested_url, "https://www.notino.fr/product/cj-123")
             self.assertEqual(len(extraction.response_sha256), 64)
             self.assertIn("title", extraction.extracted_fields)
+
+    def test_fetch_replay_does_not_count_existing_offer_again(self):
+        external_id = "CJ-123"
+        with self.sessions() as session, session.begin():
+            session.add(Offer(
+                store_id=self.store_id, external_product_id=external_id,
+                url="https://www.notino.fr/product/cj-123",
+                price=Decimal("89.90"), currency="EUR",
+                availability="in_stock", source="existing_feed", status="active",
+            ))
+        fake_result = ConnectorIngestionResult(
+            ingestion_raw_id=uuid4(), status="promoted",
+            offer_id=uuid4(), product_variant_id=uuid4(), replayed=True,
+        )
+        with patch.object(notino_runtime, "persist_connector_record", return_value=fake_result):
+            result = notino_runtime.handle_notino_fetch({
+                "store_id": str(self.store_id), "external_product_id": external_id,
+            })
+        with self.sessions() as session:
+            run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
+            self.assertEqual(run.offers_created, 0)
+            self.assertEqual(run.offers_updated, 0)
+            self.assertEqual(run.offers_rejected, 0)
 
     def test_unknown_store_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "active notino-fr"):

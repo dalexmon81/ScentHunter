@@ -236,8 +236,8 @@ def handle_legacy_fetch(payload: Mapping[str, Any], *, job_id: str | None = None
             promoted = result.status == "promoted"
             record_ingestion_progress(
                 session, run_id=run_id, products_discovered=1,
-                offers_created=1 if promoted and existing_offer_id is None else 0,
-                offers_updated=1 if promoted and existing_offer_id is not None else 0,
+                offers_created=1 if promoted and not result.replayed and existing_offer_id is None else 0,
+                offers_updated=1 if promoted and not result.replayed and existing_offer_id is not None else 0,
                 offers_rejected=1 if result.status == "rejected" else 0,
             )
             finish_ingestion_run(

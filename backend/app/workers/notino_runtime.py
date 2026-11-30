@@ -268,8 +268,8 @@ def handle_notino_fetch(payload: Mapping[str, Any], *, job_id: str | None = None
                 session,
                 run_id=run_id,
                 products_discovered=1,
-                offers_created=1 if promoted and existing is None else 0,
-                offers_updated=1 if promoted and existing is not None else 0,
+                offers_created=1 if promoted and not result.replayed and existing is None else 0,
+                offers_updated=1 if promoted and not result.replayed and existing is not None else 0,
                 offers_rejected=0 if promoted else 1,
                 error=result.reason,
             )
