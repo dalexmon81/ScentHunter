@@ -18,6 +18,7 @@ def catalog_payload():
             "brand": "Dior",
             "name": "Sauvage Eau de Parfum",
             "canonical_name": "Sauvage",
+            "canonical_product_id": "fragrance-1",
             "concentration_group_key": "eau de parfum|0|0|0|0",
             "formats": [{"size_ml": 100, "variant_id": "variant-100"}],
             "variant_ids": ["variant-100"],
