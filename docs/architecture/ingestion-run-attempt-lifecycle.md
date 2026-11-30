@@ -41,7 +41,7 @@ Extend `start_ingestion_run` with optional `job_id` and `attempt_number`; preser
 
 Propagate attempt number consistently:
 - Celery: `self.request.retries + 1`.
-- SQLite/PostgreSQL queue: use the claimed row's documented attempt counter, after verifying whether it is one-based or zero-based in each queue implementation.
+- SQLite/PostgreSQL queue: use the claimed row's attempt counter. Verified in both current queue implementations: claim increments `attempts` from 0 to 1 before returning the claimed job, so the handler receives a one-based attempt number. Stale recovery returns the same logical row to `queued`; the next claim increments the counter again.
 - Handler signatures: optional `attempt_number`; existing direct callers remain compatible.
 
 ## 4. Counter semantics
@@ -97,4 +97,4 @@ Do not infer business totals by summing attempt counters. A later reporting view
 
 ## 9. Implementation gate
 
-Before code changes, inspect both queue schemas and claim/retry/recovery transitions to confirm attempt numbering. Then implement the nullable schema contract and handler propagation in a small PR, followed by isolated PostgreSQL and SQLite tests. Keep this PR Draft until the complete matrix above passes.
+Queue inspection is now complete: SQLite and PostgreSQL both increment `attempts` atomically during claim, return the incremented value, and stale recovery does not increment it; the increment occurs on the next claim. Celery uses the same task ID and exposes retry count through `self.request.retries`. The remaining implementation gate is to add handler propagation and schema support in a small PR, followed by isolated PostgreSQL and SQLite tests. Keep this PR Draft until the complete matrix above passes.
