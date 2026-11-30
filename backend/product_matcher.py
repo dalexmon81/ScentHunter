@@ -1211,6 +1211,12 @@ class ProductMatcher:
             # stale retailer titles that conflict with their destination slug.
             url_texts = self._offer_url_identity_texts(offer)
             if not url_texts:
+                if not self._identity_evidence_compatible(
+                    offer, name_variant.get("canonical_name", ""),
+                    name_variant.get("concentration", ""),
+                    name_variant.get("formats_ml") or name_variant.get("sizes_ml") or (),
+                ):
+                    return None
                 return name_variant
 
             conflicting_url_variant = False
