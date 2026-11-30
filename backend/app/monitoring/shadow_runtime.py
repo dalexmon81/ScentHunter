@@ -173,6 +173,39 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
             if flag == "1"
         ]
         product_format = "+".join(active_flags) if active_flags else "standard"
+        declared_variant_ids = item.get("variant_ids")
+        declared_formats = item.get("formats")
+        if (
+            not isinstance(declared_variant_ids, Sequence)
+            or isinstance(declared_variant_ids, (str, bytes))
+            or not isinstance(declared_formats, Sequence)
+            or isinstance(declared_formats, (str, bytes))
+        ):
+            uncomparable.append({
+                "index": index,
+                "canonical_product_id": canonical_product_id,
+                "reason": "missing_declared_variant_metadata",
+            })
+            continue
+        declared_sizes: dict[str, Decimal] = {}
+        for declared_format in declared_formats:
+            if not isinstance(declared_format, Mapping):
+                continue
+            declared_id = _optional_text(declared_format.get("variant_id"))
+            declared_size = declared_format.get("size_ml")
+            if not declared_id or declared_size is None:
+                continue
+            try:
+                parsed_size = Decimal(_decimal(declared_size, "format.size_ml"))
+            except (ValueError, InvalidOperation):
+                continue
+            if parsed_size > 0:
+                declared_sizes[declared_id] = parsed_size
+        declared_ids = {
+            str(value).strip()
+            for value in declared_variant_ids
+            if value is not None and str(value).strip()
+        }
         offers = item.get("offers", [])
         if not isinstance(offers, Sequence) or isinstance(offers, (str, bytes)):
             uncomparable.append({
@@ -194,6 +227,12 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
                         raise ValueError("offer.size_ml must be greater than zero")
                     if not variant_id:
                         raise ValueError("offer.variant_id is missing")
+                    if variant_id not in declared_ids:
+                        raise ValueError("offer.variant_id is not declared by product result")
+                    if variant_id not in declared_sizes:
+                        raise ValueError("offer.variant_id has no declared format size")
+                    if normalized_size is None or Decimal(normalized_size) != declared_sizes[variant_id]:
+                        raise ValueError("offer.size_ml conflicts with declared variant format")
                     normalized_offer = _offer(
                         raw_offer,
                         store=_required_text(raw_offer.get("store"), "offer.store"),
