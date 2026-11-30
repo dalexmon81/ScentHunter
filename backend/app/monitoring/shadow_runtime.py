@@ -39,6 +39,38 @@ def _optional_text(value: Any) -> str | None:
     return " ".join(value.split())
 
 
+def _legacy_format(record: Mapping[str, Any], match: Mapping[str, Any]) -> str:
+    explicit = _optional_text(match.get("format") or record.get("format"))
+    if explicit:
+        return explicit.casefold()
+    flags = (
+        ("tester", ("is_tester", "tester")),
+        ("refill", ("is_refill", "refill")),
+        ("gift_set", ("is_gift_set", "gift_set")),
+        ("mini", ("is_mini", "mini")),
+    )
+    title = " ".join(
+        str(record.get(key) or "")
+        for key in ("name", "title", "product_name", "format")
+    ).casefold()
+    active = []
+    for label, keys in flags:
+        values = [record.get(key) for key in keys if record.get(key) is not None]
+        if any(value is True or str(value).strip().casefold() in {"1", "true", "yes"} for value in values):
+            active.append(label)
+        elif any(value is False or str(value).strip().casefold() in {"0", "false", "no"} for value in values):
+            continue
+        elif label == "tester" and "tester" in title:
+            active.append(label)
+        elif label == "refill" and "refill" in title:
+            active.append(label)
+        elif label == "gift_set" and any(token in title for token in ("gift set", "coffret", "set regalo")):
+            active.append(label)
+        elif label == "mini" and any(token in title for token in ("miniature", "mini size")):
+            active.append(label)
+    return "+".join(active) if active else "standard"
+
+
 def _offer(
     offer: Mapping[str, Any],
     *,
@@ -220,7 +252,7 @@ def adapt_legacy_matcher_results(
             "name": canonical_name,
             "concentration": concentration,
             "size_ml": size,
-            "format": "standard",
+            "format": _legacy_format(record, match),
             "offers": [],
         })
         try:
