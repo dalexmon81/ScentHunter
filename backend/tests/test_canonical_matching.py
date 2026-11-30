@@ -97,6 +97,33 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertEqual(result.match.product_variant_id, self.variant.id)
         self.assertEqual(result.match.method, "deterministic_variant")
 
+    def test_edp_intense_does_not_match_standard_edp_variant(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="SKU-EDP-INTENSE",
+            record={
+                "brand_raw": "Dior",
+                "fragrance": "Sauvage",
+                "raw_name": "Dior Sauvage Eau de Parfum Intense 100 ml",
+                "size_ml": 100,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "no_canonical_variant_match")
+
+    def test_generic_structured_edp_cannot_override_intense_title(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="SKU-EDP-CONFLICT",
+            record={
+                "brand_raw": "Dior",
+                "fragrance": "Sauvage",
+                "raw_name": "Dior Sauvage Eau de Parfum Intense 100 ml",
+                "concentration": "EDP",
+                "size_ml": 100,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "no_canonical_variant_match")
+
     def test_unknown_identity_does_not_guess(self):
         result = resolve_canonical_variant(
             self.session, store_id=self.store.id, external_product_id="SKU-3",
