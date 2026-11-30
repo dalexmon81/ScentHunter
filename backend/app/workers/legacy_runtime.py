@@ -334,12 +334,22 @@ def _dispatch(stage: str, payload: Mapping[str, Any], *, job_id: str | None = No
             "fetch": notino_runtime.handle_notino_fetch,
             "refresh": notino_runtime.handle_notino_refresh,
         }[stage]
-        return handler(payload, job_id=job_id, attempt_number=attempt_number)
+        kwargs = {}
+        if job_id is not None:
+            kwargs["job_id"] = job_id
+        if attempt_number is not None:
+            kwargs["attempt_number"] = attempt_number
+        return handler(payload, **kwargs)
+    kwargs = {}
+    if job_id is not None:
+        kwargs["job_id"] = job_id
+    if attempt_number is not None:
+        kwargs["attempt_number"] = attempt_number
     if stage == "discover":
-        return handle_legacy_discovery(payload, job_id=job_id, attempt_number=attempt_number)
+        return handle_legacy_discovery(payload, **kwargs)
     if stage == "fetch":
-        return handle_legacy_fetch(payload, job_id=job_id, attempt_number=attempt_number)
-    return handle_legacy_refresh(payload, job_id=job_id, attempt_number=attempt_number)
+        return handle_legacy_fetch(payload, **kwargs)
+    return handle_legacy_refresh(payload, **kwargs)
 
 
 def register_catalog_handlers() -> None:
