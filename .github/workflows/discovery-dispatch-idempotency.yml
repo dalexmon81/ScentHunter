@@ -15,6 +15,7 @@ on:
       - "backend/tests/test_discovery_dispatch.py"
       - "backend/tests/test_discovery_event_identity.py"
       - "backend/tests/test_sqlite_ingestion_queue.py"
+      - "backend/tests/test_postgres_queue_event_idempotency.py"
       - "backend/tests/test_canonical_matching.py"
       - "backend/tests/test_legacy_worker_runtime.py"
       - "backend/tests/test_notino_worker_runtime.py"
@@ -82,3 +83,6 @@ jobs:
       - name: Verify SQLite queue compatibility and dispatch identity
         working-directory: backend
         run: pytest -q tests/test_sqlite_ingestion_queue.py tests/test_legacy_worker_runtime.py tests/test_notino_worker_runtime.py
+      - name: Verify PostgreSQL completed-event and concurrent dispatch identity
+        working-directory: backend
+        run: pytest -q tests/test_postgres_queue_event_idempotency.py
