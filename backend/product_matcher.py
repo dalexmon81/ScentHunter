@@ -775,6 +775,18 @@ class ProductMatcher:
                 variants.append(
                     {
                         "canonical_name": canonical,
+                        "concentration": str(variant.get("concentration") or "").strip(),
+                        "formats_ml": tuple(
+                            float(value) for value in (
+                                variant.get("formats_ml") or variant.get("sizes_ml") or ()
+                            )
+                            if str(value).strip()
+                        ),
+                        "is_tester": variant.get("is_tester"),
+                        "is_refill": variant.get("is_refill"),
+                        "is_gift_set": variant.get("is_gift_set"),
+                        "is_mini": variant.get("is_mini"),
+                        "is_multi_pack": variant.get("is_multi_pack"),
                         # Preserve curated image metadata from family_registry.
                         # Dropping these fields here made synthetic family cards
                         # lose their verified canonical image downstream.
@@ -1215,6 +1227,10 @@ class ProductMatcher:
                     offer, name_variant.get("canonical_name", ""),
                     name_variant.get("concentration", ""),
                     name_variant.get("formats_ml") or name_variant.get("sizes_ml") or (),
+                    {
+                        key: name_variant.get(key)
+                        for key in ("is_tester", "is_refill", "is_gift_set", "is_mini", "is_multi_pack")
+                    },
                 ):
                     return None
                 return name_variant
@@ -1630,6 +1646,10 @@ class ProductMatcher:
                     offer, url_best.get("canonical_name", ""),
                     url_best.get("concentration", ""),
                     url_best.get("formats_ml") or url_best.get("sizes_ml") or (),
+                    {
+                        key: url_best.get(key)
+                        for key in ("is_tester", "is_refill", "is_gift_set", "is_mini", "is_multi_pack")
+                    },
                 ):
                     return None
                 return url_best
@@ -1638,6 +1658,10 @@ class ProductMatcher:
             offer, name_variant.get("canonical_name", ""),
             name_variant.get("concentration", ""),
             name_variant.get("formats_ml") or name_variant.get("sizes_ml") or (),
+            {
+                key: name_variant.get(key)
+                for key in ("is_tester", "is_refill", "is_gift_set", "is_mini", "is_multi_pack")
+            },
         ):
             return None
         return name_variant
@@ -2434,6 +2458,7 @@ class ProductMatcher:
         product_name: str,
         product_concentration: str = "",
         product_sizes: Sequence[float] = (),
+        product_format_flags: Optional[Dict[str, Any]] = None,
     ) -> bool:
         """Reject explicit concentration, sellable-format, or size conflicts."""
         offer_name = self._offer_name(offer)
@@ -2456,6 +2481,10 @@ class ProductMatcher:
 
         offer_flags = self._format_identity_flags(offer_name)
         product_flags = self._format_identity_flags(product_name)
+        for field_name in ("is_tester", "is_refill", "is_gift_set", "is_mini", "is_multi_pack"):
+            explicit_value = (product_format_flags or {}).get(field_name)
+            if explicit_value is not None:
+                product_flags[field_name] = bool(explicit_value)
         if offer_flags != product_flags:
             return False
 
