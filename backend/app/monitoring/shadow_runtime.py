@@ -347,13 +347,32 @@ def adapt_legacy_matcher_results(
             uncomparable.append({"index": index, "reason": str(exc)})
             continue
 
-        product_key = (brand, canonical_name, concentration, str(size), variant_id)
+        product_format = _legacy_format(record, match)
+        try:
+            normalized_size_key = Decimal(_decimal(size, "legacy.size_ml"))
+            if normalized_size_key <= 0:
+                raise ValueError("legacy.size_ml must be greater than zero")
+        except ValueError as exc:
+            uncomparable.append({"index": index, "reason": str(exc)})
+            continue
+
+        # ProductMatcher variant IDs identify database rows, not necessarily
+        # distinct commercial formats. The catalog search groups same-size
+        # variants together, so the legacy snapshot must use the same
+        # comparison identity or duplicate product keys will be emitted.
+        product_key = (
+            brand,
+            canonical_name,
+            concentration,
+            normalized_size_key,
+            product_format,
+        )
         product = results.setdefault(product_key, {
             "brand": brand,
             "name": canonical_name,
             "concentration": concentration,
             "size_ml": size,
-            "format": _legacy_format(record, match),
+            "format": product_format,
             "offers": [],
         })
         product["offers"].append(normalized_offer)
