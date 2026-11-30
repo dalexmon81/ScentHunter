@@ -299,6 +299,32 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertEqual(result.match.product_variant_id, self.variant.id)
         self.assertEqual(result.match.method, "store_external_id")
 
+    def test_store_product_identity_rejects_explicit_concentration_conflict(self):
+        retailer_product = StoreProduct(
+            store_id=self.store.id,
+            external_product_id="RETAILER-PRODUCT-EDT",
+            product_variant_id=self.variant.id,
+            status="active",
+        )
+        self.session.add(retailer_product)
+        self.session.commit()
+
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id,
+            external_product_id="RETAILER-PRODUCT-EDT",
+            record={
+                "brand": "Dior",
+                "title": "Dior Sauvage Eau de Toilette 100 ml",
+                "concentration": "Eau de Toilette",
+                "size_ml": 100,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(
+            result.reason,
+            "store_external_id_metadata_conflict:concentration",
+        )
+
     def test_stage_match_and_promotion_link_one_stable_store_product(self):
         raw_id = stage_raw_offer(
             self.session, store_id=self.store.id,
