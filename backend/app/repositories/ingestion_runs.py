@@ -24,11 +24,29 @@ _COUNTERS: Final = (
 _TERMINAL_STATUSES: Final = {"completed", "partial", "failed"}
 
 
-def start_ingestion_run(session: Session, *, store_id: UUID) -> UUID:
-    """Create a running record only for an existing canonical store."""
+def start_ingestion_run(
+    session: Session, *, store_id: UUID, job_id: str | None = None,
+    attempt_number: int | None = None,
+) -> UUID:
+    """Create one execution-attempt record for an existing canonical store.
+
+    Queue-backed calls must provide both the stable logical job ID and its
+    one-based attempt number. Manual/legacy callers may omit both.
+    """
     if session.get(Store, store_id) is None:
         raise ValueError("unknown store_id")
-    row = IngestionRun(store_id=store_id, status="running", errors=[])
+    if (job_id is None) != (attempt_number is None):
+        raise ValueError("job_id and attempt_number must be provided together")
+    if job_id is not None:
+        job_id = str(job_id).strip()
+        if not job_id or len(job_id) > 255:
+            raise ValueError("job_id must contain 1 to 255 characters")
+        if isinstance(attempt_number, bool) or not isinstance(attempt_number, int) or attempt_number < 1:
+            raise ValueError("attempt_number must be a positive integer")
+    row = IngestionRun(
+        store_id=store_id, job_id=job_id, attempt_number=attempt_number,
+        status="running", errors=[],
+    )
     session.add(row)
     session.flush()
     return row.id
