@@ -3001,24 +3001,16 @@ class ProductMatcher:
         if ambiguous_exact_identity:
             if best_url_product is None or best_url_score < 0.72:
                 return None, "ambiguous_identity", best_text_score
-            tied_url_products = [
-                product
-                for product in url_products
-                if id(product) in {
-                    id(candidate)
-                    for candidate in url_products
-                    if abs(
-                        self._url_candidate_score(offer, candidate, url_context)[0]
-                        - best_url_score
-                    ) < 0.03
+            tied_url_products = []
+            for candidate in url_products:
+                candidate_score, _alias = self._url_candidate_score(
+                    offer, candidate, url_context
+                )
+                if (
+                    abs(candidate_score - best_url_score) < 0.03
                     and self._text_specificity(candidate) == best_url_specificity
-                }
-                and abs(
-                    self._url_candidate_score(offer, product, url_context)[0]
-                    - best_url_score
-                ) < 0.03
-                and self._text_specificity(product) == best_url_specificity
-            ]
+                ):
+                    tied_url_products.append(candidate)
             if len({
                 product.catalog_id or str(id(product))
                 for product in tied_url_products
