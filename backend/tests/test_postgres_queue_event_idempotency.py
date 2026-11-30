@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -60,6 +61,91 @@ def test_failed_event_can_be_enqueued_again():
 
     retry = queue.enqueue("fetch", payload)
     assert retry != first
+
+
+def test_stale_event_job_recovers_same_id_and_can_be_reclaimed():
+    payload = {
+        "store_id": "test-store",
+        "external_product_id": "test-product",
+        "event_idempotency_key": "test-event-stale-recovery",
+    }
+    job_id = queue.enqueue("fetch", payload)
+    engine = queue.make_engine()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                queue._jobs.update()
+                .where(queue._jobs.c.id == uuid.UUID(job_id))
+                .values(
+                    status="running",
+                    attempts=1,
+                    started_at=datetime.now(timezone.utc)
+                    - timedelta(seconds=queue.STALE_AFTER_SECONDS + 5),
+                    worker_id="crashed-worker",
+                )
+            )
+    finally:
+        engine.dispose()
+
+    assert queue.recover_stale() == 1
+    assert queue.enqueue("fetch", payload) == job_id
+
+    engine = queue.make_engine()
+    try:
+        with engine.connect() as connection:
+            row = connection.execute(
+                select(
+                    queue._jobs.c.status,
+                    queue._jobs.c.attempts,
+                    queue._jobs.c.worker_id,
+                ).where(queue._jobs.c.id == uuid.UUID(job_id))
+            ).one()
+        assert row.status == "queued"
+        assert row.attempts == 1
+        assert row.worker_id is None
+    finally:
+        engine.dispose()
+
+
+def test_stale_event_at_attempt_limit_dead_letters_and_allows_requeue():
+    payload = {
+        "store_id": "test-store",
+        "external_product_id": "test-product",
+        "event_idempotency_key": "test-event-stale-dead-letter",
+    }
+    job_id = queue.enqueue("fetch", payload)
+    engine = queue.make_engine()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                queue._jobs.update()
+                .where(queue._jobs.c.id == uuid.UUID(job_id))
+                .values(
+                    status="running",
+                    attempts=queue.MAX_ATTEMPTS,
+                    started_at=datetime.now(timezone.utc)
+                    - timedelta(seconds=queue.STALE_AFTER_SECONDS + 5),
+                    worker_id="crashed-worker",
+                )
+            )
+    finally:
+        engine.dispose()
+
+    assert queue.recover_stale() == 1
+    engine = queue.make_engine()
+    try:
+        with engine.connect() as connection:
+            status = connection.execute(
+                select(queue._jobs.c.status).where(
+                    queue._jobs.c.id == uuid.UUID(job_id)
+                )
+            ).scalar_one()
+        assert status == "failed"
+    finally:
+        engine.dispose()
+
+    replacement = queue.enqueue("fetch", payload)
+    assert replacement != job_id
 
 
 def test_concurrent_same_event_enqueue_returns_one_job():
