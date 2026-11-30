@@ -220,6 +220,8 @@ class FragranceSlugCollisionSafetyTests(unittest.TestCase):
         from scripts.seed_catalog import assert_same_fragrance_name
 
         assert_same_fragrance_name("Sauvage", "  SAUVAGE  ")
+        assert_same_fragrance_name("Acqua di Gio", "Acqua di Giò")
+        assert_same_fragrance_name("Acqua di Gio Profondo", "Acqua di Giò Profondo")
         with pytest.raises(RuntimeError, match="Fragrance slug identity conflict"):
             assert_same_fragrance_name("L'Homme", "L Homme")
         with pytest.raises(RuntimeError, match="Fragrance slug identity conflict"):
