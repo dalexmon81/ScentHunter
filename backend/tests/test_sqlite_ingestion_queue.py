@@ -265,5 +265,48 @@ class SQLiteQueueTests(unittest.TestCase):
         self.assertNotEqual(replacement, job_id)
 
 
+    def test_heartbeat_renews_lease_and_only_owner_can_complete(self):
+        import time
+
+        job_id = sqlite_queue.enqueue("fetch", {"store_id": "store-1", "external_product_id": "p-heartbeat"})
+        claimed = sqlite_queue.claim_next("worker-owner")
+        self.assertEqual(claimed["id"], job_id)
+        old_started_at = claimed["started_at"]
+        with sqlite_queue.db_connection() as conn:
+            conn.execute(
+                "UPDATE ingestion_queue_jobs SET started_at=? WHERE id=?",
+                (time.time() - 120, job_id),
+            )
+
+        self.assertFalse(sqlite_queue.heartbeat(job_id, "worker-other"))
+        self.assertTrue(sqlite_queue.heartbeat(job_id, "worker-owner"))
+        with sqlite_queue.connect() as conn:
+            renewed = conn.execute(
+                "SELECT started_at,worker_id,status FROM ingestion_queue_jobs WHERE id=?",
+                (job_id,),
+            ).fetchone()
+        self.assertGreater(renewed["started_at"], old_started_at)
+        self.assertEqual(renewed["worker_id"], "worker-owner")
+        self.assertEqual(renewed["status"], "running")
+        self.assertEqual(sqlite_queue.recover_stale(), 0)
+        self.assertFalse(sqlite_queue.finish(job_id, worker_id="worker-other"))
+        self.assertTrue(sqlite_queue.finish(job_id, worker_id="worker-owner"))
+
+    def test_old_worker_cannot_fail_job_after_ownership_changes(self):
+        job_id = sqlite_queue.enqueue("fetch", {"store_id": "store-1", "external_product_id": "p-fence"})
+        claimed = sqlite_queue.claim_next("worker-owner")
+        self.assertEqual(claimed["id"], job_id)
+        self.assertEqual(
+            sqlite_queue.fail_or_retry(job_id, claimed["attempts"], "stale worker", worker_id="worker-other"),
+            "lease_lost",
+        )
+        with sqlite_queue.connect() as conn:
+            row = conn.execute(
+                "SELECT status,worker_id FROM ingestion_queue_jobs WHERE id=?", (job_id,)
+            ).fetchone()
+        self.assertEqual(row["status"], "running")
+        self.assertEqual(row["worker_id"], "worker-owner")
+
+
 if __name__ == "__main__":
     unittest.main()
