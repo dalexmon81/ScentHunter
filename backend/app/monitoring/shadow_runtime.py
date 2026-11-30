@@ -125,6 +125,7 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("PostgreSQL search payload results must be a sequence")
 
     grouped: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    identity_sources: dict[tuple, set[str]] = {}
     uncomparable: list[dict[str, Any]] = []
     for index, item in enumerate(results):
         if not isinstance(item, Mapping):
@@ -259,6 +260,7 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
                 Decimal(normalized_size),
                 product_format,
             )
+            identity_sources.setdefault(product_key, set()).add(canonical_product_id)
             product = grouped.setdefault(product_key, {
                 "brand": brand,
                 "name": name,
@@ -268,7 +270,19 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
                 "offers": [],
             })
             product["offers"].append(normalized_offer)
-    return {"results": list(grouped.values()), "uncomparable": uncomparable}
+    collided = {
+        key for key, identities in identity_sources.items()
+        if len(identities) > 1
+    }
+    for key in collided:
+        uncomparable.append({
+            "reason": "multiple_canonical_product_ids_for_comparison_identity",
+            "canonical_product_ids": sorted(identity_sources[key]),
+        })
+    return {
+        "results": [value for key, value in grouped.items() if key not in collided],
+        "uncomparable": uncomparable,
+    }
 
 
 def adapt_legacy_matcher_results(
@@ -285,6 +299,7 @@ def adapt_legacy_matcher_results(
     if len(records) != len(match_results):
         raise ValueError("legacy records and match_results must have equal length")
     results: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
+    identity_sources: dict[tuple, set[str]] = {}
     uncomparable: list[dict[str, Any]] = []
 
     for index, (record, match) in enumerate(zip(records, match_results)):
@@ -400,6 +415,7 @@ def adapt_legacy_matcher_results(
             normalized_size_key,
             product_format,
         )
+        identity_sources.setdefault(product_key, set()).add(product_identity)
         product = results.setdefault(product_key, {
             "brand": brand,
             "name": canonical_name,
@@ -410,8 +426,17 @@ def adapt_legacy_matcher_results(
         })
         product["offers"].append(normalized_offer)
 
+    collided = {
+        key for key, identities in identity_sources.items()
+        if len(identities) > 1
+    }
+    for key in collided:
+        uncomparable.append({
+            "reason": "multiple_legacy_product_identities_for_comparison_identity",
+            "product_identities": sorted(identity_sources[key]),
+        })
     return {
-        "results": list(results.values()),
+        "results": [value for key, value in results.items() if key not in collided],
         "uncomparable": uncomparable,
     }
 
