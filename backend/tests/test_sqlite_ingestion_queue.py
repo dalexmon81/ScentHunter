@@ -94,15 +94,16 @@ class SQLiteQueueTests(unittest.TestCase):
         self.assertIsNone(second)
         self.assertIsNotNone(third)
 
-    def test_active_fetch_coalesces_across_dispatch_metadata(self):
+    def test_active_fetch_coalesces_same_dispatch_but_not_new_discovery_batch(self):
         base = {"store_id": "store-1", "external_product_id": "p-1"}
-        first = sqlite_queue.enqueue(
-            "fetch", {**base, "event_idempotency_key": "event-a", "discovery_batch_id": "batch-a"}
-        )
-        second = sqlite_queue.enqueue(
-            "fetch", {**base, "event_idempotency_key": "event-b", "discovery_batch_id": "batch-b"}
-        )
-        self.assertEqual(first, second)
+        first_payload = {**base, "event_idempotency_key": "event-a"}
+        replay_payload = {**base, "event_idempotency_key": "event-a"}
+        next_batch_payload = {**base, "event_idempotency_key": "event-b"}
+        first = sqlite_queue.enqueue("fetch", first_payload)
+        replay = sqlite_queue.enqueue("fetch", replay_payload)
+        next_batch = sqlite_queue.enqueue("fetch", next_batch_payload)
+        self.assertEqual(first, replay)
+        self.assertNotEqual(first, next_batch)
 
     def test_existing_queue_rows_receive_dedupe_key_on_schema_upgrade(self):
         with sqlite_queue.db_connection() as conn:
