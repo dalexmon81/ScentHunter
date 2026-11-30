@@ -5,7 +5,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0010_ingestion_run_attempt_metadata"
+revision = "0010_ingestion_run_attempt"
 down_revision = "0009_ingestion_event_idempotency"
 branch_labels = None
 depends_on = None
