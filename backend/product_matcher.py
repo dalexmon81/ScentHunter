@@ -1188,6 +1188,19 @@ class ProductMatcher:
             variant for variant in eligible_variants
             if candidate_key in variant.get("_normalized_alias_set", variant["normalized_aliases"])
         ]
+        # The family registry also keeps token aliases for retailer titles with
+        # editorial words. That tokenizer can collapse punctuation differently
+        # from the exact URL identity normalizer (e.g. L'Homme / L Homme).
+        # Reject a token-exact collision across distinct variants before any
+        # first-match phrase heuristic can choose by registry order.
+        candidate_token_sequence = tuple(candidate_key.split())
+        exact_token_variants = [
+            variant for variant in eligible_variants
+            if candidate_token_sequence in variant.get("_alias_token_sequences", ())
+        ]
+        if len(exact_token_variants) > 1:
+            return None
+
         # A unique exact registered alias is definitive family identity. Avoid
         # the expensive fuzzy-token and URL fallback scans for this common case.
         if len(exact_family_matches) == 1:
