@@ -111,5 +111,16 @@ class DiscoveryDispatchTests(unittest.TestCase):
         self.assertNotEqual(first_key, next_day_key)
 
 
+    def test_legacy_dispatch_callbacks_keep_original_signature_without_batch(self):
+        fetch = Mock()
+        next_page = Mock()
+        dispatch_discovered_products(
+            self.store_id, self.products, cursor=None, limit=2,
+            enqueue_fetch=fetch, enqueue_next_page=next_page,
+        )
+        fetch.assert_any_call(self.store_id, "sku-1")
+        next_page.assert_called_once_with(self.store_id, cursor="2", limit=2)
+
+
 if __name__ == "__main__":
     unittest.main()
