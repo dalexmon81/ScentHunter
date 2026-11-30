@@ -55,6 +55,52 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "variant_id"):
             adapt_postgres_catalog_result(payload)
 
+    def test_postgres_adapter_reports_nullable_packaging_flags_as_uncomparable(self):
+        payload = catalog_payload()
+        payload["results"][0]["concentration_group_key"] = "edp|u|0|0|0"
+        adapted = adapt_postgres_catalog_result(payload)
+        self.assertEqual(adapted["results"], [])
+        self.assertEqual(
+            adapted["uncomparable"],
+            [{
+                "index": 0,
+                "canonical_product_id": "fragrance-1",
+                "reason": "unknown_packaging_flags",
+            }],
+        )
+
+    def test_postgres_adapter_keeps_comparable_groups_when_another_group_has_unknown_flags(self):
+        payload = catalog_payload()
+        unknown = dict(payload["results"][0])
+        unknown["concentration_group_key"] = "edp|u|0|0|0"
+        payload["results"].append(unknown)
+        adapted = adapt_postgres_catalog_result(payload)
+        self.assertEqual(len(adapted["results"]), 1)
+        self.assertEqual(len(adapted["uncomparable"]), 1)
+
+    def test_legacy_invalid_offer_does_not_leave_empty_product_in_snapshot(self):
+        rows = [{
+            "store": "Deloox BE",
+            "name": "Sauvage",
+            "brand": "Dior",
+            "concentration": "Eau de Parfum",
+            "size_ml": 100,
+            "currency": "EUR",
+            "availability": "in_stock",
+            "url": "https://www.deloox.be/p/sauvage",
+        }]
+        matches = [{
+            "canonical_name": "Sauvage",
+            "canonical_brand": "Dior",
+            "product_identity": "sauvage-id",
+            "variant_id": "variant-100",
+            "size_ml": 100,
+            "concentration": "Eau de Parfum",
+        }]
+        adapted = adapt_legacy_matcher_results(rows, matches)
+        self.assertEqual(adapted["results"], [])
+        self.assertEqual(len(adapted["uncomparable"]), 1)
+
     def test_legacy_adapter_does_not_guess_missing_concentration(self):
         rows = [{
             "store": "Deloox BE",
