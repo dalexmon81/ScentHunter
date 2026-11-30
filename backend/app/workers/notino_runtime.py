@@ -368,8 +368,17 @@ def handle_notino_refresh(payload: Mapping[str, Any], *, job_id: str | None = No
         raise
 
 
+def _handler_kwargs(job_id: str | None, attempt_number: int | None) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {}
+    if job_id is not None:
+        kwargs["job_id"] = job_id
+    if attempt_number is not None:
+        kwargs["attempt_number"] = attempt_number
+    return kwargs
+
+
 def register_notino_handlers() -> None:
     """Register the validated Notino discovery, fetch and refresh stages."""
-    register_handler("discover", lambda payload, *, job_id=None, attempt_number=None: handle_notino_discovery(payload, job_id=job_id, attempt_number=attempt_number))
-    register_handler("fetch", lambda payload, *, job_id=None, attempt_number=None: handle_notino_fetch(payload, job_id=job_id, attempt_number=attempt_number))
-    register_handler("refresh", lambda payload, *, job_id=None, attempt_number=None: handle_notino_refresh(payload, job_id=job_id, attempt_number=attempt_number))
+    register_handler("discover", lambda payload, *, job_id=None, attempt_number=None: handle_notino_discovery(payload, **_handler_kwargs(job_id, attempt_number)))
+    register_handler("fetch", lambda payload, *, job_id=None, attempt_number=None: handle_notino_fetch(payload, **_handler_kwargs(job_id, attempt_number)))
+    register_handler("refresh", lambda payload, *, job_id=None, attempt_number=None: handle_notino_refresh(payload, **_handler_kwargs(job_id, attempt_number)))
