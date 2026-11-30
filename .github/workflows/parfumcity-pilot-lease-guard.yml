@@ -1,0 +1,65 @@
+name: ParfumCity pilot lease guard
+
+on:
+  pull_request:
+    branches:
+      - phase2-discovery-dispatch-idempotency-20261130
+    paths:
+      - .github/workflows/parfumcity-targeted-production-pilot.yml
+      - .github/workflows/parfumcity-pilot-lease-guard.yml
+  push:
+    branches:
+      - phase2-parfumcity-heartbeat-fencing-20261130
+    paths:
+      - .github/workflows/parfumcity-targeted-production-pilot.yml
+      - .github/workflows/parfumcity-pilot-lease-guard.yml
+
+permissions:
+  contents: read
+
+jobs:
+  validate-pilot-lease-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile embedded pilot runtime and verify lease fencing
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import textwrap
+
+          path = Path(".github/workflows/parfumcity-targeted-production-pilot.yml")
+          source = path.read_text(encoding="utf-8")
+          start_marker = "          python_script=\"$(cat <<'PY'\n"
+          end_marker = "\n          PY\n          )\""
+          start = source.find(start_marker)
+          if start < 0:
+              raise SystemExit("Unable to locate embedded ParfumCity Python runtime start")
+          start += len(start_marker)
+          end = source.find(end_marker, start)
+          if end < 0:
+              raise SystemExit("Unable to locate embedded ParfumCity Python runtime end")
+          runtime = textwrap.dedent(source[start:end])
+          compile(runtime, str(path) + ":embedded-runtime", "exec")
+
+          required = {
+              "heartbeat API import": "from app.workers.postgres_queue import finish, fail_or_retry, heartbeat",
+              "lease heartbeat context": "with LeaseHeartbeat(heartbeat, str(job[\"id\"]), PILOT_WORKER, log):",
+              "heartbeat initialized at claim": "heartbeat_at=now()",
+              "ownership-fenced completion": "finish(job[\"id\"], worker_id=PILOT_WORKER)",
+              "ownership-fenced failure": "worker_id=PILOT_WORKER,",
+              "attempt identity propagation": "attempt_number=int(job[\"attempts\"]),",
+          }
+          missing = [label for label, fragment in required.items() if fragment not in runtime]
+          if missing:
+              raise SystemExit("Missing lease-safety requirements: " + ", ".join(missing))
+          print("Embedded runtime compiles; heartbeat and ownership-fencing contract is present.")
+          PY
