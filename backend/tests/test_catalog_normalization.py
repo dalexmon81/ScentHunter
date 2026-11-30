@@ -35,6 +35,10 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(extract_concentration("Sauvage Eau de Parfum Intense"), "edp_intense")
         self.assertEqual(extract_concentration("Sauvage Eau de Toilette Intense"), "edt_intense")
         self.assertEqual(extract_concentration("Sauvage Parfum Intense"), "parfum_intense")
+        # "Sauvage Intense" is a fragrance alias here, not an EDP Intense
+        # concentration marker; only explicit trailing concentration phrases
+        # are promoted to the Intense concentration token.
+        self.assertEqual(extract_concentration("Sauvage Intense Eau de Parfum"), "edp")
         self.assertIsNone(extract_concentration("Sauvage"))
 
     def test_only_ml_size_is_extracted_from_text(self):
