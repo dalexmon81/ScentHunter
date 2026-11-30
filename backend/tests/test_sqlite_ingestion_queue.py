@@ -123,5 +123,27 @@ class SQLiteQueueTests(unittest.TestCase):
         self.assertTrue(row["dedupe_key"])
 
 
+    def test_fetch_helper_carries_event_identity_and_discovery_helper_carries_batch(self):
+        from app.workers.queueing import enqueue_discovery, enqueue_offer_fetch
+
+        with patch.dict(os.environ, {"SCENTHUNTER_QUEUE_BACKEND": "sqlite"}):
+            fetch_id = enqueue_offer_fetch(
+                "store-1", "SKU-1", event_idempotency_key="stable-event-1"
+            )
+        fetch_job = sqlite_queue.claim_next("worker-a")
+        self.assertEqual(fetch_job["id"], fetch_id)
+        self.assertEqual(fetch_job["payload"]["event_idempotency_key"], "stable-event-1")
+        sqlite_queue.finish(fetch_id)
+
+        with patch.dict(os.environ, {"SCENTHUNTER_QUEUE_BACKEND": "sqlite"}):
+            discovery_id = enqueue_discovery(
+                "store-1", cursor="100", limit=100,
+                discovery_batch_id="root-discovery-1",
+            )
+        discovery_job = sqlite_queue.claim_next("worker-a")
+        self.assertEqual(discovery_job["id"], discovery_id)
+        self.assertEqual(discovery_job["payload"]["discovery_batch_id"], "root-discovery-1")
+
+
 if __name__ == "__main__":
     unittest.main()
