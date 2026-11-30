@@ -6,6 +6,10 @@ on:
       - phase11-shadow-runtime-comparison-20261130
     paths:
       - "backend/app/monitoring/shadow_runtime.py"
+      - "backend/app/monitoring/shadow_capture.py"
+      - "backend/app/monitoring/shadow_compare.py"
+      - "backend/app/search/catalog.py"
+      - "backend/scenthunter_next_engine/runtime.py"
       - "backend/tests/test_shadow_runtime.py"
       - ".github/workflows/phase11-shadow-runtime-adapters.yml"
   pull_request:
