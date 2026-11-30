@@ -10,10 +10,11 @@ from dataclasses import dataclass
 from decimal import Decimal
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.connectors.base import StoreConnector
-from app.models import IngestionRaw, Store
+from app.models import IngestionRaw, Offer, Store
 from app.matching.canonical_matching import resolve_canonical_variant
 from app.offers.persistence import (
     promote_offer, record_legacy_match, record_match, stage_raw_offer,
@@ -56,7 +57,19 @@ def persist_connector_record(
     raw_id = stage_raw_offer(
         session, store_id=store_id, raw_payload=raw_payload,
         external_product_id=str(external_id) if external_id else None,
+        job_id=job_id,
     )
+    staged_event = session.get(IngestionRaw, raw_id)
+    if staged_event is not None and staged_event.status == "promoted":
+        prior_offer_id = session.scalar(select(Offer.id).where(
+            Offer.ingestion_raw_id == raw_id
+        ).limit(1))
+        if prior_offer_id is None:
+            raise RuntimeError("promoted ingestion event has no linked offer")
+        return ConnectorIngestionResult(
+            raw_id, "promoted", offer_id=prior_offer_id,
+            product_variant_id=staged_event.product_variant_id,
+        )
 
     source_store = session.get(Store, store_id)
     if connector.store_key == "notino" and source_store is not None and source_store.slug == "notino-fr" and not raw_record.get("source_updated_at"):
