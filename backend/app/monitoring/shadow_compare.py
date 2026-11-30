@@ -36,6 +36,20 @@ def _brand_key(value: Any) -> str:
     return aliases.get(brand, brand)
 
 
+def _name_key(value: Any) -> str:
+    """Normalize canonical names conservatively with explicit source aliases only."""
+    name = _text(value, "product.name")
+    # Exact source spelling aliases already present in product_catalog.json.
+    # Do not generalize to accent stripping, punctuation removal, or fuzzy matching.
+    aliases = {
+        "acqua di gio": "acqua di giò",
+        "acqua di giò": "acqua di giò",
+        "acqua di gio profondo": "acqua di giò profondo",
+        "acqua di giò profondo": "acqua di giò profondo",
+    }
+    return aliases.get(name, name)
+
+
 def _number(value: Any, field: str, *, optional: bool = False):
     if value is None and optional:
         return None
@@ -79,7 +93,7 @@ def _concentration_key(value: Any) -> str:
 def _product_key(product: Mapping[str, Any]):
     return (
         _brand_key(product.get("brand")),
-        _text(product.get("name"), "product.name"),
+        _name_key(product.get("name")),
         _concentration_key(product.get("concentration")),
         _number(product.get("size_ml"), "product.size_ml", optional=True),
         _text(product.get("format"), "product.format", optional=True),
