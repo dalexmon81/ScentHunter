@@ -106,6 +106,36 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
             "offer.size_ml must be greater than zero",
         )
 
+    def test_postgres_adapter_rejects_variant_not_declared_by_canonical_group(self):
+        payload = catalog_payload()
+        payload["results"][0]["offers"][0]["variant_id"] = "foreign-variant"
+        adapted = adapt_postgres_catalog_result(payload)
+        self.assertEqual(adapted["results"], [])
+        self.assertEqual(
+            adapted["uncomparable"][0]["reason"],
+            "offer.variant_id is not declared by product result",
+        )
+
+    def test_postgres_adapter_rejects_offer_size_conflicting_with_declared_variant(self):
+        payload = catalog_payload()
+        payload["results"][0]["offers"][0]["size_ml"] = 50
+        adapted = adapt_postgres_catalog_result(payload)
+        self.assertEqual(adapted["results"], [])
+        self.assertEqual(
+            adapted["uncomparable"][0]["reason"],
+            "offer.size_ml conflicts with declared variant format",
+        )
+
+    def test_postgres_adapter_preserves_valid_offer_when_sibling_has_wrong_variant(self):
+        payload = catalog_payload()
+        invalid = dict(payload["results"][0]["offers"][0])
+        invalid["variant_id"] = "foreign-variant"
+        payload["results"][0]["offers"].append(invalid)
+        adapted = adapt_postgres_catalog_result(payload)
+        self.assertEqual(len(adapted["results"]), 1)
+        self.assertEqual(len(adapted["results"][0]["offers"]), 1)
+        self.assertEqual(len(adapted["uncomparable"]), 1)
+
     def test_postgres_adapter_reports_nullable_packaging_flags_as_uncomparable(self):
         payload = catalog_payload()
         payload["results"][0]["concentration_group_key"] = "edp|u|0|0|0"
