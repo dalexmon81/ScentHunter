@@ -207,16 +207,36 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
         engine.dispose()
 
 
-def finish(job_id: str) -> None:
+def heartbeat(job_id: str, worker_id: str) -> bool:
+    """Extend a running job lease only while this worker still owns it."""
     _require_postgresql()
     engine = make_engine()
     try:
         with engine.begin() as conn:
             result = conn.execute(_jobs.update().where(
-                _jobs.c.id == uuid.UUID(str(job_id)), _jobs.c.status == "running"
-            ).values(status="completed", finished_at=_now(), worker_id=None))
-            if result.rowcount != 1:
-                raise RuntimeError("job is not currently running")
+                _jobs.c.id == uuid.UUID(str(job_id)),
+                _jobs.c.status == "running",
+                _jobs.c.worker_id == worker_id,
+            ).values(started_at=_now()))
+            return result.rowcount == 1
+    finally:
+        engine.dispose()
+
+
+def finish(job_id: str, *, worker_id: str | None = None) -> bool:
+    _require_postgresql()
+    engine = make_engine()
+    try:
+        with engine.begin() as conn:
+            conditions = [
+                _jobs.c.id == uuid.UUID(str(job_id)),
+                _jobs.c.status == "running",
+            ]
+            if worker_id is not None:
+                conditions.append(_jobs.c.worker_id == worker_id)
+            result = conn.execute(_jobs.update().where(*conditions).values(
+                status="completed", finished_at=_now(), worker_id=None))
+            return result.rowcount == 1
     finally:
         engine.dispose()
 
@@ -224,6 +244,7 @@ def finish(job_id: str) -> None:
 def fail_or_retry(
     job_id: str, attempts: int, error: str, *, retryable: bool = True,
     retry_after_seconds: int | None = None, cooldown_store_id: str | None = None,
+    worker_id: str | None = None,
 ) -> str:
     _require_postgresql()
     terminal = not retryable or attempts >= MAX_ATTEMPTS
@@ -239,13 +260,18 @@ def fail_or_retry(
     engine = make_engine()
     try:
         with engine.begin() as conn:
-            result = conn.execute(_jobs.update().where(
-                _jobs.c.id == uuid.UUID(str(job_id)), _jobs.c.status == "running"
-            ).values(status=status, available_at=available,
-                     finished_at=now if terminal else None, worker_id=None,
-                     last_error=str(error)[:4000]))
+            conditions = [
+                _jobs.c.id == uuid.UUID(str(job_id)),
+                _jobs.c.status == "running",
+            ]
+            if worker_id is not None:
+                conditions.append(_jobs.c.worker_id == worker_id)
+            result = conn.execute(_jobs.update().where(*conditions).values(
+                status=status, available_at=available,
+                finished_at=now if terminal else None, worker_id=None,
+                last_error=str(error)[:4000]))
             if result.rowcount != 1:
-                raise RuntimeError("job is not currently running")
+                return "lease_lost"
             # A retailer-wide Retry-After applies to its sibling discovery/fetch
             # jobs too. Keep the cooldown scoped to the same store ID.
             if not terminal and retry_after_seconds is not None and cooldown_store_id:
