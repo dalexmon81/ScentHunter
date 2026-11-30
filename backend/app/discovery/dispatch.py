@@ -65,10 +65,13 @@ def dispatch_discovered_products(
     if len(products) == limit:
         next_cursor = str(int(cursor or 0) + len(products))
         try:
-            enqueue_next_page(
-                store_id, cursor=next_cursor, limit=limit,
-                discovery_batch_id=discovery_batch_id,
-            )
+            if discovery_batch_id is None:
+                enqueue_next_page(store_id, cursor=next_cursor, limit=limit)
+            else:
+                enqueue_next_page(
+                    store_id, cursor=next_cursor, limit=limit,
+                    discovery_batch_id=discovery_batch_id,
+                )
         except Exception as exc:
             errors.append(f"enqueue_next_page:{type(exc).__name__}:{exc}")
 
