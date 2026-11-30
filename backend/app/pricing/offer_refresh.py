@@ -8,7 +8,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.models import IngestionRaw, Offer, PriceHistory, Store, StoreProduct
+from app.models import IngestionRaw, Offer, Store, StoreProduct
 from app.offers.persistence import _append_price_history, ensure_store_product_identity
 
 
