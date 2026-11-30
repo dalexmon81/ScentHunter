@@ -92,5 +92,57 @@ class ProductMatcherIdentityCollisionTests(unittest.TestCase):
         )
         self.assertIsNone(result)
 
+    def test_shared_brand_only_alias_is_not_a_product_identity(self):
+        matcher = ProductMatcher(
+            catalog=[
+                {
+                    "product_id": "acqua-di-gio",
+                    "brand_name": "Armani",
+                    "canonical_name": "Acqua di Gio",
+                    "aliases": ["Giorgio Armani"],
+                },
+                {
+                    "product_id": "armani-code",
+                    "brand_name": "Armani",
+                    "canonical_name": "Armani Code",
+                    "aliases": ["Giorgio Armani"],
+                },
+            ]
+        )
+        product, method, _score = matcher._best_match(
+            {"brand": "Armani", "name": "Giorgio Armani"}
+        )
+        self.assertIsNone(product)
+        self.assertEqual(method, "ambiguous_identity")
+
+    def test_distinct_url_concentration_can_resolve_exact_name_collision(self):
+        matcher = ProductMatcher(
+            catalog=[
+                {
+                    "product_id": "sauvage-edt",
+                    "brand_name": "Dior",
+                    "canonical_name": "Sauvage",
+                    "concentration": "Eau de Toilette",
+                },
+                {
+                    "product_id": "sauvage-edp",
+                    "brand_name": "Dior",
+                    "canonical_name": "Sauvage Eau de Parfum",
+                    "concentration": "Eau de Parfum",
+                },
+            ]
+        )
+        product, method, score = matcher._best_match(
+            {
+                "brand": "Dior",
+                "name": "Sauvage",
+                "url": "https://shop.example/dior-sauvage-eau-de-parfum-100ml",
+            }
+        )
+        self.assertIsNotNone(product)
+        self.assertEqual(product.catalog_id, "sauvage-edp")
+        self.assertEqual(method, "url_identity")
+        self.assertGreaterEqual(score, 0.72)
+
 if __name__ == "__main__":
     unittest.main()
