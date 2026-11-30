@@ -145,5 +145,65 @@ class SQLiteQueueTests(unittest.TestCase):
         self.assertEqual(discovery_job["payload"]["discovery_batch_id"], "root-discovery-1")
 
 
+    def test_completed_event_fetch_is_not_requeued_but_next_batch_is(self):
+        first_payload = {
+            "store_id": "store-1",
+            "external_product_id": "p-1",
+            "event_idempotency_key": "discovery-event-1",
+        }
+        first = sqlite_queue.enqueue("fetch", first_payload)
+        claimed = sqlite_queue.claim_next("worker-a")
+        self.assertEqual(claimed["id"], first)
+        sqlite_queue.finish(first)
+
+        replay = sqlite_queue.enqueue("fetch", first_payload)
+        next_batch = sqlite_queue.enqueue(
+            "fetch",
+            {**first_payload, "event_idempotency_key": "discovery-event-2"},
+        )
+        self.assertEqual(replay, first)
+        self.assertNotEqual(next_batch, first)
+
+    def test_failed_event_fetch_can_be_reenqueued(self):
+        payload = {
+            "store_id": "store-1",
+            "external_product_id": "p-1",
+            "event_idempotency_key": "discovery-event-failed",
+        }
+        first = sqlite_queue.enqueue("fetch", payload)
+        claimed = sqlite_queue.claim_next("worker-a")
+        self.assertEqual(claimed["id"], first)
+        self.assertEqual(
+            sqlite_queue.fail_or_retry(first, claimed["attempts"], "terminal", retryable=False),
+            "failed",
+        )
+        retry = sqlite_queue.enqueue("fetch", payload)
+        self.assertNotEqual(retry, first)
+
+    def test_concurrent_same_event_enqueue_returns_one_job(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        payload = {
+            "store_id": "store-1",
+            "external_product_id": "p-concurrent",
+            "event_idempotency_key": "discovery-event-concurrent",
+        }
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            job_ids = list(executor.map(
+                lambda _: sqlite_queue.enqueue("fetch", payload),
+                range(16),
+            ))
+        self.assertEqual(len(set(job_ids)), 1)
+        with sqlite_queue.connect() as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) AS n FROM ingestion_queue_jobs "
+                "WHERE stage='fetch' AND dedupe_key=?",
+                (sqlite_queue.hashlib.sha256(
+                    json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                ).hexdigest(),),
+            ).fetchone()["n"]
+        self.assertEqual(count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
