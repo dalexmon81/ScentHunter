@@ -108,7 +108,7 @@ def evaluate_rollout_gate(
         blockers.append("critical_alerts_present")
     if observed.get("unexpected_quarantines", 1) != 0:
         blockers.append("unexpected_connector_quarantine")
-    if not operator_approved:
+    if operator_approved is not True:
         blockers.append("operator_approval_required")
 
     index = ROLLOUT_STAGES.index(observed_stage)
