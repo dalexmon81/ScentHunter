@@ -144,8 +144,11 @@ class ShadowRuntimeAdapterTests(unittest.TestCase):
         alternate["url"] = "https://www.deloox.be/p/sauvage-alt"
         payload["results"][0]["offers"].append(alternate)
         adapted = adapt_postgres_catalog_result(payload)
-        self.assertEqual(len(adapted["results"]), 2)
+        self.assertEqual(len(adapted["results"]), 1)
+        self.assertEqual(len(adapted["results"][0]["offers"]), 2)
         self.assertEqual(len(adapted["uncomparable"]), 0)
+        comparison = compare_captured_search_outputs(adapted, adapted)
+        self.assertTrue(comparison["comparison"]["exact_parity"])
 
     def test_postgres_adapter_reports_nullable_packaging_flags_as_uncomparable(self):
         payload = catalog_payload()
