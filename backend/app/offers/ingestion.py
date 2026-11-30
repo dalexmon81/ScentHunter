@@ -30,6 +30,7 @@ class ConnectorIngestionResult:
     offer_id: UUID | None = None
     product_variant_id: UUID | None = None
     reason: str | None = None
+    replayed: bool = False
 
 
 def persist_connector_record(
@@ -81,6 +82,7 @@ def persist_connector_record(
         return ConnectorIngestionResult(
             raw_id, "promoted", offer_id=prior_offer_id,
             product_variant_id=staged_event.product_variant_id,
+            replayed=True,
         )
 
     source_store = session.get(Store, store_id)
