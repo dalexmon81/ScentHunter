@@ -248,7 +248,17 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
                     "reason": reason,
                 })
                 continue
-            product_key = (brand, name, group_key, variant_id)
+            # The public catalog groups multiple canonical variant IDs
+            # into one commercial format when their bottle size is identical.
+            # Keep variant IDs as validation evidence, not as separate product
+            # identities in the comparison snapshot.
+            product_key = (
+                brand,
+                name,
+                group_key,
+                Decimal(normalized_size),
+                product_format,
+            )
             product = grouped.setdefault(product_key, {
                 "brand": brand,
                 "name": name,
