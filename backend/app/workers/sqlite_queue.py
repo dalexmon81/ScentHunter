@@ -54,6 +54,7 @@ def ensure_schema() -> None:
             available_at REAL NOT NULL,
             created_at REAL NOT NULL,
             started_at REAL,
+            heartbeat_at REAL,
             finished_at REAL,
             worker_id TEXT,
             last_error TEXT
@@ -70,12 +71,20 @@ def ensure_schema() -> None:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(ingestion_queue_jobs)").fetchall()}
         if "dedupe_key" not in columns:
             conn.execute("ALTER TABLE ingestion_queue_jobs ADD COLUMN dedupe_key TEXT")
+        if "heartbeat_at" not in columns:
+            conn.execute("ALTER TABLE ingestion_queue_jobs ADD COLUMN heartbeat_at REAL")
+        conn.execute(
+            "UPDATE ingestion_queue_jobs SET heartbeat_at=started_at "
+            "WHERE status='running' AND heartbeat_at IS NULL"
+        )
         rows = conn.execute("SELECT id, payload_json FROM ingestion_queue_jobs WHERE dedupe_key IS NULL").fetchall()
         for row in rows:
             payload = json.loads(row["payload_json"])
             encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
             conn.execute("UPDATE ingestion_queue_jobs SET dedupe_key=? WHERE id=?", (hashlib.sha256(encoded.encode("utf-8")).hexdigest(), row["id"]))
         conn.execute("CREATE INDEX IF NOT EXISTS ix_ingestion_queue_stage_dedupe ON ingestion_queue_jobs(stage, dedupe_key, status)")
+        conn.execute("DROP INDEX IF EXISTS ix_ingestion_queue_stale")
+        conn.execute("CREATE INDEX ix_ingestion_queue_stale ON ingestion_queue_jobs(status, heartbeat_at)")
 
 
 def enqueue(stage: str, payload: Mapping[str, Any]) -> str:
@@ -156,15 +165,15 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
             return None
         cur = conn.execute(
             """UPDATE ingestion_queue_jobs
-               SET status='running', attempts=attempts+1, started_at=?, worker_id=?,
+               SET status='running', attempts=attempts+1, started_at=?, heartbeat_at=?, worker_id=?,
                    finished_at=NULL, last_error=NULL
                WHERE id=? AND status='queued'""",
-            (now, worker_id, row["id"]),
+            (now, now, worker_id, row["id"]),
         )
         if cur.rowcount != 1:
             return None
         result = dict(row)
-        result.update(status="running", attempts=int(row["attempts"]) + 1, started_at=now, worker_id=worker_id)
+        result.update(status="running", attempts=int(row["attempts"]) + 1, started_at=now, heartbeat_at=now, worker_id=worker_id)
         result["payload"] = json.loads(result.pop("payload_json"))
         return result
 
@@ -174,7 +183,7 @@ def heartbeat(job_id: str, worker_id: str) -> bool:
     now = time.time()
     with db_connection() as conn:
         cur = conn.execute(
-            """UPDATE ingestion_queue_jobs SET started_at=?
+            """UPDATE ingestion_queue_jobs SET heartbeat_at=?
                WHERE id=? AND status='running' AND worker_id=?""",
             (now, job_id, worker_id),
         )
@@ -186,7 +195,7 @@ def finish(job_id: str, *, worker_id: str | None = None) -> bool:
         if worker_id is None:
             cur = conn.execute(
                 """UPDATE ingestion_queue_jobs
-                   SET status='completed',finished_at=?,worker_id=NULL
+                   SET status='completed',finished_at=?,heartbeat_at=NULL,worker_id=NULL
                    WHERE id=? AND status='running'""",
                 (time.time(), job_id),
             )
@@ -213,7 +222,7 @@ def fail_or_retry(
         if worker_id is None:
             cur = conn.execute(
                 """UPDATE ingestion_queue_jobs
-                   SET status=?,available_at=?,finished_at=?,last_error=?,worker_id=NULL
+                   SET status=?,available_at=?,finished_at=?,last_error=?,heartbeat_at=NULL,worker_id=NULL
                    WHERE id=? AND status='running'""",
                 (status, available, now if status == "failed" else None, error[:4000], job_id),
             )
@@ -239,7 +248,7 @@ def recover_stale() -> int:
                    available_at=?, finished_at=CASE WHEN attempts>=? THEN ? ELSE NULL END,
                    last_error='worker heartbeat expired; job returned to queue',
                    worker_id=NULL
-               WHERE status='running' AND started_at<?""",
+               WHERE status='running' AND COALESCE(heartbeat_at,started_at)<?""",
             (MAX_ATTEMPTS, now, MAX_ATTEMPTS, now, cutoff),
         )
         return cur.rowcount
