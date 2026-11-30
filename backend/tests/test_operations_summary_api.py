@@ -11,6 +11,7 @@ from app.models import Base, IngestionRun, Store
 
 
 def _operations_client(monkeypatch):
+    now = datetime.now(timezone.utc)
     engine = create_engine(
         "sqlite+pysqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -19,14 +20,16 @@ def _operations_client(monkeypatch):
     Base.metadata.create_all(engine)
     with engine.begin() as connection:
         connection.execute(text(
-            "CREATE TABLE ingestion_queue_jobs (stage TEXT NOT NULL, status TEXT NOT NULL)"
+            "CREATE TABLE ingestion_queue_jobs (stage TEXT NOT NULL, status TEXT NOT NULL, created_at TIMESTAMP, started_at TIMESTAMP)"
         ))
         connection.execute(text(
-            "INSERT INTO ingestion_queue_jobs (stage, status) VALUES "
-            "('discover', 'queued'), ('fetch', 'running'), ('refresh', 'failed')"
+            "INSERT INTO ingestion_queue_jobs (stage, status, created_at, started_at) VALUES "
+            "('discover', 'queued', :queued_at, NULL), "
+            "('fetch', 'running', :running_at, :running_at), "
+            "('refresh', 'failed', :failed_at, NULL)",
+            {"queued_at": now, "running_at": now, "failed_at": now}
         ))
 
-    now = datetime.now(timezone.utc)
     with Session(engine) as session:
         approved = Store(
             name="Bplatz", slug="bplatz", domain="bplatz.be",
@@ -78,6 +81,9 @@ def test_operations_summary_returns_aggregate_health_and_excludes_diagnostic_sto
     assert data["totals"]["queued_jobs"] == 1
     assert data["totals"]["running_jobs"] == 1
     assert data["totals"]["failed_jobs"] == 1
+    assert data["alerts"] == []
+    assert data["metrics"]["active_offers_older_than_24h"] == 0
+    assert data["metrics"]["oldest_queued_job_age_seconds"] == 0
 
 
 def test_operations_summary_route_is_registered():
