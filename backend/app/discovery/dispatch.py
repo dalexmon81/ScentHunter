@@ -48,10 +48,13 @@ def dispatch_discovered_products(
             if discovery_batch_id:
                 material = f"{discovery_batch_id}:{store_id}:{product.external_product_id}"
                 event_key = hashlib.sha256(material.encode("utf-8")).hexdigest()
-            enqueue_fetch(
-                store_id, product.external_product_id,
-                event_idempotency_key=event_key,
-            )
+            if event_key is None:
+                enqueue_fetch(store_id, product.external_product_id)
+            else:
+                enqueue_fetch(
+                    store_id, product.external_product_id,
+                    event_idempotency_key=event_key,
+                )
             queued += 1
         except Exception as exc:
             errors.append(
