@@ -10,6 +10,7 @@ on:
       - "backend/app/workers/**"
       - "backend/alembic/**"
       - "backend/tests/test_catalog_ingestion_run.py"
+      - "backend/tests/test_worker_attempt_propagation.py"
       - "tests/test_phase2_schema_contract.py"
   pull_request:
     branches: [phase2-run-attempt-lifecycle-design-20261130]
