@@ -4,11 +4,11 @@ from collections.abc import Callable, Mapping
 from threading import RLock
 from typing import Any
 
-_HANDLERS: dict[str, Callable[[Mapping[str, Any]], Any]] = {}
+_HANDLERS: dict[str, Callable[..., Any]] = {}
 _LOCK = RLock()
 _ALLOWED = {"discover", "fetch", "refresh"}
 
-def register_handler(stage: str, handler: Callable[[Mapping[str, Any]], Any]) -> None:
+def register_handler(stage: str, handler: Callable[..., Any]) -> None:
     if stage not in _ALLOWED:
         raise ValueError(f"unsupported worker stage: {stage}")
     if not callable(handler):
