@@ -97,11 +97,28 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(item, Mapping):
             raise ValueError(f"PostgreSQL result {index} must be an object")
         brand = _required_text(item.get("brand"), f"results[{index}].brand")
-        name = _required_text(item.get("name"), f"results[{index}].name")
+        name = _required_text(
+            item.get("canonical_name") or item.get("name"),
+            f"results[{index}].canonical_name",
+        )
         group_key = _required_text(
             item.get("concentration_group_key"),
             f"results[{index}].concentration_group_key",
         )
+        key_parts = group_key.split("|")
+        concentration = _optional_text(item.get("concentration")) or key_parts[0]
+        flag_tokens = key_parts[1:5]
+        if len(flag_tokens) != 4 or any(flag not in {"0", "1"} for flag in flag_tokens):
+            raise ValueError(
+                f"results[{index}] has unknown packaging flags; cannot compare format"
+            )
+        flag_names = ("tester", "refill", "gift_set", "mini")
+        active_flags = [
+            flag_names[position]
+            for position, flag in enumerate(flag_tokens)
+            if flag == "1"
+        ]
+        product_format = "+".join(active_flags) if active_flags else "standard"
         offers = item.get("offers", [])
         if not isinstance(offers, Sequence) or isinstance(offers, (str, bytes)):
             raise ValueError(f"results[{index}].offers must be a sequence")
@@ -119,9 +136,9 @@ def adapt_postgres_catalog_result(payload: Mapping[str, Any]) -> dict[str, Any]:
             product = grouped.setdefault(product_key, {
                 "brand": brand,
                 "name": name,
-                "concentration": group_key,
+                "concentration": concentration,
                 "size_ml": size,
-                "format": "standard",
+                "format": product_format,
                 "offers": [],
             })
             product["offers"].append(_offer(
@@ -296,8 +313,8 @@ def compare_captured_search_outputs(
         "legacy_uncomparable": list(legacy_snapshot.get("uncomparable", [])),
         "catalog_uncomparable": list(catalog_snapshot.get("uncomparable", [])),
         "comparable": (
-            not legacy_clean.get("uncomparable")
-            and not catalog_clean.get("uncomparable")
+            not legacy_snapshot.get("uncomparable", [])
+            and not catalog_snapshot.get("uncomparable", [])
         ),
         "side_effects": False,
     }
