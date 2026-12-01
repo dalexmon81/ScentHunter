@@ -1581,10 +1581,10 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
             record_safe_url = _allowed_url(record_url, BASE_URL)
             if not record_safe_url:
                 continue
-            record_path = re.sub(r"/p-\\d+/?$", "", urlparse(record_safe_url).path).rstrip("/")
-            target_path = re.sub(r"/p-\\d+/?$", "", urlparse(safe_url).path).rstrip("/")
-            record_id = re.search(r"/p-(\\d+)/?$", urlparse(record_safe_url).path)
-            target_id = re.search(r"/p-(\\d+)/?$", urlparse(safe_url).path)
+            record_path = re.sub(r"/p-\d+/?$", "", urlparse(record_safe_url).path).rstrip("/")
+            target_path = re.sub(r"/p-\d+/?$", "", urlparse(safe_url).path).rstrip("/")
+            record_id = re.search(r"/p-(\d+)/?$", urlparse(record_safe_url).path)
+            target_id = re.search(r"/p-(\d+)/?$", urlparse(safe_url).path)
             if record_path != target_path:
                 continue
             if record_id and target_id and record_id.group(1) != target_id.group(1):
