@@ -1572,7 +1572,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         meta_values[key] for key in (
             "product:price:amount", "og:price:amount", "price", "itemprop:price",
         ) if meta_values.get(key)
-    ), "")
+    ), "") or _extract_price(soup.get_text(" ", strip=True))
     price = _price(raw_price)
     if price is None:
         return None
