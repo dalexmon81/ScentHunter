@@ -73,6 +73,26 @@ def test_price_parser_handles_european_decimal_and_thousands_separators():
     assert scraper._price("99,90 €") == 99.90
     assert scraper._price("1.299,90 €") == 1299.90
     assert scraper._price("1,299.90 EUR") == 1299.90
+    assert scraper._extract_price("price: 99.90") == ""
+    assert scraper._extract_price("EUR 99.90") == "99,90€"
+
+
+def test_product_parser_rejects_numeric_price_without_explicit_currency():
+    product = {
+        "@type": "Product",
+        "name": "Sauvage Eau de Parfum 100 ml",
+        "brand": {"name": "Dior"},
+        "offers": {"price": "99.90"},
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        '<h1>Sauvage Eau de Parfum 100 ml</h1>'
+    )
+    assert scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+        html,
+        "Dior Sauvage",
+    ) is None
 
 
 def test_search_returns_verified_report_for_empty_query():
