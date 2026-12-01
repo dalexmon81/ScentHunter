@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+import asyncio
+import os
+import unittest
+from unittest.mock import patch
+
+from app.connectors.notino_public import NotinoPublicStorefrontConnector
+
+
+class FakeScraper:
+    BASE_URL = "https://www.notino.fr"
+
+    @staticmethod
+    def _allowed_url(url, base):
+        return url if url.startswith("https://www.notino.fr/") and "/p-" in url else None
+
+    @staticmethod
+    def _normalise_public_offer(item, query):
+        return item
+
+    def _search_public(self, query):
+        return ([{
+            "name": "Dior Sauvage Eau de Parfum 100 ml",
+            "brand": "Dior",
+            "price": "89.90 €",
+            "price_num": 89.90,
+            "currency": "EUR",
+            "availability": "in_stock",
+            "size_ml": 100,
+            "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+        }], {"direct": [], "reader": [{"status": 200, "candidates": 1}]})
+
+    @staticmethod
+    def _new_session():
+        class Session:
+            def close(self):
+                pass
+        return Session()
+
+    @staticmethod
+    def _reader_product(session, candidate, query, _allow_variants=True):
+        return {
+            "name": "Dior Sauvage Eau de Parfum 100 ml",
+            "brand": "Dior",
+            "price": "89.90 €",
+            "price_num": 89.90,
+            "currency": "EUR",
+            "availability": "in_stock",
+            "size_ml": 100,
+            "url": candidate["url"],
+        }
+
+
+class NotinoPublicConnectorTests(unittest.TestCase):
+    def setUp(self):
+        self.connector = NotinoPublicStorefrontConnector(scraper_module=FakeScraper())
+
+    def test_discovery_uses_public_storefront_results_and_url_identity(self):
+        with patch.dict(os.environ, {"SCENTHUNTER_DISCOVERY_QUERIES_NOTINO": "Dior Sauvage Eau de Parfum"}):
+            rows = asyncio.run(self.connector.discover_products(limit=10))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].external_product_id, rows[0].product_url)
+        self.assertEqual(rows[0].raw_payload["source"], "notino_public_storefront")
+        self.assertTrue(rows[0].raw_payload["currency_explicit"])
+        self.assertIn("observed_at", rows[0].raw_payload)
+
+    def test_fetch_reloads_the_exact_public_product_page(self):
+        url = "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/"
+        record = asyncio.run(self.connector.fetch_product(url))
+        self.assertEqual(record["external_product_id"], url)
+        parsed = self.connector.parse_raw(record)
+        self.assertEqual(parsed["source"], "notino_public_storefront")
+        self.assertEqual(parsed["currency"], "EUR")
+        self.assertEqual(parsed["availability"], "in_stock")
+        self.assertTrue(self.connector.validate_offer(parsed).valid)
+
+    def test_connector_rejects_foreign_product_urls(self):
+        with self.assertRaises(ValueError):
+            asyncio.run(self.connector.fetch_product("https://www.notino.de/dior/sauvage/p-1/"))
+
+
+if __name__ == "__main__":
+    unittest.main()
