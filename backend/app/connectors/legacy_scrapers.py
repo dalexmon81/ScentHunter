@@ -131,10 +131,21 @@ class LegacyScraperConnector(StoreConnector):
         seen: set[str] = set()
         search_stream = getattr(self._scraper, "search_stream", None)
         search = getattr(self._scraper, "search", None)
+        # Deloox's timeout is a budget for the complete connector discovery,
+        # not a fresh 60-second allowance for every configured search term.
+        deadline = None
+        if self.store_key == "deloox":
+            timeout_seconds = float(getattr(self._scraper, "DISCOVERY_TIMEOUT_SECONDS", 60))
+            deadline = time.time() + max(1.0, timeout_seconds)
         for query in self._queries():
+            if deadline is not None and time.time() >= deadline:
+                break
             try:
                 if callable(search_stream):
-                    report = search_stream(query)
+                    report = (
+                        search_stream(query, deadline=deadline)
+                        if deadline is not None else search_stream(query)
+                    )
                     if not isinstance(report, Mapping):
                         raise ConnectorUnavailable(f"{self.store_key} returned an invalid search report")
                     status = str(report.get("status") or "").lower()
@@ -154,7 +165,7 @@ class LegacyScraperConnector(StoreConnector):
                         raise unavailable
                     batch = report.get("results") or []
                 elif callable(search):
-                    batch = search(query)
+                    batch = search(query, deadline=deadline) if deadline is not None else search(query)
                 else:
                     raise RuntimeError(f"{self.store_key} scraper has no search function")
             except ConnectorUnavailable:
