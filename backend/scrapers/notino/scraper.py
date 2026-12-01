@@ -1526,6 +1526,37 @@ def _allowed_url(raw_url: str, base: str = BASE_URL) -> Optional[str]:
     return urlunparse(("https", "www.notino.fr", path, "", "", ""))
 
 
+def _extract_primary_visible_price(soup: BeautifulSoup) -> str:
+    """Extract a visible product price without borrowing recommendation prices."""
+    scoped = BeautifulSoup(str(soup), "html.parser")
+    excluded = (
+        "related", "recommend", "similar", "cross-sell", "upsell",
+        "accessor", "product-carousel", "product-grid",
+    )
+    for node in list(scoped.find_all(True)):
+        labels = " ".join([
+            str(node.get("id") or ""),
+            " ".join(str(value) for value in (node.get("class") or [])),
+            str(node.get("data-testid") or ""),
+            str(node.get("aria-label") or ""),
+        ]).casefold()
+        if any(token in labels for token in excluded):
+            node.decompose()
+    for node in scoped.find_all(True):
+        labels = " ".join([
+            str(node.get("id") or ""),
+            " ".join(str(value) for value in (node.get("class") or [])),
+            str(node.get("data-testid") or ""),
+            str(node.get("itemprop") or ""),
+        ]).casefold()
+        if "price" not in labels:
+            continue
+        value = _clean(node.get_text(" ", strip=True))
+        if "€" in value and _price(value) is not None:
+            return value
+    return ""
+
+
 def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     """Parse one Notino.fr product page using destination-page identity and offer evidence."""
     safe_url = _allowed_url(url, BASE_URL)
@@ -1556,6 +1587,10 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         return None
 
     name, brand, _record_url, structured_price, structured_size = selected_evidence
+    if not brand:
+        path_parts = [part for part in urlparse(safe_url).path.split("/") if part]
+        if len(path_parts) >= 2:
+            brand = _clean(path_parts[0].replace("-", " "))
     if heading_name and not _query_matches_name(f"{brand} {heading_name}".strip(), query):
         return None
     display_name = heading_name or name
@@ -1572,7 +1607,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         meta_values[key] for key in (
             "product:price:amount", "og:price:amount", "price", "itemprop:price",
         ) if meta_values.get(key)
-    ), "") or _extract_price(soup.get_text(" ", strip=True))
+    ), "") or _extract_primary_visible_price(soup)
     price = _price(raw_price)
     if price is None:
         return None
@@ -1596,8 +1631,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         # Some Notino product templates expose currency only in the visible
         # price. It must match this product's parsed amount, not a shipping or
         # recommendation price elsewhere on the page.
-        visible_text = soup.get_text(" ", strip=True)
-        visible_price = _extract_price(visible_text)
+        visible_price = _extract_primary_visible_price(soup)
         if visible_price and abs((_price(visible_price) or 0) - price) < 0.01:
             currency_evidence.append("EUR")
     if not currency_evidence or any(str(value).upper() not in {"EUR", "€"} for value in currency_evidence):
