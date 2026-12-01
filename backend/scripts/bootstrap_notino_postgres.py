@@ -3,6 +3,9 @@
 This is intentionally a targeted ingestion, not a full feed pagination job.
 The authorized CJ/VIV snapshot is loaded once and only the four reviewed
 Dior Sauvage EDP product IDs are eligible for promotion.
+
+Production execution is gated by the explicit "Notino PostgreSQL bootstrap"
+commit-message condition in .github/workflows/fly.yml.
 """
 import asyncio
 import json
