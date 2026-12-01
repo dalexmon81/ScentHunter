@@ -10,7 +10,7 @@ import os
 import re
 import time
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -296,8 +296,18 @@ class NotinoPublicStorefrontConnector(StoreConnector):
         errors = list(validation.errors)
         if offer.get("currency_explicit") is not True:
             errors.append("currency_not_explicit_in_notino_public_page")
-        if not offer.get("observed_at"):
+        observed_at = offer.get("observed_at")
+        if not observed_at:
             errors.append("missing_notino_public_observation_time")
+        else:
+            try:
+                parsed_observation = datetime.fromisoformat(str(observed_at).replace("Z", "+00:00"))
+                if parsed_observation.tzinfo is None:
+                    errors.append("notino_public_observation_time_missing_timezone")
+                elif parsed_observation > datetime.now(timezone.utc) + timedelta(minutes=5):
+                    errors.append("notino_public_observation_time_in_future")
+            except ValueError:
+                errors.append("invalid_notino_public_observation_time")
         if offer.get("source") != "notino_public_storefront":
             errors.append("unexpected_notino_source")
         from app.connectors.base import ConnectorValidation
