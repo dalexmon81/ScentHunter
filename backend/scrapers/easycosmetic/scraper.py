@@ -580,6 +580,24 @@ def _extract_brand(product_json: Dict[str, Any]) -> str:
 
     return _clean(brand)
 
+def _brand_from_product_url(url: str) -> str:
+    """Use Easycosmetic's first product-path segment as a fallback brand hint.
+
+    This is retailer taxonomy evidence, not an automatic catalog match: the
+    canonical matcher still requires an exact known brand/fragrance/variant.
+    """
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if host not in {"easycosmetic.de", "www.easycosmetic.de"}:
+        return ""
+    segments = [part for part in parsed.path.split("/") if part]
+    if len(segments) < 2:
+        return ""
+    slug = segments[0]
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug, flags=re.I):
+        return ""
+    return " ".join(part.capitalize() for part in slug.split("-"))
+
 
 def _extract_offer_data(
     product_json: Dict[str, Any],
@@ -1132,6 +1150,9 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
         brand = _extract_brand(product_json)
         price, currency, availability = _extract_offer_data(product_json)
         image = _extract_image_url(product_json.get("image"))
+
+    if not brand:
+        brand = _brand_from_product_url(url)
 
     if not image:
         image = _extract_page_image(soup, name)
