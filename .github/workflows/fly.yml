@@ -240,10 +240,10 @@ jobs:
           fi
           echo "Running bounded public Notino.fr pilot on worker $worker_id (max 2 products; no queue jobs)."
           output="$(flyctl machine exec "$worker_id" "sh -lc 'cd /app/backend && /app/.venv/bin/python scripts/notino_public_storefront_pilot.py'" --app scenthunter --timeout 120 2>&1)" || {
-            printf '%s\\n' "$output" >&2
+            printf '%s\n' "$output" >&2
             exit 1
           }
-          printf '%s\\n' "$output"
+          printf '%s\n' "$output"
           grep -Fq "NOTINO_PUBLIC_STOREFRONT_PILOT_RESULT=PASS" <<< "$output" || {
             echo "Bounded Notino public storefront pilot did not report PASS." >&2
             exit 1
