@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths:
       - "docs/PHASE_0_RESTORE_DRILL_AUDIT.md"
+      - "docs/PHASE_0_RECOVERY_RUNBOOK.md"
       - "backend/scripts/restore_readonly_smoke.py"
       - "backend/app/api/catalog_search.py"
       - "backend/app/search/catalog.py"
