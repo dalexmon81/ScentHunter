@@ -121,11 +121,19 @@ class NotinoPublicStorefrontConnector(StoreConnector):
             if not raw_rows:
                 direct = diagnostics.get("direct") if isinstance(diagnostics, Mapping) else []
                 reader = diagnostics.get("reader") if isinstance(diagnostics, Mapping) else []
-                successful = any(
-                    isinstance(item, Mapping) and item.get("status") == 200
-                    for item in list(direct or []) + list(reader or [])
-                )
-                if not successful and (direct or reader):
+                attempts = list(direct or []) + list(reader or [])
+                statuses = [
+                    item.get("status") for item in attempts if isinstance(item, Mapping)
+                ]
+                # Do not let a retailer 429/403 enter the generic queue retry
+                # loop. It is safer to stop this one discovery and require a
+                # later operator-approved retry than to hammer the storefront.
+                if 429 in statuses:
+                    raise ValueError("notino_public_storefront_http_429")
+                if statuses and all(status in {401, 403} for status in statuses if status is not None):
+                    raise ValueError("notino_public_storefront_access_blocked")
+                successful = any(status == 200 for status in statuses)
+                if not successful and attempts:
                     raise ConnectorUnavailable("Notino public storefront search endpoints unavailable")
         return tuple(rows)
 
