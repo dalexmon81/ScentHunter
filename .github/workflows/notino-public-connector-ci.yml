@@ -11,6 +11,7 @@ on:
       - "backend/app/search/catalog.py"
       - "backend/app/workers/notino_runtime.py"
       - "backend/scripts/restore_readonly_smoke.py"
+      - "backend/scripts/notino_public_storefront_readonly_smoke.py"
       - "backend/scrapers/notino/scraper.py"
       - "backend/tests/**"
       - "tests/test_catalog_first_search.py"
@@ -73,3 +74,10 @@ jobs:
           PYTHONPATH: backend
           PYTHONDONTWRITEBYTECODE: "1"
         run: python -m pytest -q tests/test_notino_search_adapter.py tests/test_catalog_first_search.py
+
+      - name: Probe live Notino public storefront (read-only, maximum two product pages)
+        if: ${{ github.event.pull_request.head.ref == 'phase0/notino-public-storefront-ingestion' }}
+        env:
+          PYTHONPATH: backend
+          SCENTHUNTER_DISCOVERY_QUERIES_NOTINO: "Dior Sauvage Eau de Parfum"
+        run: python backend/scripts/notino_public_storefront_readonly_smoke.py
