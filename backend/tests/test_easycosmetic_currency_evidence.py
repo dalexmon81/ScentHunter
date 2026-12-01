@@ -14,6 +14,22 @@ PRODUCT_URL = (
 
 
 class EasycosmeticCurrencyEvidenceTests(unittest.TestCase):
+    def test_brand_falls_back_to_verified_easycosmetic_product_path(self):
+        html = """
+        <html><body><main><article class="product-detail">
+          <h1>Giorgio Armani Acqua di Gio Eau de Parfum 100 ml</h1>
+          <div class="product-price"><span>89,99</span><span> €</span></div>
+          <p>Auf Lager</p>
+        </article></main></body></html>
+        """
+        parsed = scraper._parse_product_html(PRODUCT_URL, html)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["brand"], "Giorgio Armani")
+
+        connector = LegacyScraperConnector("easycosmetic", SimpleNamespace())
+        normalized = connector.parse_raw(parsed)
+        self.assertEqual(normalized["brand_raw"], "Giorgio Armani")
+
     def test_visible_euro_price_is_bound_to_the_selected_product_price(self):
         html = """
         <html><body><main><article class="product-detail">
