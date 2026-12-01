@@ -123,7 +123,7 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
                 "limit": 10,
             })
 
-    def test_feed_outage_updates_connector_health_without_publishing(self):
+    def test_public_storefront_outage_updates_connector_health_without_publishing(self):
         class BrokenConnector(FakeNotinoConnector):
             async def discover_products(self, *, cursor=None, limit=100):
                 raise ConnectorUnavailable("Notino public storefront timeout")
