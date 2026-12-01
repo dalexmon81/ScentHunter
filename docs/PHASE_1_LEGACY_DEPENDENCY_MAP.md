@@ -4,7 +4,7 @@
 **Scope:** static reference search on the current `main` tree; not a complete dynamic call graph.
 
 ## Decision
-No legacy runtime file is safe to delete in this slice. The current PostgreSQL production entrypoint is separate from the old monolith, but the old modules are still imported by scripts, diagnostics, the Next Engine compatibility path and Notino feed utilities.
+No legacy runtime file is safe to delete in this slice. The current PostgreSQL production entrypoint is separate from the old monolith. Legacy modules remain imported by scripts, diagnostics and the Next Engine compatibility path; the Notino feed parser is no longer used by the production worker.
 
 ## Dependency map
 
@@ -26,7 +26,6 @@ No legacy runtime file is safe to delete in this slice. The current PostgreSQL p
 - `backend/catalog_family_coverage.py` imports `_deloox_persist_products` and `_deloox_queue_allowed` from `catalog_engine`.
 - `backend/scenthunter_next_engine/runtime.py` imports `catalog_engine` for shadow-search fallback behavior.
 - `backend/scenthunter_next_engine/catalog_url_hygiene.py` imports `backend.catalog_engine`.
-| `backend/scrapers/notino/affiliate_feed.py` | Legacy feed connector, import/bootstrap scripts and diagnostics only | Retained for historical parsing and controlled offline diagnostics; not used by the production Catalog-First Notino worker | Keep isolated and non-dispatchable in production; the active worker uses `app.connectors.notino_public.NotinoPublicStorefrontConnector` |
 - `backend/app/workers/notino_runtime.py` loads `product_catalog.json` as a conservative fallback matcher.
 - `backend/scripts/ingest_notino_catalog.py`, `bootstrap_notino_postgres.py`, seed/backfill scripts and comparison tools still read `product_catalog.json`.
 - `backend/catalog_family_coverage.py` reads `family_registry.json`; legacy matching and tests also consume it.
@@ -85,7 +84,6 @@ Confirmed non-test/non-script runtime references include:
 | `backend/scenthunter_next_engine/runtime.py` | `catalog_engine` | Next Engine shadow/compatibility route; isolate and test before retirement |
 | `backend/scenthunter_next_engine/catalog_url_hygiene.py` | `catalog_engine` | Operational diagnostic; preserve until replaced |
 | `backend/scenthunter_next_engine/deloox_targeted_refresh.py` | `catalog_engine` | Targeted diagnostic/repair tool; preserve until replaced |
-| `backend/scrapers/notino/affiliate_feed.py` | Legacy feed connector, import/bootstrap scripts and diagnostics only | Retained for historical parsing and controlled offline diagnostics; not used by the production Catalog-First Notino worker | Keep isolated and non-dispatchable in production; the active worker uses `app.connectors.notino_public.NotinoPublicStorefrontConnector` |
 | `backend/offer_engine/refresh_worker.py` | `scenthunter_next_engine.catalog_repository` | Legacy refresh path; verify schedules and runtime usage before deactivation |
 | `backend/phase0_baseline_worker.py` | `scenthunter_next_engine.phase0_baseline_jobs` | Old SQLite baseline worker; keep isolated until operational replacement is proven |
 | `app.matching.legacy_fallback` | `scenthunter_next_engine.next_engine_service` | Deliberate compatibility fallback; PostgreSQL matching has precedence |
