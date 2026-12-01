@@ -28,7 +28,7 @@ class FakeNotinoConnector:
         if external_product_id != "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/":
             return None
         return {
-            "external_product_id": "CJ-123",
+            "external_product_id": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
             "title": "Dior Sauvage Eau de Parfum 100 ml",
             "price": "89.90",
             "currency": "EUR",
