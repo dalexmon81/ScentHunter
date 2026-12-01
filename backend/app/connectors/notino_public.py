@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
@@ -188,7 +189,7 @@ class NotinoPublicStorefrontConnector(StoreConnector):
         candidate = {"url": url, "name": query, "brand": brand, "source": "known-product-url"}
         session = self._scraper._new_session()
         try:
-            result = self._scraper._reader_product(session, candidate, query)
+            result = self._scraper._reader_product(session, candidate, query, _allow_variants=False)
         except requests.RequestException as exc:
             raise ConnectorUnavailable(
                 f"Notino product page unavailable: {type(exc).__name__}: {exc}"
