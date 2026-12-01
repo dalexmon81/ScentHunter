@@ -1572,11 +1572,23 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     selected_evidence = None
     for record in records:
         evidence = _structured_record_to_evidence(record)
-        name, brand, _record_url, price, size = evidence
+        name, brand, record_url, price, size = evidence
         if not name:
             continue
         if not _query_matches_name(f"{brand} {name}".strip(), query):
             continue
+        if record_url:
+            record_safe_url = _allowed_url(record_url, BASE_URL)
+            if not record_safe_url:
+                continue
+            record_path = re.sub(r"/p-\\d+/?$", "", urlparse(record_safe_url).path).rstrip("/")
+            target_path = re.sub(r"/p-\\d+/?$", "", urlparse(safe_url).path).rstrip("/")
+            record_id = re.search(r"/p-(\\d+)/?$", urlparse(record_safe_url).path)
+            target_id = re.search(r"/p-(\\d+)/?$", urlparse(safe_url).path)
+            if record_path != target_path:
+                continue
+            if record_id and target_id and record_id.group(1) != target_id.group(1):
+                continue
         selected = record
         selected_evidence = evidence
         break
