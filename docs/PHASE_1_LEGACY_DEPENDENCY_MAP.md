@@ -56,7 +56,7 @@ The old paths above contain imports only; the implementation exists once in the 
 
 - `app.discovery.dispatch` is the shared pagination/queue-dispatch policy used by both Notino and legacy retailer discovery handlers.
 - `app.extraction.product` is the shared known-product and price/stock fetch boundary used by both Notino and legacy retailer workers. It preserves raw fields; it does not parse, match or publish.
-- Retailer-specific transport and parsing remain in `legacy app.connectors.notino_feed`, `app.connectors.legacy_scrapers` and `backend/scrapers/*`; no scraper code was copied or rewritten.
+- Notino production transport is now isolated in `app.connectors.notino_public` and reuses the bounded public Notino.fr scraper functions. The legacy CJ/VIV parser remains only for offline historical diagnostics; it is not called by discovery, fetch, refresh or catalog search.
 - `app.repositories.ingestion_runs` owns transaction-scoped run persistence; the worker path is a compatibility re-export.
 
 ## Proposed extraction sequence
@@ -64,7 +64,7 @@ The old paths above contain imports only; the implementation exists once in the 
 1. [x] Create/retain characterization tests for normalization, canonical matching, connector contracts, worker behavior and discovery dispatch; additional retailer parser and legacy catalog persistence coverage remains in its existing suites.
 2. [x] Move normalization/identity helpers into `app/catalog` and canonical matching into `app/matching`; keep old import paths as compatibility wrappers.
 3. [ ] Move source-specific parsing into `app/connectors` only where the new adapter can call the exact existing parser; do not fork parser logic.
-4. Separate Notino XML download/parse from legacy SQLite writes. Keep the authorized feed source in service until direct Notino discovery is proven for search, product detail, price, currency, availability and EAN.
+4. [x] Replace Notino production discovery/fetch/refresh with public Notino.fr storefront observations. Retain the CJ/VIV parser only for offline historical diagnostics; verify direct storefront price, currency, availability and canonical identity before production publication.
 5. [x] Move offer ingestion/persistence into `app/offers` and pricing refresh into `app/pricing` while preserving caller-owned database transaction boundaries.
 6. Replace legacy scripts/workflows one at a time and record the replacement path.
 7. Run repository-wide import/reference checks and the relevant test suites. Delete a legacy module only when references are zero, compatibility is unnecessary, and rollback is documented.
