@@ -130,7 +130,8 @@ class NotinoPublicStorefrontConnector(StoreConnector):
                 # later operator-approved retry than to hammer the storefront.
                 if 429 in statuses:
                     raise ValueError("notino_public_storefront_http_429")
-                if statuses and all(status in {401, 403} for status in statuses if status is not None):
+                known_statuses = [status for status in statuses if status is not None]
+                if known_statuses and all(status in {401, 403} for status in known_statuses):
                     raise ValueError("notino_public_storefront_access_blocked")
                 successful = any(status == 200 for status in statuses)
                 if not successful and attempts:
