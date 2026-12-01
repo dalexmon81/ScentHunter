@@ -1713,7 +1713,7 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
     currency_explicit = (
         item.get("currency_explicit") is True
         or "€" in raw_price_text
-        or bool(re.search(r"\\bEUR\\b", raw_price_text, re.I))
+        or bool(re.search(r"\bEUR\b", raw_price_text, re.I))
     )
     raw_currency = str(item.get("currency") or "").upper()
     if not currency_explicit or (raw_currency and raw_currency != "EUR"):
