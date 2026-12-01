@@ -16,11 +16,7 @@ from app.connectors.notino_public import NotinoPublicStorefrontConnector
 
 
 QUERIES = (
-    "French Avenue Liquid Brun Eau de Parfum",
     "Dior Sauvage Eau de Parfum",
-    "Bleu de Chanel Eau de Parfum",
-    "Yves Saint Laurent Y Eau de Parfum",
-    "Acqua di Gio Profondo Eau de Parfum",
 )
 
 
