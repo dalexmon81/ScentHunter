@@ -47,7 +47,7 @@ jobs:
           from app.db import make_engine
           from app.workers import tasks as _registered_tasks
           from app.workers.runtime import get_handler
-          from app.workers.postgres_queue import finish, fail_or_retry
+          from app.workers.postgres_queue import enqueue, finish, fail_or_retry
 
           STORE_ID = "bd8c751f-d9a5-48d4-b308-914e2dad9992"
           PILOT_WORKER = "parfumcity-targeted-pilot"
@@ -131,6 +131,10 @@ jobs:
                           "error": type(exc).__name__ + ": " + str(exc)}
 
           try:
+              # Create exactly one bounded discovery job; limit=10 caps the
+              # number of product fetch jobs this pilot can generate.
+              discovery_job_id = enqueue("discover", {"store_id": STORE_ID, "limit": 10})
+              print("PARFUMCITY_DISCOVERY_JOB=" + discovery_job_id)
               discovery_started = datetime.now(timezone.utc)
               discovery = claim_queued_discovery()
               if discovery is None:
@@ -208,7 +212,7 @@ jobs:
           PY
           )"
           encoded="$(printf '%s' "$python_script" | base64 -w0)"
-          remote_command="/bin/sh -lc 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'"
+          remote_command="/bin/sh -lc 'cd /app/backend && echo $encoded | base64 -d | SCENTHUNTER_DISCOVERY_QUERIES_PARFUMCITY=\"Hawas Ice;Liquid Brun;9 PM Night Out\" /app/.venv/bin/python'"
           remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 180 2>&1)" || {
             if grep -Fq "PARFUMCITY_PILOT_DEFERRED_COOLDOWN=" <<< "$remote_output"; then
               printf '%s\n' "$remote_output"
