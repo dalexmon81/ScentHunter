@@ -1148,10 +1148,11 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
             name = jsonld_name
 
         brand = _extract_brand(product_json)
-    if not brand:
-        brand = _brand_from_product_url(url)
         price, currency, availability = _extract_offer_data(product_json)
         image = _extract_image_url(product_json.get("image"))
+
+    if not brand:
+        brand = _brand_from_product_url(url)
 
     if not image:
         image = _extract_page_image(soup, name)
