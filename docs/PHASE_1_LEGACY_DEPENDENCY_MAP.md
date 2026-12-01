@@ -16,7 +16,7 @@ No legacy runtime file is safe to delete in this slice. The current PostgreSQL p
 | `backend/product_catalog.json` | `backend/main.py`; `scenthunter_next_engine` repository/runtime/CLI; Notino fallback matcher; seed and backfill scripts; comparison tests | Still supplies canonical identities to fallback matching, import and audit tools | Preserve as immutable migration input; build a deterministic import/reconciliation report before any retirement |
 | `backend/family_registry.json` | `backend/main.py`; `backend/catalog_family_coverage.py`; `product_matcher.py`; hydration tests and diagnostics | Supplements family aliases/variant resolution and remains a test fixture/source | Extract aliases into canonical DB with count/hash reconciliation; retain read-only compatibility until parity is proven |
 | `backend/scrapers/*` | Legacy catalog engine, connector adapters, scripts and diagnostics | Parser functions are reused by newer connector adapters and operational diagnostics | Keep parser implementations; test each adapter independently before extracting or changing parser behavior |
-| `backend/scrapers/notino/affiliate_feed.py` | `app/connectors/notino_feed.py`; `app/workers/notino_runtime.py`; import/bootstrap scripts; legacy catalog DB helpers | Authorized CJ/VIV XML remains current Notino ingestion source and still calls legacy DB helpers in utility paths | Separate feed transport/parser from old SQLite persistence; keep CJ feed active until direct Notino replacement passes full live acceptance |
+| `backend/scrapers/notino/affiliate_feed.py` | Legacy feed connector, import/bootstrap scripts and diagnostics only | Retained for historical parsing and controlled offline diagnostics; not used by the production Catalog-First Notino worker | Keep isolated and non-dispatchable in production; the active worker uses `app.connectors.notino_public.NotinoPublicStorefrontConnector` |
 | `backend/offer_engine/refresh_worker.py` | Legacy scheduled refresh configuration and scripts/workflows | Separate legacy refresh route; not the canonical production worker | Prove no active deployment/schedule references it; compare behavior with `app.services.offer_refresh` before disabling |
 | `backend/phase0_baseline_worker.py` | Legacy Phase 0 workflow and old admin endpoints | Uses the old SQLite job flow and is not part of the current PostgreSQL production worker | Keep isolated; use PostgreSQL read-only audit reports for future baselines |
 
@@ -26,7 +26,7 @@ No legacy runtime file is safe to delete in this slice. The current PostgreSQL p
 - `backend/catalog_family_coverage.py` imports `_deloox_persist_products` and `_deloox_queue_allowed` from `catalog_engine`.
 - `backend/scenthunter_next_engine/runtime.py` imports `catalog_engine` for shadow-search fallback behavior.
 - `backend/scenthunter_next_engine/catalog_url_hygiene.py` imports `backend.catalog_engine`.
-- `backend/scrapers/notino/affiliate_feed.py` imports `DB_PATH`, `db` and `_notino_variant_url` from `catalog_engine` in legacy helper paths.
+| `backend/scrapers/notino/affiliate_feed.py` | Legacy feed connector, import/bootstrap scripts and diagnostics only | Retained for historical parsing and controlled offline diagnostics; not used by the production Catalog-First Notino worker | Keep isolated and non-dispatchable in production; the active worker uses `app.connectors.notino_public.NotinoPublicStorefrontConnector` |
 - `backend/app/workers/notino_runtime.py` loads `product_catalog.json` as a conservative fallback matcher.
 - `backend/scripts/ingest_notino_catalog.py`, `bootstrap_notino_postgres.py`, seed/backfill scripts and comparison tools still read `product_catalog.json`.
 - `backend/catalog_family_coverage.py` reads `family_registry.json`; legacy matching and tests also consume it.
@@ -85,7 +85,7 @@ Confirmed non-test/non-script runtime references include:
 | `backend/scenthunter_next_engine/runtime.py` | `catalog_engine` | Next Engine shadow/compatibility route; isolate and test before retirement |
 | `backend/scenthunter_next_engine/catalog_url_hygiene.py` | `catalog_engine` | Operational diagnostic; preserve until replaced |
 | `backend/scenthunter_next_engine/deloox_targeted_refresh.py` | `catalog_engine` | Targeted diagnostic/repair tool; preserve until replaced |
-| `backend/scrapers/notino/affiliate_feed.py` | `catalog_engine` | Legacy helper paths used by current feed processing; separate persistence from transport/parser without disabling feed |
+| `backend/scrapers/notino/affiliate_feed.py` | Legacy feed connector, import/bootstrap scripts and diagnostics only | Retained for historical parsing and controlled offline diagnostics; not used by the production Catalog-First Notino worker | Keep isolated and non-dispatchable in production; the active worker uses `app.connectors.notino_public.NotinoPublicStorefrontConnector` |
 | `backend/offer_engine/refresh_worker.py` | `scenthunter_next_engine.catalog_repository` | Legacy refresh path; verify schedules and runtime usage before deactivation |
 | `backend/phase0_baseline_worker.py` | `scenthunter_next_engine.phase0_baseline_jobs` | Old SQLite baseline worker; keep isolated until operational replacement is proven |
 | `app.matching.legacy_fallback` | `scenthunter_next_engine.next_engine_service` | Deliberate compatibility fallback; PostgreSQL matching has precedence |
@@ -123,10 +123,10 @@ A read-only scan of all **56** workflow YAML files on this branch was completed.
 
 | Workflow / runtime file | Trigger or role | Finding and boundary |
 |---|---|---|
-| `.github/workflows/notino-cj-feed-import.yml` | Daily schedule `17 5 * * *` plus manual dispatch | Retired legacy CJ/VIV production import path. Direct public Notino.fr storefront discovery is the intended Catalog-First source; do not manually dispatch this workflow. |
+| `.github/workflows/notino-cj-feed-import.yml` | Manual dispatch retained but job hard-disabled | Retired legacy CJ/VIV import workflow; it cannot run production imports | Keep disabled; public Notino.fr storefront worker is the sole production acquisition path |
 | `.github/workflows/notino-cj-production-feed-monitor.yml` | Every 6 hours (`17 */6 * * *`) plus manual/maintenance triggers | Read-only production feed/parser and PostgreSQL offer monitor. It does not publish or import offers. |
 | `.github/workflows/notino-catalog-diagnostics.yml` | Daily (`47 6 * * *`), manual, after successful Fly Deploy | Read-only public PostgreSQL catalog/search diagnostic for Dior Sauvage EDP formats and exclusion of unverified Parfum results. |
-| `.github/workflows/fly.yml` | Push to `main` with runtime paths | Production deploy workflow. It stages existing CJ credentials and feed URL and enables the current active offer refresh setting. No changes to this workflow or production secrets were made in Phase 1. |
+| `.github/workflows/fly.yml` | Push to `main` with runtime paths | Production deploy workflow; no longer stages CJ credentials or runs the legacy CJ bootstrap | Deploy the public-storefront Notino worker with the rest of the PostgreSQL runtime |
 | `.github/workflows/fly-pilot.yml` | Isolated pilot deploy workflow | Configures CJ feed in the separate pilot app and exercises catalog ingestion; not the production app. |
 | `.github/workflows/fly-pilot-notino-ingestion.yml` | Explicit dispatch or pilot marker | Runs authorized feed ingestion against the isolated pilot catalog and verifies persisted offer/search visibility. |
 | `.github/workflows/backend-parser-regression.yml` | PR/push regression; live CJ checks require explicit opt-in | Runs parser, hydration and staging tests; public Notino fallback smoke is read-only. Two full live CJ parser checks were skipped in this PR run by design. |
