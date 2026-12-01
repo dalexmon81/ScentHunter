@@ -266,3 +266,23 @@ After the Notino/Phase 0 PR is merged, the main-branch workflow will either:
 - fail closed before API calls if RESTORE_DRILL_DATABASE_URL still points to the historical 0006 clone or to an unexpected schema.
 
 This makes the missing 0007 API check explicit and automatic, but it does not replace the independent logical backup/restore or approved RPO/RTO procedure.
+
+
+### 8.2 Operational-versus-backup freshness check (2026-12-01)
+
+A read-only comparison across the operational branch, the existing backup branch and the 0007 restore clone shows that the backup branch and restore clone both contain the same 2026-11-25 dataset, not the current operational dataset.
+
+| Table | Operational (2026-12-01) | Backup / restore clone (2026-11-25) | Difference |
+|---|---:|---:|---:|
+| offers | 177 | 167 | +10 |
+| price_history | 13,188 | 10,832 | +2,356 |
+| ingestion_raw | 84,033 | 62,151 | +21,882 |
+| ingestion_queue_jobs | 211,308 | 188,915 | +22,393 |
+| ingestion_runs | 87,038 | 64,601 | +22,437 |
+| store_products | 33,250 | 33,250 | 0 |
+
+Latest operational rows were written through 2026-12-01 05:51 UTC; the latest offer/history rows on the backup/restore clone are from 2026-11-25 17:38 UTC. The existing clone is therefore structurally valid at revision 0007 but materially stale and cannot serve as a current operational restore proof.
+
+Neon project metadata reports a 21,600-second (6-hour) history-retention window. The operational branch has no configured snapshot schedule. The only listed manual snapshot is attached to the separate default production branch, not the operational branch. No RPO/RTO claim is approved or supported by this evidence.
+
+**Required before Phase 0 closure:** create a fresh backup point from the operational branch, restore it into a new disposable clone, verify schema/data consistency and application-level read-only API smoke against that clone, then approve and document explicit RPO/RTO targets and a recurring backup/snapshot policy. Do not reset or overwrite the existing backup/restore branches as part of this step.
