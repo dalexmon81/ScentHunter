@@ -39,6 +39,15 @@ def _iso(value):
     return value.isoformat() if value is not None else None
 
 
+def _is_active_public_notino_offer(row: dict) -> bool:
+    """Only direct storefront observations satisfy the Notino Phase 0 source gate."""
+    return (
+        row.get("offer_status") == "active"
+        and row.get("ingestion_status") == "promoted"
+        and row.get("source") == "notino_public_storefront"
+    )
+
+
 @router.get("/admin/phase0/postgres-baseline")
 def postgres_phase0_baseline(authorization: str = Header(default="")):
     """Return a point-in-time catalog/retailer snapshot without writing anything."""
@@ -155,10 +164,7 @@ def postgres_phase0_baseline(authorization: str = Header(default="")):
                 "active_offers": sum(row["offer_status"] == "active" for row in offers),
                 "publishable_offers": sum(row["is_valid_offer"] for row in offers),
                 "notino_public_storefront_offers": sum(
-                    row["offer_status"] == "active"
-                    and row["ingestion_status"] == "promoted"
-                    and row["source"] == "notino_public_storefront"
-                    for row in offers
+                    _is_active_public_notino_offer(row) for row in offers
                 ) if scope_name == "notino" else 0,
                 "offers": offers,
             })
