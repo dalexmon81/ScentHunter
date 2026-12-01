@@ -95,6 +95,16 @@ class NotinoPublicConnectorTests(unittest.TestCase):
         self.assertEqual(parsed["availability"], "in_stock")
         self.assertTrue(self.connector.validate_offer(parsed).valid)
 
+    def test_http_429_is_terminal_for_one_discovery_attempt(self):
+        class RateLimitedScraper(FakeScraper):
+            def _search_public(self, query):
+                return ([], {"direct": [{"status": 429}], "reader": [{"status": 429}]})
+
+        connector = NotinoPublicStorefrontConnector(scraper_module=RateLimitedScraper())
+        with patch.dict(os.environ, {"SCENTHUNTER_DISCOVERY_QUERIES_NOTINO": "Dior Sauvage"}):
+            with self.assertRaisesRegex(ValueError, "notino_public_storefront_http_429"):
+                asyncio.run(connector.discover_products(limit=10))
+
     def test_connector_rejects_foreign_product_urls(self):
         with self.assertRaises(ValueError):
             asyncio.run(self.connector.fetch_product("https://www.notino.de/dior/sauvage/p-1/"))
