@@ -48,7 +48,7 @@ jobs:
       - name: Run Phase 0 backend unit tests
         working-directory: backend
         env:
-          PYTHONPATH: .
+          PYTHONPATH: ..:.
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Run Notino parser and catalog-link regressions
