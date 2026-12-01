@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from datetime import timezone
 from decimal import Decimal
 from uuid import uuid4
 
@@ -87,7 +88,7 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
             raw = session.scalar(select(IngestionRaw).where(
                 IngestionRaw.id == offer.ingestion_raw_id
             ))
-            self.assertEqual(offer.captured_at.isoformat(), observed_at)
+            self.assertEqual(offer.captured_at.replace(tzinfo=timezone.utc).isoformat(), observed_at)
             self.assertEqual(raw.raw_payload["source"], "notino_public_storefront")
             self.assertEqual(raw.raw_payload["observed_at"], observed_at)
 
