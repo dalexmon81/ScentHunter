@@ -39,6 +39,26 @@ class FakeScraper:
         return Session()
 
     @staticmethod
+    def _request(session, url):
+        class Response:
+            text = "<html>direct product page</html>"
+        return Response()
+
+    @staticmethod
+    def _parse_product(url, html, query):
+        return {
+            "name": "Dior Sauvage Eau de Parfum 100 ml",
+            "brand": "Dior",
+            "price": "89.90 €",
+            "price_num": 89.90,
+            "currency": "EUR",
+            "availability": "in stock",
+            "available": True,
+            "size_ml": 100,
+            "url": url,
+        }
+
+    @staticmethod
     def _reader_product(session, candidate, query, _allow_variants=True):
         return {
             "name": "Dior Sauvage Eau de Parfum 100 ml",
