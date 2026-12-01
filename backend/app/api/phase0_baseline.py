@@ -45,6 +45,9 @@ def _is_active_public_notino_offer(row: dict) -> bool:
         row.get("offer_status") == "active"
         and row.get("ingestion_status") == "promoted"
         and row.get("source") == "notino_public_storefront"
+        and row.get("raw_source") == "notino_public_storefront"
+        and bool(row.get("observed_at"))
+        and row.get("is_valid_offer") is True
     )
 
 
@@ -138,6 +141,14 @@ def postgres_phase0_baseline(authorization: str = Header(default="")):
                 "availability": offer.availability,
                 "captured_at": _iso(offer.captured_at),
                 "source": offer.source,
+                "raw_source": (
+                    raw.raw_payload.get("source")
+                    if raw and isinstance(raw.raw_payload, dict) else None
+                ),
+                "observed_at": (
+                    raw.raw_payload.get("observed_at")
+                    if raw and isinstance(raw.raw_payload, dict) else None
+                ),
                 "offer_status": offer.status,
                 "ingestion_status": raw.status if raw else "missing_raw_record",
                 "match_method": raw.match_method if raw else None,
