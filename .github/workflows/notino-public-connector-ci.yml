@@ -76,7 +76,7 @@ jobs:
         run: python -m pytest -q tests/test_notino_search_adapter.py tests/test_catalog_first_search.py
 
       - name: Probe live Notino public storefront (read-only, maximum two product pages)
-        if: ${{ github.event.pull_request.head.ref == 'phase0/notino-public-storefront-ingestion' }}
+        if: false # GitHub-hosted runner received HTTP 403; live verification must run from Fly AMS
         env:
           PYTHONPATH: backend
           SCENTHUNTER_DISCOVERY_QUERIES_NOTINO: "Dior Sauvage Eau de Parfum"
