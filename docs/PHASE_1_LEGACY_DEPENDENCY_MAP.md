@@ -87,7 +87,7 @@ Confirmed non-test/non-script runtime references include:
 | `backend/offer_engine/refresh_worker.py` | `scenthunter_next_engine.catalog_repository` | Legacy refresh path; verify schedules and runtime usage before deactivation |
 | `backend/phase0_baseline_worker.py` | `scenthunter_next_engine.phase0_baseline_jobs` | Old SQLite baseline worker; keep isolated until operational replacement is proven |
 | `app.matching.legacy_fallback` | `scenthunter_next_engine.next_engine_service` | Deliberate compatibility fallback; PostgreSQL matching has precedence |
-| `app.connectors.notino_feed` | `scrapers.notino.affiliate_feed` | Current authorized CJ/VIV transport/parser adapter; keep until direct Notino discovery passes full live acceptance |
+| `app.connectors.notino_feed` | `scrapers.notino.affiliate_feed` | Retired CJ/VIV transport/parser adapter; no longer imported by the production worker | Keep as isolated legacy diagnostics only; `app.connectors.notino_public.NotinoPublicStorefrontConnector` is the production adapter |
 
 The same graph shows numerous references from tests and scripts. These are retained intentionally as characterization, migration, audit or recovery tools; they must not be deleted merely to reduce import counts.
 
