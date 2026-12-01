@@ -332,9 +332,9 @@ present. Old CJ/VIV offers cannot satisfy that gate.
 
 The focused PR CI passed the backend unit suite, Notino parser/catalog tests,
 workflow YAML validation, PostgreSQL compatibility and canonical discovery
-regressions. A GitHub-hosted runner received HTTP 403 from Notino's public
-search endpoint, so that environment-specific probe is not used as a release
-gate. The Fly deployment runs the bounded pilot from the production worker's
+regressions. GitHub-hosted runner probes did not return usable Notino public results
+(HTTP 403 on one probe and zero discovered candidates on another), so that
+environment-specific egress is not used as the release gate. The Fly deployment runs the bounded pilot from the production worker's
 network instead. It caps the run at two product pages, validates all pages
 before opening a database connection, uses the shared canonical
 matching/validation and offer-persistence path, and creates no queue jobs. If
