@@ -280,3 +280,24 @@ attempted and the remaining row can be retried by the worker, obtain explicit
 operator approval before either marking this exact job terminally failed or
 allowing a further ParfumCity attempt. Do not enqueue another discovery and do
 not increase the fetch cap.
+
+
+## 11. ParfumCity pilot job terminally stopped — 2026-12-01
+
+**Correction to section 10:** following explicit operator authorization, the
+single pilot discovery job `bd7647fd-f831-4dec-b06a-56ca603bf46e` was changed
+from `queued` to terminal `failed` in the operational PostgreSQL queue.
+
+The update was guarded by the exact job UUID, stage `discover`, prior status
+`queued`, and `attempts = 1`. The database returned the updated row:
+
+- Status: `failed`
+- Attempts: 1 of 5 (no additional attempt)
+- Finished at: `2026-12-01T05:01:02.394Z`
+- Last error retains the original HTTP 429 and records the operator-authorized
+  terminal stop.
+
+A subsequent read-only verification confirmed the same terminal status and
+that ParfumCity still has zero active persisted offers. No other queue rows,
+stores, offers, or configuration were changed by this operation. No new
+discovery or fetch job was created.
