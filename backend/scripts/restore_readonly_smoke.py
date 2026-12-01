@@ -16,6 +16,7 @@ from sqlalchemy import text
 
 EXPECTED_DATABASE = os.environ.get("RESTORE_EXPECTED_DATABASE", "scenthunter_offerfirst")
 SEARCH_QUERY = os.environ.get("RESTORE_SMOKE_SEARCH_QUERY", "Vulcan Feu")
+EXPECTED_SCHEMA_REVISION = os.environ.get("RESTORE_EXPECTED_SCHEMA_REVISION", "").strip()
 
 
 def fail(message: str) -> None:
@@ -71,6 +72,12 @@ def main() -> int:
                 revision = "0006_postgres_ingestion_queue"
             else:
                 fail("Restore clone has a partial Phase 2 store_product_id schema")
+
+            if EXPECTED_SCHEMA_REVISION and revision != EXPECTED_SCHEMA_REVISION:
+                fail(
+                    f"Restore clone schema revision mismatch: expected "
+                    f"{EXPECTED_SCHEMA_REVISION!r}, found {revision!r}"
+                )
 
             if revision == "0006_postgres_ingestion_queue":
                 # The historical restore clone predates Phase 2's additive
