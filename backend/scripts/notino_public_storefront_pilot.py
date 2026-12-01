@@ -20,7 +20,7 @@ from app.db import make_engine
 from app.matching.legacy_fallback import build_legacy_matcher
 from app.models import Store
 from app.offers.ingestion import persist_connector_record
-from app.search.catalog import _eligible_offer_rows
+from app.search.catalog import _eligible_offer_rows, search_catalog
 
 
 MAX_PRODUCTS = 2
@@ -98,6 +98,18 @@ def main() -> int:
                 if item.get("offer_id") and item["status"] == "promoted"
             }
             publishable = len(eligible_ids.intersection(published_ids))
+            pilot_urls = {
+                item["product_url"] for item in outcomes
+                if item.get("product_url") and item["status"] == "promoted"
+            }
+            search_result = search_catalog(session, "Dior Sauvage", now=now)
+            visible_urls = {
+                offer.get("product_url")
+                for product in search_result.get("results", [])
+                for offer in product.get("offers", [])
+                if offer.get("product_url") in pilot_urls
+            }
+            catalog_search_visible = len(visible_urls)
 
         summary = {
             "query_count": len(queries),
@@ -105,12 +117,13 @@ def main() -> int:
             "fetched": sum(item["status"] != "not_found_or_unverified" for item in outcomes),
             "promoted": sum(item["status"] == "promoted" for item in outcomes),
             "publishable": publishable,
+            "catalog_search_visible": catalog_search_visible,
             "outcomes": outcomes,
         }
         print("NOTINO_PUBLIC_STOREFRONT_PILOT=" + json.dumps(summary, sort_keys=True))
-        if publishable < 1:
+        if publishable < 1 or catalog_search_visible < 1:
             raise RuntimeError(
-                "Bounded Notino public-storefront pilot did not produce one publishable offer"
+                "Bounded Notino pilot did not produce one publishable offer visible in canonical catalog search"
             )
         print("NOTINO_PUBLIC_STOREFRONT_PILOT_RESULT=PASS")
         return 0
