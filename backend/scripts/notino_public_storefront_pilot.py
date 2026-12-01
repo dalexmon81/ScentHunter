@@ -48,6 +48,51 @@ def main() -> int:
     if len(products) > MAX_PRODUCTS:
         raise RuntimeError("Notino public discovery exceeded the two-product pilot cap")
 
+    # Read and validate every candidate before opening a database connection.
+    # A storefront block, missing EUR evidence or ambiguous product page must
+    # never leave partial production rows behind.
+    verified_products = []
+    preflight_outcomes: list[dict] = []
+    for product in products:
+        try:
+            raw_record = asyncio.run(connector.fetch_product(product.external_product_id))
+            if raw_record is None:
+                preflight_outcomes.append({
+                    "product_url": product.product_url,
+                    "status": "not_found_or_unverified",
+                })
+                continue
+            parsed = connector.parse_raw(raw_record)
+            validation = connector.validate_offer(parsed)
+            if not validation.valid:
+                preflight_outcomes.append({
+                    "product_url": product.product_url,
+                    "status": "rejected",
+                    "errors": list(validation.errors),
+                })
+                continue
+            verified_products.append((product, dict(raw_record)))
+        except Exception as exc:
+            preflight_outcomes.append({
+                "product_url": product.product_url,
+                "status": "error",
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+
+    if not verified_products:
+        summary = {
+            "query_count": len(queries),
+            "discovered": len(products),
+            "verified_product_pages": 0,
+            "database_touched": False,
+            "queue_touched": False,
+            "outcomes": preflight_outcomes,
+        }
+        print("NOTINO_PUBLIC_STOREFRONT_PILOT=" + json.dumps(summary, sort_keys=True))
+        raise RuntimeError(
+            "Notino public storefront did not provide one fully verified product page; no database writes made"
+        )
+
     matcher_path = Path(__file__).resolve().parents[1] / "product_catalog.json"
     matcher = build_legacy_matcher(matcher_path)
     engine = make_engine()
@@ -61,20 +106,13 @@ def main() -> int:
                 raise RuntimeError("Active Notino.fr store is missing from the PostgreSQL catalog")
             store_id = store.id
 
-        for product in products:
-            raw_record = asyncio.run(connector.fetch_product(product.external_product_id))
-            if raw_record is None:
-                outcomes.append({
-                    "product_url": product.product_url,
-                    "status": "not_found_or_unverified",
-                })
-                continue
+        for product, raw_record in verified_products:
             with Session(engine) as session, session.begin():
                 result = persist_connector_record(
                     session,
                     connector=connector,
                     store_id=store_id,
-                    raw_record=dict(raw_record),
+                    raw_record=raw_record,
                     matcher=matcher,
                 )
                 outcomes.append({
@@ -114,10 +152,11 @@ def main() -> int:
         summary = {
             "query_count": len(queries),
             "discovered": len(products),
-            "fetched": sum(item["status"] != "not_found_or_unverified" for item in outcomes),
+            "verified_product_pages": len(verified_products),
             "promoted": sum(item["status"] == "promoted" for item in outcomes),
             "publishable": publishable,
             "catalog_search_visible": catalog_search_visible,
+            "preflight_outcomes": preflight_outcomes,
             "outcomes": outcomes,
         }
         print("NOTINO_PUBLIC_STOREFRONT_PILOT=" + json.dumps(summary, sort_keys=True))
