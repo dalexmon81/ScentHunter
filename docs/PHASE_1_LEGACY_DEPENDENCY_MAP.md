@@ -56,7 +56,7 @@ The old paths above contain imports only; the implementation exists once in the 
 
 - `app.discovery.dispatch` is the shared pagination/queue-dispatch policy used by both Notino and legacy retailer discovery handlers.
 - `app.extraction.product` is the shared known-product and price/stock fetch boundary used by both Notino and legacy retailer workers. It preserves raw fields; it does not parse, match or publish.
-- Notino production transport is now isolated in `app.connectors.notino_public` and reuses the bounded public Notino.fr scraper functions. The legacy CJ/VIV parser remains only for offline historical diagnostics; it is not called by PostgreSQL production discovery, fetch, refresh or canonical catalog search. The old SQLite `catalog_engine.py` path is outside the PostgreSQL-only production runtime.
+- Notino production transport is now isolated in `app.connectors.notino_public` and reuses the bounded public Notino.fr scraper functions. The legacy CJ/VIV parser/import scripts remain in the repository for historical diagnostics and backward compatibility; their production workflows are retired and they are not called by PostgreSQL production discovery, fetch, refresh or canonical catalog search. The old SQLite `catalog_engine.py` path is outside the PostgreSQL-only production runtime.
 - `app.repositories.ingestion_runs` owns transaction-scoped run persistence; the worker path is a compatibility re-export.
 
 ## Proposed extraction sequence
