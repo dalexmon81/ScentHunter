@@ -107,22 +107,29 @@ def main() -> int:
             store_id = store.id
 
         for product, raw_record in verified_products:
-            with Session(engine) as session, session.begin():
-                result = persist_connector_record(
-                    session,
-                    connector=connector,
-                    store_id=store_id,
-                    raw_record=raw_record,
-                    matcher=matcher,
-                )
+            try:
+                with Session(engine) as session, session.begin():
+                    result = persist_connector_record(
+                        session,
+                        connector=connector,
+                        store_id=store_id,
+                        raw_record=raw_record,
+                        matcher=matcher,
+                    )
+                    outcomes.append({
+                        "product_url": product.product_url,
+                        "status": result.status,
+                        "reason": result.reason,
+                        "offer_id": str(result.offer_id) if result.offer_id else None,
+                        "product_variant_id": (
+                            str(result.product_variant_id) if result.product_variant_id else None
+                        ),
+                    })
+            except Exception as exc:
                 outcomes.append({
                     "product_url": product.product_url,
-                    "status": result.status,
-                    "reason": result.reason,
-                    "offer_id": str(result.offer_id) if result.offer_id else None,
-                    "product_variant_id": (
-                        str(result.product_variant_id) if result.product_variant_id else None
-                    ),
+                    "status": "error",
+                    "error": f"{type(exc).__name__}: {exc}",
                 })
 
         now = datetime.now(timezone.utc)
