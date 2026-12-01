@@ -1872,7 +1872,7 @@ def _is_deloox_url(url):
     return host in DELOOX_HOSTS
 
 
-def search(query):
+def search(query, *, deadline=None):
     query = clean(query)
     if not query:
         return []
@@ -1883,7 +1883,8 @@ def search(query):
     seen = set()
 
     try:
-        deadline = time.time() + DISCOVERY_TIMEOUT_SECONDS
+        if deadline is None:
+            deadline = time.time() + DISCOVERY_TIMEOUT_SECONDS
         candidates = _discover(session, query, deadline=deadline)[:MAX_CANDIDATES]
         if not candidates:
             return []
@@ -1945,7 +1946,7 @@ def search(query):
         session.close()
 
 
-def search_stream(query, emit=None):
+def search_stream(query, emit=None, *, deadline=None):
     """ScentHunter scraper contract with explicit discovery state."""
     query = clean(query)
     if not query:
@@ -1958,7 +1959,7 @@ def search_stream(query, emit=None):
         }
 
     try:
-        results = search(query)
+        results = search(query, deadline=deadline)
     except requests.Timeout as exc:
         return {"status": "timeout", "verified": False, "results": [],
                 "error": str(exc), "details": {}}
