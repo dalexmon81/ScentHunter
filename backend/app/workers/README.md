@@ -25,8 +25,8 @@ records.
 
 Connector quarantine is currently a direct health-service action from the
 discovery/fetch/refresh handlers, not a dead-letter queue consumer. Five
-consecutive connector-wide feed failures quarantine the store. Successful feed
-access resets the streak only while the store remains active. Re-enabling a
+consecutive connector-wide source-access failures quarantine the store. Successful
+retailer access resets the streak only while the store remains active. Re-enabling a
 quarantined store is an explicit operator action.
 
 ## Queue and deployment gates
