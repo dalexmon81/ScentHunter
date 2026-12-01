@@ -8,6 +8,12 @@ on:
       - .github/workflows/phase-0-live-baseline.yml
       - backend/app/api/phase0_baseline.py
       - backend/app/search/catalog.py
+      - backend/app/connectors/notino_public.py
+      - backend/app/workers/notino_runtime.py
+      - backend/app/offers/ingestion.py
+      - backend/app/pricing/offer_refresh.py
+      - backend/scrapers/notino/scraper.py
+      - fly.toml
       - backend/postgres_main.py
       - backend/scripts/backfill_notino_verified_gtin.py
       - backend/scripts/bootstrap_notino_postgres.py
