@@ -23,6 +23,15 @@ class FakeScraper:
             normalized["availability"] = "in_stock"
         elif normalized.get("available") is False or availability in {"out of stock", "outofstock", "unavailable"}:
             normalized["availability"] = "out_of_stock"
+        raw_price = str(normalized.get("price") or "")
+        explicit = (
+            normalized.get("currency_explicit") is True
+            or "€" in raw_price
+            or "EUR" in raw_price.upper()
+        )
+        if not explicit:
+            return None
+        normalized["currency_explicit"] = True
         normalized.setdefault("currency", "EUR")
         return normalized
 
@@ -111,6 +120,18 @@ class NotinoPublicConnectorTests(unittest.TestCase):
         with patch.dict(os.environ, {"SCENTHUNTER_DISCOVERY_QUERIES_NOTINO": "Dior Sauvage"}):
             with self.assertRaisesRegex(ValueError, "notino_public_storefront_http_429"):
                 asyncio.run(connector.discover_products(limit=10))
+
+    def test_connector_rejects_price_without_explicit_eur_evidence(self):
+        item = {
+            "name": "Dior Sauvage Eau de Parfum 100 ml",
+            "brand": "Dior",
+            "price": "89.90",
+            "price_num": 89.90,
+            "currency": "EUR",
+            "availability": "in_stock",
+            "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+        }
+        self.assertIsNone(self.connector._to_record(item, "Dior Sauvage Eau de Parfum"))
 
     def test_connector_rejects_foreign_product_urls(self):
         with self.assertRaises(ValueError):
