@@ -204,7 +204,10 @@ class NotinoPublicStorefrontConnector(StoreConnector):
             try:
                 response = self._scraper._request(session, url)
                 item = self._scraper._parse_product(url, response.text or "", query)
-            except requests.RequestException:
+            except requests.RequestException as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status == 429:
+                    raise ValueError("notino_public_product_http_429") from exc
                 # The public reader is a transport fallback only. If it returns
                 # multiple variants for one URL, fail closed rather than assign
                 # a sibling's price/size to this product identifier.
