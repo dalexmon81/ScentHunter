@@ -106,7 +106,7 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
         with patch.object(notino_runtime, "persist_connector_record", return_value=fake_result):
             result = notino_runtime.handle_notino_fetch({
                 "store_id": str(self.store_id),
-                "external_product_id": "CJ-123",
+                "external_product_id": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
             })
         self.assertEqual(result["status"], "promoted")
         with self.sessions() as session:
