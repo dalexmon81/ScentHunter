@@ -1890,14 +1890,17 @@ def search(query):
 
         # Product pages are independent HTTP requests.  Fetch them in parallel
         # so one slow candidate cannot consume the whole store timeout budget.
-        from concurrent.futures import ThreadPoolExecutor, as_completed
+        from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as FuturesTimeoutError
 
         def fetch(url):
             try:
+                request_timeout = _deadline_timeout(deadline)
+                if request_timeout is None:
+                    return None
                 r = session.get(
                     url,
                     headers=HEADERS,
-                    timeout=TIMEOUT,
+                    timeout=request_timeout,
                     allow_redirects=True,
                 )
                 if r.status_code >= 400:
@@ -1908,9 +1911,15 @@ def search(query):
             except Exception:
                 return None
 
-        with ThreadPoolExecutor(max_workers=min(8, len(candidates))) as pool:
-            futures = {pool.submit(fetch, url): url for url in candidates}
-            for future in as_completed(futures):
+        pool = ThreadPoolExecutor(max_workers=min(8, len(candidates)))
+        futures = []
+        try:
+            for url in candidates:
+                if time.time() >= deadline:
+                    break
+                futures.append(pool.submit(fetch, url))
+            remaining = max(0.0, deadline - time.time())
+            for future in as_completed(futures, timeout=remaining):
                 item = future.result()
                 if not item:
                     continue
@@ -1923,6 +1932,13 @@ def search(query):
                 results.append(item)
                 if len(results) >= MAX_RESULTS:
                     break
+        except FuturesTimeoutError:
+            pass
+        finally:
+            for future in futures:
+                if not future.done():
+                    future.cancel()
+            pool.shutdown(wait=False, cancel_futures=True)
 
         return results[:MAX_RESULTS]
     finally:
