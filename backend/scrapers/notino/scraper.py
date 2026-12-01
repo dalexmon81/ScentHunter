@@ -1892,49 +1892,12 @@ def _search_apish(query: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
 
 
 def search(query: str) -> Dict[str, Any]:
-    """Prefer fresh CJ offers; use Notino.fr public product pages as a fallback."""
+    """Search Notino.fr public storefront pages; never use the CJ/VIV feed."""
     query = _clean(query)
     if not query:
         return {
             "status": "success", "verified": True, "results": [],
-            "error": None, "details": {"source": "notino", "empty_query": True},
-        }
-
-    from . import affiliate_feed
-    feed_report = affiliate_feed.search_feed(query)
-    feed_results = feed_report.get("results") if isinstance(feed_report, dict) else None
-    if isinstance(feed_results, list) and feed_results:
-        return {
-            **feed_report,
-            "details": {
-                **(feed_report.get("details") or {}),
-                "source": "cj_viv_authorized_xml",
-                "public_fallback_attempted": False,
-            },
-        }
-
-    feed_details = feed_report.get("details") if isinstance(feed_report, dict) else {}
-    feed_status = feed_report.get("status") if isinstance(feed_report, dict) else "error"
-    feed_error = feed_report.get("error") if isinstance(feed_report, dict) else "invalid_feed_report"
-    apish_rows, apish_diagnostics = _search_apish(query)
-    apish_results = [
-        prepared for row in apish_rows
-        if isinstance(row, dict)
-        for prepared in [_normalise_public_offer(row, query)]
-        if prepared is not None
-    ]
-    if apish_results:
-        for row in apish_results:
-            row["offer_source"] = "api_sh_notino"
-        return {
-            "status": "success", "verified": True, "results": apish_results,
-            "error": None,
-            "details": {
-                "source": "api_sh_notino", "provider": "api_sh",
-                "public_fallback_attempted": True,
-                "feed_status": feed_status, "feed_error": feed_error,
-                "provider_diagnostics": apish_diagnostics,
-            },
+            "error": None, "details": {"source": "notino_public_storefront", "empty_query": True},
         }
 
     try:
@@ -1950,48 +1913,37 @@ def search(query: str) -> Dict[str, Any]:
             "status": "unavailable",
             "verified": False,
             "results": [],
-            "error": f"notino_public_fallback_{type(exc).__name__.lower()}",
+            "error": f"notino_public_search_{type(exc).__name__.lower()}",
             "details": {
                 "source": "notino_public_storefront",
-                "public_fallback_attempted": True,
-                "feed_status": feed_status,
-                "feed_error": feed_error,
+                "public_search_attempted": True,
                 "public_error": type(exc).__name__,
             },
         }
 
     if public_results:
         return {
-            "status": "success",
-            "verified": True,
-            "results": public_results,
+            "status": "success", "verified": True, "results": public_results,
             "error": None,
             "details": {
                 "source": "notino_public_storefront",
-                "public_fallback_attempted": True,
-                "feed_status": feed_status,
-                "feed_error": feed_error,
-                "feed_details": feed_details or {},
-                "api_sh": apish_diagnostics,
+                "public_search_attempted": True,
                 "candidate_count": int(diagnostics.get("candidate_count") or 0),
                 "discovery": diagnostics,
             },
         }
 
-    # An empty response from a protected retailer is not proof that the product
-    # does not exist. Keep it unverified so the API never reports a false NOT_FOUND.
+    # A protected or empty retailer response is not proof that the product
+    # does not exist. Keep it unverified rather than returning a false NOT_FOUND.
     return {
         "status": "unavailable",
         "verified": False,
         "results": [],
-        "error": "notino_public_fallback_no_verified_offers",
+        "error": "notino_public_search_no_verified_offers",
         "details": {
             "source": "notino_public_storefront",
-            "public_fallback_attempted": True,
-            "feed_status": feed_status,
-            "feed_error": feed_error,
-            "feed_details": feed_details or {},
-            "api_sh": apish_diagnostics,
+            "public_search_attempted": True,
+            "candidate_count": int(diagnostics.get("candidate_count") or 0),
             "discovery": diagnostics,
         },
     }
