@@ -22,7 +22,23 @@ finite price, a three-letter uppercase currency code, and explicit availability
 
 ## Pure connector utilities and import boundary
 
-`app.connectors.notino_links` contains the pure Notino/CJ URL validation contract used by read-only search and the authorized feed parser. It has no network or scraper dependency. Package exports are lazy: importing this utility does not eagerly import the retailer adapters or legacy scraper modules.
+`app.connectors.notino_links` is retained for isolated legacy CJ URL diagnostics only. It is not used by the production Notino search or catalog result URLs. Package exports are lazy: importing a pure connector utility does not eagerly import retailer adapters or scraper modules.
+
+## Notino production connector
+
+`NotinoPublicStorefrontConnector` is the production adapter for `notino-fr`.
+It runs bounded operator-configured searches against the public Notino.fr
+storefront (`SCENTHUNTER_DISCOVERY_QUERIES_NOTINO`), then re-fetches each exact
+product page before parsing and publication. It does not call CJ/VIV or API.SH.
+The stable external product ID is the canonical Notino product URL.
+
+The adapter requires a visible EUR symbol in the source price, explicit stock
+state, and a product-page `observed_at` timestamp. That timestamp means when
+ScentHunter fetched the current page; it is not represented as a retailer-authored
+product-update timestamp. Search-result cards alone are never promoted.
+
+The old `NotinoAffiliateFeedConnector` remains exported only for legacy,
+offline and forensic tooling. It is not registered by the production worker.
 
 ## Responsibilities outside the connector
 

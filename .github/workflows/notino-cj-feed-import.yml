@@ -1,4 +1,4 @@
-name: Notino CJ Feed Import
+name: RETIRED — Notino CJ Feed Import
 
 on:
   # Temporarily paused during the Neon quota/restore verification window.
@@ -22,7 +22,7 @@ jobs:
     name: Import authorized Notino CJ feed into PostgreSQL
     # This workflow is manual-only while the Neon operational database is
     # awaiting quota reset and read-only restore verification.
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_production_import == 'AUTHORIZE_NOTINO_PRODUCTION_IMPORT' }}
+    if: false # Retired: Notino production ingestion now uses the public storefront connector.
     runs-on: ubuntu-latest
     timeout-minutes: 22
 

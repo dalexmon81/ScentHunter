@@ -8,6 +8,13 @@ on:
       - .github/workflows/phase-0-live-baseline.yml
       - backend/app/api/phase0_baseline.py
       - backend/app/search/catalog.py
+      - backend/app/connectors/notino_public.py
+      - backend/app/workers/notino_runtime.py
+      - backend/app/offers/ingestion.py
+      - backend/app/pricing/offer_refresh.py
+      - backend/scrapers/notino/scraper.py
+      - backend/scripts/notino_public_storefront_pilot.py
+      - fly.toml
       - backend/postgres_main.py
       - backend/scripts/backfill_notino_verified_gtin.py
       - backend/scripts/bootstrap_notino_postgres.py
@@ -91,13 +98,13 @@ jobs:
               f"- Active stores: {data['totals']['active_stores']}",
               f"- Offers: {data['totals']['offers']} total, {data['totals']['active_offers']} active, {data['totals']['publishable_offers']} publishable",
               "",
-              "| Store | DB status | Offers | Active | Publishable | Raw pending / promoted / rejected | Last successful sync |",
-              "|---|---|---:|---:|---:|---:|---|",
+              "| Store | DB status | Offers | Active | Publishable | Notino public | Raw pending / promoted / rejected | Last successful sync |",
+              "|---|---|---:|---:|---:|---:|---:|---|",
           ]
           for row in stores:
               raw = row.get("raw_ingestion_by_status") or {}
               raw_summary = f"{raw.get('pending', 0)} / {raw.get('promoted', 0)} / {raw.get('rejected', 0)}"
-              lines.append(f"| {row['store']} | {row['status']} | {row['total_offers']} | {row['active_offers']} | {row['publishable_offers']} | {raw_summary} | {row['last_successful_sync_at'] or '—'} |")
+              lines.append(f"| {row['store']} | {row['status']} | {row['total_offers']} | {row['active_offers']} | {row['publishable_offers']} | {row.get('notino_public_storefront_offers', 0)} | {raw_summary} | {row['last_successful_sync_at'] or '—'} |")
           blocking_gaps = []
           for row in stores:
               if not row["database_present"]:
@@ -105,8 +112,8 @@ jobs:
               elif row["status"] == "active" and row["active_offers"] == 0:
                   blocking_gaps.append(f"{row['store']}: active retailer has zero persisted offers")
           notino = next(row for row in stores if row["store"] == "notino")
-          if notino["active_offers"] == 0 and not any("notino:" in gap for gap in blocking_gaps):
-              blocking_gaps.append("notino: no persisted Notino offer for the authorized feed acceptance gate")
+          if notino.get("notino_public_storefront_offers", 0) < 1:
+              blocking_gaps.append("notino: no active, currently publishable offer acquired from the public Notino.fr storefront")
           publishability_warnings = [
               f"{row['store']}: {row['active_offers']} active offers but {row['publishable_offers']} currently publishable"
               for row in stores if row["active_offers"] > 0 and row["publishable_offers"] == 0
@@ -117,7 +124,7 @@ jobs:
           if blocking_gaps:
               lines += ["### Blocking gaps", "", *(f"- {name}" for name in blocking_gaps)]
           else:
-              lines.append("All database-active retailers have at least one persisted offer, and Notino has a persisted offer.")
+              lines.append("All database-active retailers have at least one persisted offer, including one active and currently publishable Notino offer acquired from the public Notino.fr storefront.")
           lines += ["", "### Publishability warnings", ""]
           lines += [f"- {name}" for name in publishability_warnings] if publishability_warnings else ["- None"]
           lines += ["", "## Queue status", "", "| Stage | Status | Jobs |", "|---|---|---:|"]
@@ -148,5 +155,5 @@ jobs:
         if: steps.validate.outputs.gate == 'fail'
         shell: bash
         run: |
-          echo "::error::Phase 0 baseline failed: at least one database-active retailer has no persisted offer, or Notino has no persisted offer."
+          echo "::error::Phase 0 baseline failed: at least one database-active retailer has no persisted offer, or Notino has no active, currently publishable public-storefront offer."
           exit 1

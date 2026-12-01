@@ -173,9 +173,10 @@ A read-only SQL check on 2026-12-01 confirmed recent promoted Notino raw rows
 still carry source timestamps from 2026-11-30 around 09:34 UTC and their
 corresponding offers remain active in storage.
 
-Do not lower the 12-hour freshness threshold or manually restamp old feed
-records. Notino needs a newly updated, authorized CJ/VIV source record for
-each reviewed GTIN before those offers can become public.
+Historical conclusion for the retired CJ/VIV route only: do not lower the
+12-hour freshness threshold or manually restamp old feed records. These old
+CJ/VIV records do not satisfy the current Notino acceptance requirement,
+which is a persisted offer fetched from the public Notino.fr storefront.
 
 ### 8.4 Current Phase 0 decision
 
@@ -184,8 +185,10 @@ remaining proof obligations are:
 
 1. ParfumCity must persist at least one valid offer after the retailer permits
    requests again.
-2. Notino's four reviewed source records need genuinely fresh CJ/VIV timestamps
-   before they can be published; do not weaken the freshness rule.
+2. Notino must run through the public Notino.fr storefront connector and
+   persist at least one active, currently publishable offer with matching
+   offer/raw source markers and a product-page observation timestamp. Existing
+   CJ/VIV records are historical and do not satisfy this source-specific gate.
 3. The restore clone at schema `0007_catalog_identity` has now passed clone,
    count and selected referential-integrity checks, documented in
    `docs/PHASE_0_RESTORE_DRILL_AUDIT.md`. The application-level read-only API
@@ -301,3 +304,66 @@ A subsequent read-only verification confirmed the same terminal status and
 that ParfumCity still has zero active persisted offers. No other queue rows,
 stores, offers, or configuration were changed by this operation. No new
 discovery or fetch job was created.
+
+
+## 12. Notino production source decision — 2026-12-01
+
+The user clarified that Notino research must not use the CJ feed. This
+supersedes the historical CJ/VIV remediation notes in sections 8.3 and 9:
+those sections describe the old feed-backed offers only and are not the
+current production acceptance path.
+
+PR #1043, `phase0/notino-public-storefront-ingestion`, implements the new
+Catalog-First path:
+
+- bounded search queries against the public Notino.fr storefront;
+- re-fetch of each exact product page before publication;
+- explicit EUR price evidence and explicit in-stock/out-of-stock state;
+- a product-page observation timestamp, distinct from a retailer-authored
+  update timestamp;
+- canonical matching, shared validation and PostgreSQL offer persistence;
+- direct Notino product URLs in public catalog results, with no CJ click URL;
+- retired CJ/VIV production import and monitor workflows.
+
+The Phase 0 baseline now separately counts active, currently publishable
+offers whose offer source and raw-page source both identify
+`notino_public_storefront` and whose product-page observation timestamp is
+present. Old CJ/VIV offers cannot satisfy that gate.
+
+The focused PR CI passed the backend unit suite, Notino parser/catalog tests,
+workflow YAML validation, PostgreSQL compatibility and canonical discovery
+regressions. GitHub-hosted runner probes did not return usable Notino public results
+(HTTP 403 on one probe and zero discovered candidates on another), so that
+environment-specific egress is not used as the release gate. The Fly deployment runs the bounded pilot from the production worker's
+network instead. It caps the run at two product pages, validates all pages
+before opening a database connection, uses the shared canonical
+matching/validation and offer-persistence path, and creates no queue jobs. If
+no page is fully verified, the pilot exits without production DB writes. It
+passes only when at least one resulting offer is currently publishable and
+visible in canonical catalog search.
+
+The ParfumCity pilot job
+`bd7647fd-f831-4dec-b06a-56ca603bf46e` is verified in terminal `failed`
+state after one HTTP 429 attempt; it cannot be automatically retried. ParfumCity
+still has zero persisted offers, so the retailer-coverage gate remains open.
+
+The restore clone remains verified at revision `0007_catalog_identity`, but
+the application-level read-only API smoke on that clone, independent logical
+backup/restore, and an approved RPO/RTO recovery procedure remain outstanding.
+
+**Phase 0 remains open. Phase 1 has not started.**
+
+
+## GitHub-hosted Notino access and Fly verification — 2026-12-01
+
+The read-only public-storefront smoke from a GitHub-hosted runner received
+HTTP 403 from the Notino search endpoints. This is runner-network evidence,
+not proof that the Fly worker in Amsterdam is blocked. Repeated GitHub-hosted
+requests have been disabled to avoid hammering the retailer.
+
+The production deploy workflow now runs one read-only Notino public-storefront
+smoke from the started Fly worker after deployment: one configured query,
+maximum two exact product-page fetches, no database access and no queue writes.
+A failure is reported as a warning and leaves the Notino Phase 0 acceptance
+gate open. The actual acceptance gate still requires an active, publishable
+offer persisted with source `notino_public_storefront`.

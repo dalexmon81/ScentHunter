@@ -363,14 +363,19 @@ def _extract_price(text: Any) -> str:
     cleaned = _clean(text)
     matches = list(PRICE_RE.finditer(cleaned))
     if matches:
-        match = matches[-1]
-        raw = match.group(1) or match.group(2) or match.group(3)
-        if raw:
-            try:
-                value = float(raw.replace(",", "."))
-                return f"{value:.2f}".replace(".", ",") + "€"
-            except (TypeError, ValueError):
-                pass
+        for match in reversed(matches):
+            # A bare "price: 99.90" is not currency evidence. Accept only a
+            # visible euro symbol or an explicit EUR marker on the same price.
+            evidence = match.group(0)
+            if "€" not in evidence and not re.search(r"\bEUR\b", evidence, re.I):
+                continue
+            raw = match.group(1) or match.group(2) or match.group(3)
+            if raw:
+                try:
+                    value = float(raw.replace(",", "."))
+                    return f"{value:.2f}".replace(".", ",") + "€"
+                except (TypeError, ValueError):
+                    pass
 
     # Structured JSON is often flattened by readers without a euro symbol.
     # Accept a numeric price only when a nearby EUR marker exists.
@@ -1521,6 +1526,39 @@ def _allowed_url(raw_url: str, base: str = BASE_URL) -> Optional[str]:
     return urlunparse(("https", "www.notino.fr", path, "", "", ""))
 
 
+def _extract_primary_visible_price(soup: BeautifulSoup) -> str:
+    """Extract a visible product price without borrowing recommendation prices."""
+    scoped = BeautifulSoup(str(soup), "html.parser")
+    excluded = (
+        "related", "recommend", "similar", "cross-sell", "upsell",
+        "accessor", "product-carousel",
+    )
+    for node in list(scoped.find_all(True)):
+        if node.parent is None or node.attrs is None:
+            continue
+        labels = " ".join([
+            str(node.get("id") or ""),
+            " ".join(str(value) for value in (node.get("class") or [])),
+            str(node.get("data-testid") or ""),
+            str(node.get("aria-label") or ""),
+        ]).casefold()
+        if any(token in labels for token in excluded):
+            node.decompose()
+    for node in scoped.find_all(True):
+        labels = " ".join([
+            str(node.get("id") or ""),
+            " ".join(str(value) for value in (node.get("class") or [])),
+            str(node.get("data-testid") or ""),
+            str(node.get("itemprop") or ""),
+        ]).casefold()
+        if "price" not in labels:
+            continue
+        value = _clean(node.get_text(" ", strip=True))
+        if "€" in value and _price(value) is not None:
+            return value
+    return ""
+
+
 def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     """Parse one Notino.fr product page using destination-page identity and offer evidence."""
     safe_url = _allowed_url(url, BASE_URL)
@@ -1534,11 +1572,23 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     selected_evidence = None
     for record in records:
         evidence = _structured_record_to_evidence(record)
-        name, brand, _record_url, price, size = evidence
+        name, brand, record_url, price, size = evidence
         if not name:
             continue
         if not _query_matches_name(f"{brand} {name}".strip(), query):
             continue
+        if record_url:
+            record_safe_url = _allowed_url(record_url, BASE_URL)
+            if not record_safe_url:
+                continue
+            record_path = re.sub(r"/p-\d+/?$", "", urlparse(record_safe_url).path).rstrip("/")
+            target_path = re.sub(r"/p-\d+/?$", "", urlparse(safe_url).path).rstrip("/")
+            record_id = re.search(r"/p-(\d+)/?$", urlparse(record_safe_url).path)
+            target_id = re.search(r"/p-(\d+)/?$", urlparse(safe_url).path)
+            if record_path != target_path:
+                continue
+            if record_id and target_id and record_id.group(1) != target_id.group(1):
+                continue
         selected = record
         selected_evidence = evidence
         break
@@ -1551,6 +1601,10 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         return None
 
     name, brand, _record_url, structured_price, structured_size = selected_evidence
+    if not brand:
+        path_parts = [part for part in urlparse(safe_url).path.split("/") if part]
+        if len(path_parts) >= 2:
+            brand = _clean(path_parts[0].replace("-", " "))
     if heading_name and not _query_matches_name(f"{brand} {heading_name}".strip(), query):
         return None
     display_name = heading_name or name
@@ -1567,16 +1621,34 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         meta_values[key] for key in (
             "product:price:amount", "og:price:amount", "price", "itemprop:price",
         ) if meta_values.get(key)
-    ), "")
+    ), "") or _extract_primary_visible_price(soup)
     price = _price(raw_price)
     if price is None:
         return None
-    raw_currency = next((
+
+    offers = selected.get("offers") if isinstance(selected, dict) else None
+    if isinstance(offers, list):
+        offers = next((item for item in offers if isinstance(item, dict)), {})
+    currency_evidence = [
         meta_values[key] for key in (
             "product:price:currency", "og:price:currency", "pricecurrency",
         ) if meta_values.get(key)
-    ), "EUR")
-    if str(raw_currency).upper() != "EUR":
+    ]
+    if isinstance(offers, dict):
+        schema_currency = offers.get("priceCurrency") or offers.get("price_currency")
+        if schema_currency:
+            currency_evidence.append(str(schema_currency))
+    raw_price_text = str(raw_price or "")
+    if "€" in raw_price_text or re.search(r"\bEUR\b", raw_price_text, re.I):
+        currency_evidence.append("EUR")
+    if not currency_evidence:
+        # Some Notino product templates expose currency only in the visible
+        # price. It must match this product's parsed amount, not a shipping or
+        # recommendation price elsewhere on the page.
+        visible_price = _extract_primary_visible_price(soup)
+        if visible_price and abs((_price(visible_price) or 0) - price) < 0.01:
+            currency_evidence.append("EUR")
+    if not currency_evidence or any(str(value).upper() not in {"EUR", "€"} for value in currency_evidence):
         return None
 
     controls_text = " ".join(
@@ -1587,9 +1659,6 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     if not _price_is_plausible(price, size_ml):
         return None
 
-    offers = selected.get("offers") if isinstance(selected, dict) else None
-    if isinstance(offers, list):
-        offers = next((item for item in offers if isinstance(item, dict)), {})
     schema_stock = str(offers.get("availability") or "").lower() if isinstance(offers, dict) else ""
     if "instock" in schema_stock or "limitedavailability" in schema_stock or "onlineonly" in schema_stock:
         stock = False
@@ -1619,6 +1688,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         "price": f"{price:.2f} €",
         "price_num": price,
         "currency": "EUR",
+        "currency_explicit": True,
         "availability": availability,
         "available": True if stock is False else False if stock is True else None,
         "image": image,
@@ -1688,6 +1758,16 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
     if price_num is None or not _price_is_plausible(price_num, item.get("size_ml") or item.get("sizeml")):
         return None
 
+    raw_price_text = str(item.get("price") or "")
+    currency_explicit = (
+        item.get("currency_explicit") is True
+        or "€" in raw_price_text
+        or bool(re.search(r"\bEUR\b", raw_price_text, re.I))
+    )
+    raw_currency = str(item.get("currency") or "").upper()
+    if not currency_explicit or (raw_currency and raw_currency != "EUR"):
+        return None
+
     availability = str(item.get("availability") or "").strip().lower()
     available = item.get("available")
     if available is True:
@@ -1716,6 +1796,7 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
         "price": f"{price_num:.2f} €",
         "price_num": price_num,
         "currency": "EUR",
+        "currency_explicit": True,
         "size_ml": size_ml,
         "availability": availability,
         "available": True if availability == "in_stock" else False if availability == "out_of_stock" else None,
@@ -1892,49 +1973,12 @@ def _search_apish(query: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
 
 
 def search(query: str) -> Dict[str, Any]:
-    """Prefer fresh CJ offers; use Notino.fr public product pages as a fallback."""
+    """Search Notino.fr public storefront pages; never use the CJ/VIV feed."""
     query = _clean(query)
     if not query:
         return {
             "status": "success", "verified": True, "results": [],
-            "error": None, "details": {"source": "notino", "empty_query": True},
-        }
-
-    from . import affiliate_feed
-    feed_report = affiliate_feed.search_feed(query)
-    feed_results = feed_report.get("results") if isinstance(feed_report, dict) else None
-    if isinstance(feed_results, list) and feed_results:
-        return {
-            **feed_report,
-            "details": {
-                **(feed_report.get("details") or {}),
-                "source": "cj_viv_authorized_xml",
-                "public_fallback_attempted": False,
-            },
-        }
-
-    feed_details = feed_report.get("details") if isinstance(feed_report, dict) else {}
-    feed_status = feed_report.get("status") if isinstance(feed_report, dict) else "error"
-    feed_error = feed_report.get("error") if isinstance(feed_report, dict) else "invalid_feed_report"
-    apish_rows, apish_diagnostics = _search_apish(query)
-    apish_results = [
-        prepared for row in apish_rows
-        if isinstance(row, dict)
-        for prepared in [_normalise_public_offer(row, query)]
-        if prepared is not None
-    ]
-    if apish_results:
-        for row in apish_results:
-            row["offer_source"] = "api_sh_notino"
-        return {
-            "status": "success", "verified": True, "results": apish_results,
-            "error": None,
-            "details": {
-                "source": "api_sh_notino", "provider": "api_sh",
-                "public_fallback_attempted": True,
-                "feed_status": feed_status, "feed_error": feed_error,
-                "provider_diagnostics": apish_diagnostics,
-            },
+            "error": None, "details": {"source": "notino_public_storefront", "empty_query": True},
         }
 
     try:
@@ -1950,48 +1994,37 @@ def search(query: str) -> Dict[str, Any]:
             "status": "unavailable",
             "verified": False,
             "results": [],
-            "error": f"notino_public_fallback_{type(exc).__name__.lower()}",
+            "error": f"notino_public_search_{type(exc).__name__.lower()}",
             "details": {
                 "source": "notino_public_storefront",
-                "public_fallback_attempted": True,
-                "feed_status": feed_status,
-                "feed_error": feed_error,
+                "public_search_attempted": True,
                 "public_error": type(exc).__name__,
             },
         }
 
     if public_results:
         return {
-            "status": "success",
-            "verified": True,
-            "results": public_results,
+            "status": "success", "verified": True, "results": public_results,
             "error": None,
             "details": {
                 "source": "notino_public_storefront",
-                "public_fallback_attempted": True,
-                "feed_status": feed_status,
-                "feed_error": feed_error,
-                "feed_details": feed_details or {},
-                "api_sh": apish_diagnostics,
+                "public_search_attempted": True,
                 "candidate_count": int(diagnostics.get("candidate_count") or 0),
                 "discovery": diagnostics,
             },
         }
 
-    # An empty response from a protected retailer is not proof that the product
-    # does not exist. Keep it unverified so the API never reports a false NOT_FOUND.
+    # A protected or empty retailer response is not proof that the product
+    # does not exist. Keep it unverified rather than returning a false NOT_FOUND.
     return {
         "status": "unavailable",
         "verified": False,
         "results": [],
-        "error": "notino_public_fallback_no_verified_offers",
+        "error": "notino_public_search_no_verified_offers",
         "details": {
             "source": "notino_public_storefront",
-            "public_fallback_attempted": True,
-            "feed_status": feed_status,
-            "feed_error": feed_error,
-            "feed_details": feed_details or {},
-            "api_sh": apish_diagnostics,
+            "public_search_attempted": True,
+            "candidate_count": int(diagnostics.get("candidate_count") or 0),
             "discovery": diagnostics,
         },
     }

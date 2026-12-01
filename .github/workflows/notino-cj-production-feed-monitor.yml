@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   verify-production-feed:
+    if: false # Retired: production Notino acquisition is storefront-native.
     name: Verify latest Notino CJ import in production
     runs-on: ubuntu-latest
     timeout-minutes: 3

@@ -35,8 +35,9 @@ Before dispatching the workflow:
 3. Store the clone-only connection URL as the GitHub Actions secret
    `RESTORE_DRILL_DATABASE_URL`. Restrict the secret to the repository and
    remove it after the drill.
-4. Dispatch the workflow only after confirming that the secret targets the
-   disposable clone and that its database name matches the input.
+4. Confirm the secret targets only the disposable clone and the database name
+   matches `scenthunter_offerfirst`. The API smoke runs on a trusted `main`
+   update or by manual dispatch; pull requests do static validation only.
 
 The script additionally enforces PostgreSQL, transaction read-only mode,
 non-superuser/non-admin role attributes, no database/schema CREATE privilege,

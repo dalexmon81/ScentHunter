@@ -25,8 +25,8 @@ records.
 
 Connector quarantine is currently a direct health-service action from the
 discovery/fetch/refresh handlers, not a dead-letter queue consumer. Five
-consecutive connector-wide feed failures quarantine the store. Successful feed
-access resets the streak only while the store remains active. Re-enabling a
+consecutive connector-wide source-access failures quarantine the store. Successful
+retailer access resets the streak only while the store remains active. Re-enabling a
 quarantined store is an explicit operator action.
 
 ## Queue and deployment gates
@@ -72,8 +72,10 @@ the caller.
 
 ## Notino pilot
 
-The Notino connector reads the authorized CJ/VIV feed snapshot. Discovery
-queues one fetch task per retailer product. Fetch stages the original evidence,
+The Notino connector searches the public Notino.fr storefront using
+bounded operator-configured queries. It re-fetches each exact product page
+before staging evidence; it never calls the CJ/VIV feed. Discovery queues one
+fetch task per retailer product. Fetch stages the original evidence,
 uses the database-native canonical matcher first, and retains the legacy
 catalog matcher only as a conservative fallback through explicit persisted ID
 maps. Publication requires a resolved canonical UUID, explicit currency

@@ -2,7 +2,7 @@ name: Backend parser regression tests
 
 concurrency:
   group: backend-parser-regression-${{ github.event.pull_request.head.ref || github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 on:
   pull_request:
@@ -109,14 +109,14 @@ jobs:
           backend/tests/test_bplatz_live_offer_check.py
           tests/test_bplatz_persistence_service.py
 
-      - name: Probe public Notino storefront fallback (read-only, 5 products)
+      - name: Probe production Notino public connector (read-only discovery and product fetch)
         if: github.event_name != 'pull_request' || github.event.pull_request.head.ref != 'fix/parfumcity-html-product-fallback'
         id: notino-public-smoke
         continue-on-error: true
         env:
           PYTHONPATH: backend
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python backend/scripts/notino_public_fallback_smoke.py
+        run: python backend/scripts/notino_public_storefront_smoke.py
 
       - name: Verify opt-in Notino persistence profiling including SQLite commit
         env:

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from app.models import Offer, Store
 from app.connectors.legacy_scrapers import STORE_SLUGS
 from app.workers.queueing import enqueue_offer_refresh
@@ -71,13 +71,19 @@ def _schedule_active_offer_refresh(session_factory) -> None:
     try:
         with session_factory() as session:
             rows = session.execute(select(
-                Store.slug, Offer.store_id, Offer.external_product_id, Offer.url
+                Store.slug, Offer.store_id, Offer.external_product_id, Offer.url, Offer.source
             ).join(Store).where(
                 Store.status == "active", Store.slug.in_(("notino-fr", *tuple(STORE_SLUGS))),
                 Offer.status == "active",
-                Offer.external_product_id.is_not(None)
+                Offer.external_product_id.is_not(None),
+                or_(Store.slug != "notino-fr", Offer.source == "notino_public_storefront"),
             ).order_by(Offer.captured_at.asc()).limit(200)).all()
-        for store_slug, store_id, external_product_id, product_url in rows:
+        for store_slug, store_id, external_product_id, product_url, offer_source in rows:
+            # Old Notino CJ offers are intentionally not refreshed by the new
+            # public-storefront connector; only offers created from direct page
+            # observations are eligible for this worker path.
+            if store_slug == "notino-fr" and offer_source != "notino_public_storefront":
+                continue
             # Bplatz legacy rows use GTIN as external_product_id; its parser fetches
             # by product URL. Keep canonical identity unchanged and refresh by URL.
             refresh_id = _refresh_external_id(store_slug, external_product_id, product_url)

@@ -13,6 +13,7 @@ _EXPORTS = {
     "ConnectorValidation": (".base", "ConnectorValidation"),
     "DiscoveredProduct": (".base", "DiscoveredProduct"),
     "StoreConnector": (".base", "StoreConnector"),
+    "NotinoPublicStorefrontConnector": (".notino_public", "NotinoPublicStorefrontConnector"),
     "NotinoAffiliateFeedConnector": (".notino_feed", "NotinoAffiliateFeedConnector"),
     "LegacyScraperConnector": (".legacy_scrapers", "LegacyScraperConnector"),
     "build_legacy_connector": (".legacy_scrapers", "build_legacy_connector"),

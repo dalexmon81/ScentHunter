@@ -19,6 +19,8 @@ primary_region = "ams"
   SCENTHUNTER_CATALOG_REQUIRE_POSTGRESQL = "1"
   # Controlled first ingestion: start with one known product; expand only after validation.
   SCENTHUNTER_DISCOVERY_QUERIES_ORIOUDH = "Liquid Brun"
+  # Notino is discovered from its public French storefront, never from CJ/VIV.
+  SCENTHUNTER_DISCOVERY_QUERIES_NOTINO = "Dior Sauvage Eau de Parfum"
   # Controlled PerfumeMarket pilot: validated live Shopify product URL, parsed generically.
   SCENTHUNTER_DISCOVERY_PRODUCT_URLS_PERFUMEMARKET = "https://perfumemarket.eu/products/rasasi-hawas-london-100ml-edp"
   # Preserve all pre-pilot queue rows but do not claim them; only newly created post-cutover jobs are eligible.

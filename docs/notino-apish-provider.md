@@ -1,12 +1,12 @@
-# Notino API.SH fallback
+# Notino API.SH provider (inactive)
 
-ScentHunter can optionally use API.SH as a Notino public-data provider when the authorized CJ feed has no matching offer.
+The API.SH adapter is retained as an isolated experiment only. It is not called by the production Notino search or Catalog-First ingestion path. Production acquisition uses the public Notino.fr storefront directly.
 
 ## Configuration
 
 Set `APISH_API_KEY` in the application environment. Do not commit the key, add it to source control, or place it in a workflow file.
 
-The provider is disabled when the variable is absent. ScentHunter then continues to use its bounded direct Notino.fr fallback.
+The provider is not enabled by production configuration. The active connector does not require an API key and does not fall back to API.SH.
 
 ## Request and cost bounds
 

@@ -73,6 +73,84 @@ def test_price_parser_handles_european_decimal_and_thousands_separators():
     assert scraper._price("99,90 €") == 99.90
     assert scraper._price("1.299,90 €") == 1299.90
     assert scraper._price("1,299.90 EUR") == 1299.90
+    assert scraper._extract_price("price: 99.90") == ""
+    assert scraper._extract_price("EUR 99.90") == "99,90€"
+
+
+def test_product_parser_rejects_numeric_price_without_explicit_currency():
+    product = {
+        "@type": "Product",
+        "name": "Sauvage Eau de Parfum 100 ml",
+        "brand": {"name": "Dior"},
+        "offers": {"price": "99.90"},
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        '<h1>Sauvage Eau de Parfum 100 ml</h1>'
+    )
+    assert scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+        html,
+        "Dior Sauvage",
+    ) is None
+
+def test_product_parser_rejects_structured_offer_from_different_product_url():
+    product = {
+        "@type": "Product",
+        "name": "Sauvage Eau de Parfum 100 ml",
+        "brand": {"name": "Dior"},
+        "url": "https://www.notino.fr/dior/blue-jeans/p-999999/",
+        "offers": {
+            "price": "99.90",
+            "priceCurrency": "EUR",
+            "availability": "https://schema.org/InStock",
+        },
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        '<h1>Sauvage Eau de Parfum 100 ml</h1>'
+    )
+    assert scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+        html,
+        "Dior Sauvage",
+    ) is None
+
+
+def test_product_parser_accepts_visible_euro_price_without_structured_data():
+    html = """
+    <html><body>
+      <h1>Sauvage Eau de Parfum 100 ml</h1>
+      <div class="price">99,90 €</div>
+    </body></html>
+    """
+    row = scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+        html,
+        "Dior Sauvage",
+    )
+    assert row is not None
+    assert row["price_num"] == 99.90
+    assert row["currency"] == "EUR"
+    assert row["currency_explicit"] is True
+
+
+def test_product_parser_rejects_numeric_price_without_explicit_currency():
+    product = {
+        "@type": "Product",
+        "name": "Sauvage Eau de Parfum 100 ml",
+        "brand": {"name": "Dior"},
+        "offers": {"price": "99.90"},
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        '<h1>Sauvage Eau de Parfum 100 ml</h1>'
+    )
+    assert scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+        html,
+        "Dior Sauvage",
+    ) is None
 
 
 def test_search_returns_verified_report_for_empty_query():
@@ -89,10 +167,9 @@ def test_notino_live_search_is_france_only():
     assert all("notino.de" not in base for base, _language in scraper.MARKETS)
 
 
-def test_search_falls_back_to_public_storefront_when_feed_has_no_match(monkeypatch):
+def test_search_uses_public_storefront_only_and_never_calls_cj(monkeypatch):
     from backend.scrapers.notino import affiliate_feed
 
-    candidate = {"url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/"}
     public_offer = {
         "store": "notino",
         "name": "Dior Sauvage Eau de Parfum 100 ml",
@@ -101,19 +178,15 @@ def test_search_falls_back_to_public_storefront_when_feed_has_no_match(monkeypat
         "size_ml": 100,
         "availability": "in stock",
         "available": True,
-        "url": candidate["url"],
+        "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
     }
     monkeypatch.setattr(
-        affiliate_feed,
-        "search_feed",
-        lambda query: {
-            "status": "success", "verified": True, "results": [],
-            "error": None, "details": {"source": "cj_viv_authorized_xml"},
-        },
+        affiliate_feed, "search_feed",
+        lambda query: (_ for _ in ()).throw(AssertionError("CJ feed must never be called")),
     )
     monkeypatch.setattr(
         scraper, "_search_public",
-        lambda query: ([public_offer], {"direct": [{"status": 200}], "reader": []}),
+        lambda query: ([public_offer], {"candidate_count": 1, "direct": [{"status": 403}], "reader": [{"status": 200}]}),
     )
 
     report = scraper.search("Dior Sauvage Eau de Parfum")
@@ -121,58 +194,38 @@ def test_search_falls_back_to_public_storefront_when_feed_has_no_match(monkeypat
     assert report["status"] == "success"
     assert report["verified"] is True
     assert report["details"]["source"] == "notino_public_storefront"
-    assert report["details"]["public_fallback_attempted"] is True
+    assert report["details"]["public_search_attempted"] is True
     assert report["results"][0]["price_num"] == 89.90
     assert report["results"][0]["currency"] == "EUR"
     assert report["results"][0]["available"] is True
 
 
-def test_search_does_not_fallback_when_feed_has_fresh_matching_offer(monkeypatch):
-    from backend.scrapers.notino import affiliate_feed
-
-    expected = [{
-        "store": "notino", "name": "Dior Sauvage Eau de Parfum 100 ml",
-        "price": "89.90 €", "price_num": 89.90,
-        "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/",
-    }]
-    monkeypatch.setattr(
-        affiliate_feed,
-        "search_feed",
-        lambda query: {
-            "status": "success", "verified": True, "results": expected,
-            "error": None, "details": {"source": "cj_viv_authorized_xml"},
-        },
-    )
-    monkeypatch.setattr(
-        scraper, "_search_public",
-        lambda query: (_ for _ in ()).throw(AssertionError("fallback should not run")),
-    )
-
-    report = scraper.search("Dior Sauvage Eau de Parfum")
-
-    assert report["results"] == expected
-    assert report["details"]["source"] == "cj_viv_authorized_xml"
-    assert report["details"]["public_fallback_attempted"] is False
-
-
-def test_search_keeps_empty_public_result_unverified(monkeypatch):
+def test_search_keeps_empty_public_result_unverified_and_does_not_call_cj(monkeypatch):
     from backend.scrapers.notino import affiliate_feed
 
     monkeypatch.setattr(
-        affiliate_feed,
-        "search_feed",
-        lambda query: {
-            "status": "success", "verified": True, "results": [],
-            "error": None, "details": {"source": "cj_viv_authorized_xml"},
-        },
+        affiliate_feed, "search_feed",
+        lambda query: (_ for _ in ()).throw(AssertionError("CJ feed must never be called")),
     )
-    monkeypatch.setattr(scraper, "_search_public", lambda query: ([], {"direct": [], "reader": []}))
+    monkeypatch.setattr(scraper, "_search_public", lambda query: ([], {"candidate_count": 0, "direct": [], "reader": []}))
 
     report = scraper.search("Dior Sauvage")
 
     assert report["status"] == "unavailable"
     assert report["verified"] is False
-    assert report["error"] == "notino_public_fallback_no_verified_offers"
+    assert report["error"] == "notino_public_search_no_verified_offers"
+    assert report["details"]["source"] == "notino_public_storefront"
+
+
+def test_search_reports_public_storefront_transport_errors(monkeypatch):
+    monkeypatch.setattr(
+        scraper, "_search_public",
+        lambda query: (_ for _ in ()).throw(TimeoutError("storefront timeout")),
+    )
+    report = scraper.search("Dior Sauvage")
+    assert report["status"] == "unavailable"
+    assert report["verified"] is False
+    assert report["error"] == "notino_public_search_timeouterror"
 
 
 def test_public_offer_normalisation_rejects_foreign_urls_and_missing_prices():
@@ -379,7 +432,7 @@ def test_apish_search_rejects_non_perfume_results(monkeypatch):
     assert diagnostics["product_calls"] == 0
 
 
-def test_search_prefers_apish_before_direct_public_scraper_when_feed_empty(monkeypatch):
+def test_search_never_uses_apish_or_cj_and_uses_public_storefront(monkeypatch):
     from backend.scrapers.notino import affiliate_feed
     raw_offer = {
         "name": "Dior Sauvage Eau de Parfum 100 ml", "brand": "Dior",
@@ -387,17 +440,20 @@ def test_search_prefers_apish_before_direct_public_scraper_when_feed_empty(monke
         "size_ml": 100, "availability": "in_stock", "available": True,
         "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
     }
-    monkeypatch.setattr(affiliate_feed, "search_feed", lambda query: {
-        "status": "success", "verified": True, "results": [], "error": None, "details": {},
-    })
-    monkeypatch.setattr(scraper, "_search_apish", lambda query: ([raw_offer], {"provider": "api_sh"}))
-    monkeypatch.setattr(scraper, "_search_public", lambda query: (_ for _ in ()).throw(
-        AssertionError("direct scraper should not run")
+    monkeypatch.setattr(affiliate_feed, "search_feed", lambda query: (_ for _ in ()).throw(
+        AssertionError("CJ feed must never be called")
     ))
+    monkeypatch.setattr(scraper, "_search_apish", lambda query: (_ for _ in ()).throw(
+        AssertionError("API.SH is not part of the production search path")
+    ))
+    monkeypatch.setattr(
+        scraper, "_search_public",
+        lambda query: ([raw_offer], {"candidate_count": 1, "direct": [{"status": 403}], "reader": [{"status": 200}]}),
+    )
     report = scraper.search("Dior Sauvage Eau de Parfum 100 ml")
     assert report["status"] == "success"
-    assert report["details"]["source"] == "api_sh_notino"
-    assert report["results"][0]["offer_source"] == "api_sh_notino"
+    assert report["details"]["source"] == "notino_public_storefront"
+    assert report["results"][0]["offer_source"] == "notino_public_storefront"
 
 
 

@@ -7,6 +7,15 @@ on:
       - "backend/scripts/restore_readonly_smoke.py"
       - "backend/requirements.txt"
       - ".github/workflows/neon-restore-readonly-smoke.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docs/PHASE_0_RESTORE_DRILL_AUDIT.md"
+      - "docs/PHASE_0_RECOVERY_RUNBOOK.md"
+      - "backend/scripts/restore_readonly_smoke.py"
+      - "backend/app/api/catalog_search.py"
+      - "backend/app/search/catalog.py"
+      - ".github/workflows/neon-restore-readonly-smoke.yml"
   workflow_dispatch:
     inputs:
       expected_database:
@@ -19,6 +28,11 @@ on:
         required: true
         type: string
         default: "Vulcan Feu"
+      expected_schema_revision:
+        description: "Required Alembic revision for the disposable clone"
+        required: true
+        type: string
+        default: "0007_catalog_identity"
 
 permissions:
   contents: read
@@ -45,8 +59,9 @@ jobs:
         run: python -m compileall -q backend/app backend/scripts/restore_readonly_smoke.py
 
   readonly-api-smoke:
-    # Neon quota/restore checks are deliberately manual-only; PRs run static validation above.
-    if: github.event_name == 'workflow_dispatch'
+    # The disposable-clone API smoke runs manually or after trusted changes land on main.
+    # PRs only run static validation, so repository secrets are never exposed to PR code.
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     name: Catalog status and search against disposable Neon clone
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -56,6 +71,7 @@ jobs:
       PGOPTIONS: "-c default_transaction_read_only=on"
       RESTORE_EXPECTED_DATABASE: ${{ inputs.expected_database || 'scenthunter_offerfirst' }}
       RESTORE_SMOKE_SEARCH_QUERY: ${{ inputs.search_query || 'Vulcan Feu' }}
+      RESTORE_EXPECTED_SCHEMA_REVISION: ${{ github.event_name == 'push' && '0007_catalog_identity' || inputs.expected_schema_revision || '' }}
       PYTHONPATH: backend
     steps:
       - name: Checkout tested branch

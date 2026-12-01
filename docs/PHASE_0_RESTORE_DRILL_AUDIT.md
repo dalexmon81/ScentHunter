@@ -124,7 +124,7 @@ The Phase 2 branch now contains:
 
 The harness imports only `app.api.catalog_search.router` into a minimal FastAPI app. It intentionally does not import `backend.main`, because the legacy main application's startup hooks can launch catalog bootstrap, discovery and hydration threads.
 
-The manual workflow requires a repository Actions secret named `RESTORE_DRILL_DATABASE_URL` containing a dedicated SELECT-only connection URL for a disposable Neon clone. The workflow does not create a branch, role, credential or machine. Before the API calls, the script checks that the configured database name matches the requested expected name, PostgreSQL is in transaction read-only mode, the login role is not superuser/createdb/createrole/replication/bypassrls, and it has no database/schema CREATE or table write privileges. It then calls only `GET /api/catalog/status` and `GET /api/catalog/search`.
+The API smoke runs manually or automatically after trusted changes land on `main`; pull requests run static validation only. It requires a repository Actions secret named `RESTORE_DRILL_DATABASE_URL` containing a dedicated SELECT-only connection URL for a disposable Neon clone. The workflow does not create a branch, role, credential or machine. Before the API calls, the script checks that the configured database name matches the requested expected name, PostgreSQL is in transaction read-only mode, the login role is not superuser/createdb/createrole/replication/bypassrls, and it has no database/schema CREATE or table write privileges. It then calls only `GET /api/catalog/status` and `GET /api/catalog/search`.
 
 **Execution status (updated 2026-11-24):** the pull-request workflow run `45463636458` on commit `d08571d668038f453fdbf758b668e8ab84e3d107` completed successfully. Both jobs passed, including `Require a dedicated restore-clone credential` and `Run isolated API read-only smoke test`. The run therefore exercised the two catalog read endpoints against the configured disposable Neon clone using the dedicated credential and passed the harness's database-name, read-only transaction, role-privilege and read-path checks. The clone inspected by the harness was at schema revision `0006_postgres_ingestion_queue`; this does not test the new `0007_catalog_identity` API against that clone. This is application-level evidence for these two read paths only. It does **not** prove an independent logical export/restore, full production startup, worker recovery, or a complete disaster-recovery drill.
 
@@ -224,13 +224,65 @@ execution has been tested against it.
 
 The remaining application-level test requires a dedicated SELECT-only
 `RESTORE_DRILL_DATABASE_URL` Actions secret pointing specifically to this
-clone and a manual `workflow_dispatch` of
-`.github/workflows/neon-restore-readonly-smoke.yml`. The available connected
-GitHub actions in this session cannot create that secret or dispatch that
-workflow. Do not substitute production credentials, do not enable workers,
-and do not claim the application restore gate has passed.
+clone. The workflow can be manually dispatched and now also runs after
+trusted changes land on `main`; pull requests run static validation only.
+The connected GitHub actions cannot create or inspect the secret. If it is
+not configured, the trusted-main run will fail with a clear setup message.
+Do not substitute production credentials, do not enable workers, and do not
+claim the application restore gate has passed.
 
 **Phase 0 restore status as of 2026-12-01:** clone/schema/data-integrity
 verification on `0007` is complete; application-level read-only smoke on
 `0007`, independent logical backup/restore, and the documented RPO/RTO
 procedure remain open.
+
+
+## Recovery procedure and RPO/RTO status — 2026-12-01
+
+A recovery procedure has been drafted in
+`docs/PHASE_0_RECOVERY_RUNBOOK.md`. It covers incident containment, isolated
+Neon restore, schema/data-integrity checks, SELECT-only API smoke, explicit
+cutover approval, and post-cutover verification.
+
+The procedure intentionally does not invent service objectives:
+- RPO target: pending project-owner approval.
+- RTO target: pending project-owner approval.
+- Measured RPO/RTO: not available because the application-level API smoke and
+  independent logical backup/restore have not yet been completed.
+
+The isolated clone evidence is not represented as a complete disaster
+recovery test. The API smoke workflow now runs after trusted changes land on
+`main` (and remains manually dispatchable); pull requests run static
+validation only. It requires the dedicated SELECT-only
+`RESTORE_DRILL_DATABASE_URL` credential for the disposable clone.
+
+
+### 8.1 Trusted-main 0007 smoke gate
+
+The read-only smoke harness now accepts an exact expected Alembic revision. The trusted main push workflow requires 0007_catalog_identity before it calls the catalog API endpoints. Pull requests run only static validation; the SELECT-only database secret is not exposed to PR code.
+
+After the Notino/Phase 0 PR is merged, the main-branch workflow will either:
+- pass the application-level catalog status/search smoke against the configured 0007 restore clone; or
+- fail closed before API calls if RESTORE_DRILL_DATABASE_URL still points to the historical 0006 clone or to an unexpected schema.
+
+This makes the missing 0007 API check explicit and automatic, but it does not replace the independent logical backup/restore or approved RPO/RTO procedure.
+
+
+### 8.2 Operational-versus-backup freshness check (2026-12-01)
+
+A read-only comparison across the operational branch, the existing backup branch and the 0007 restore clone shows that the backup branch and restore clone both contain the same 2026-11-25 dataset, not the current operational dataset.
+
+| Table | Operational (2026-12-01) | Backup / restore clone (2026-11-25) | Difference |
+|---|---:|---:|---:|
+| offers | 177 | 167 | +10 |
+| price_history | 13,188 | 10,832 | +2,356 |
+| ingestion_raw | 84,033 | 62,151 | +21,882 |
+| ingestion_queue_jobs | 211,308 | 188,915 | +22,393 |
+| ingestion_runs | 87,038 | 64,601 | +22,437 |
+| store_products | 33,250 | 33,250 | 0 |
+
+Latest operational rows were written through 2026-12-01 05:51 UTC; the latest offer/history rows on the backup/restore clone are from 2026-11-25 17:38 UTC. The existing clone is therefore structurally valid at revision 0007 but materially stale and cannot serve as a current operational restore proof.
+
+Neon project metadata reports a 21,600-second (6-hour) history-retention window. The operational branch has no configured snapshot schedule. The only listed manual snapshot is attached to the separate default production branch, not the operational branch. No RPO/RTO claim is approved or supported by this evidence.
+
+**Required before Phase 0 closure:** create a fresh backup point from the operational branch, restore it into a new disposable clone, verify schema/data consistency and application-level read-only API smoke against that clone, then approve and document explicit RPO/RTO targets and a recurring backup/snapshot policy. Do not reset or overwrite the existing backup/restore branches as part of this step.

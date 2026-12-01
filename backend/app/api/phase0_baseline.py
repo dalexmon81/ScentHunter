@@ -39,6 +39,18 @@ def _iso(value):
     return value.isoformat() if value is not None else None
 
 
+def _is_active_public_notino_offer(row: dict) -> bool:
+    """Only direct storefront observations satisfy the Notino Phase 0 source gate."""
+    return (
+        row.get("offer_status") == "active"
+        and row.get("ingestion_status") == "promoted"
+        and row.get("source") == "notino_public_storefront"
+        and row.get("raw_source") == "notino_public_storefront"
+        and bool(row.get("observed_at"))
+        and row.get("is_valid_offer") is True
+    )
+
+
 @router.get("/admin/phase0/postgres-baseline")
 def postgres_phase0_baseline(authorization: str = Header(default="")):
     """Return a point-in-time catalog/retailer snapshot without writing anything."""
@@ -129,6 +141,14 @@ def postgres_phase0_baseline(authorization: str = Header(default="")):
                 "availability": offer.availability,
                 "captured_at": _iso(offer.captured_at),
                 "source": offer.source,
+                "raw_source": (
+                    raw.raw_payload.get("source")
+                    if raw and isinstance(raw.raw_payload, dict) else None
+                ),
+                "observed_at": (
+                    raw.raw_payload.get("observed_at")
+                    if raw and isinstance(raw.raw_payload, dict) else None
+                ),
                 "offer_status": offer.status,
                 "ingestion_status": raw.status if raw else "missing_raw_record",
                 "match_method": raw.match_method if raw else None,
@@ -154,6 +174,9 @@ def postgres_phase0_baseline(authorization: str = Header(default="")):
                 "total_offers": len(offers),
                 "active_offers": sum(row["offer_status"] == "active" for row in offers),
                 "publishable_offers": sum(row["is_valid_offer"] for row in offers),
+                "notino_public_storefront_offers": sum(
+                    _is_active_public_notino_offer(row) for row in offers
+                ) if scope_name == "notino" else 0,
                 "offers": offers,
             })
 

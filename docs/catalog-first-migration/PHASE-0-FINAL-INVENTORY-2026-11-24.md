@@ -432,3 +432,14 @@ Phase 1 may begin with additive package scaffolding, responsibility documentatio
 Legacy files and feed parsers remain preserved until their replacement paths pass explicit regression and live acceptance tests. The CJ/VIV Notino feed remains a current ingestion dependency; it is not to be removed as part of Phase 1 scaffolding.
 
 **Phase 0 exit:** CLOSED — inventory and dependency map delivered; unresolved live connector and full disaster-recovery gates explicitly carried forward.
+
+## Correction — Notino production acquisition method (2026-12-01)
+
+The historical inventory above records the then-current CJ/VIV dependency as
+of 2026-11-24. That dependency has since been retired from the production
+Catalog-First worker. The intended production method is now bounded public
+Notino.fr storefront discovery followed by exact product-page re-fetch and
+shared canonical ingestion. The CJ/VIV parser and bootstrap files remain in
+the repository only as isolated legacy/diagnostic artifacts; they are not the
+production Notino acquisition path. The current connector is
+`app.connectors.notino_public.NotinoPublicStorefrontConnector`.

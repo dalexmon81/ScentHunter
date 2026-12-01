@@ -53,34 +53,8 @@ jobs:
 
       - uses: superfly/flyctl-actions/setup-flyctl@master
 
-      # The dedicated Notino CJ Feed Import workflow is the sole production
-      # writer for the authenticated feed in /data/store_catalog.sqlite3.
-      # Stage credentials for this release; do not print or persist them.
-      - name: Configure authorized Notino CJ feed for production
-        if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-          CJ_HTTP_USERNAME: ${{ secrets.CJ_HTTP_USERNAME }}
-          CJ_HTTP_PASSWORD: ${{ secrets.CJ_HTTP_PASSWORD }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -z "${CJ_HTTP_USERNAME}" || -z "${CJ_HTTP_PASSWORD}" ]]; then
-            echo "::error::Missing CJ_HTTP_USERNAME or CJ_HTTP_PASSWORD Actions secret; production Notino feed import cannot be configured."
-            exit 1
-          fi
-          flyctl secrets set --stage \
-            "NOTINO_CJ_FEED_URL=https://datatransfer.cj.com/datatransfer/files/8115142/outgoing/productcatalog/324587/NOTINO_fr-NotinoFR_google_all-shopping.xml.zip" \
-            "NOTINO_CJ_FEED_USERNAME=${CJ_HTTP_USERNAME}" \
-            "NOTINO_CJ_FEED_PASSWORD=${CJ_HTTP_PASSWORD}" \
-            "SCENTHUNTER_ACTIVE_OFFER_REFRESH_ENABLED=1" \
-            "SCENTHUNTER_DISCOVERY_QUERIES_BPLATZ=Dior Sauvage;Guerlain Shalimar;Guerlain La Petite Robe Noire;Creed Aventus;Lancome La Vie Est Belle;Armani Acqua di Gio Profondo;Yves Saint Laurent Y Eau de Parfum;Azzaro Wanted;Givenchy Gentleman Society;Armaf Club de Nuit Intense Man" \
-            "SCENTHUNTER_DISCOVERY_QUERIES_DELOOX=Dior Sauvage;Guerlain Shalimar;Guerlain La Petite Robe Noire;Creed Aventus;Lancome La Vie Est Belle;Armani Acqua di Gio Profondo;Yves Saint Laurent Y Eau de Parfum;Azzaro Wanted;Givenchy Gentleman Society;Armaf Club de Nuit Intense Man" \
-            "SCENTHUNTER_DISCOVERY_QUERIES_SABINA=Dior Sauvage;Guerlain Shalimar;Guerlain La Petite Robe Noire;Creed Aventus;Lancome La Vie Est Belle;Armani Acqua di Gio Profondo;Yves Saint Laurent Y Eau de Parfum;Azzaro Wanted;Givenchy Gentleman Society;Armaf Club de Nuit Intense Man" \
-            "SCENTHUNTER_DISCOVERY_QUERIES_EASYCOSMETIC=Dior Sauvage;Guerlain Shalimar;Guerlain La Petite Robe Noire;Creed Aventus;Lancome La Vie Est Belle;Armani Acqua di Gio Profondo;Yves Saint Laurent Y Eau de Parfum;Azzaro Wanted;Givenchy Gentleman Society;Armaf Club de Nuit Intense Man" \
-            "SCENTHUNTER_DISCOVERY_QUERIES_PARFUMZENTRUM=Dior Sauvage;Guerlain Shalimar;Guerlain La Petite Robe Noire;Creed Aventus;Lancome La Vie Est Belle;Armani Acqua di Gio Profondo;Yves Saint Laurent Y Eau de Parfum;Azzaro Wanted;Givenchy Gentleman Society;Armaf Club de Nuit Intense Man" \
-            --app scenthunter
-          echo "Notino CJ feed URL and credentials staged for the production release."
+      # Notino production acquisition is handled by the public Notino.fr
+      # storefront connector in the PostgreSQL worker; no CJ credentials are used.
 
       - name: Configure PerfumeMarket discovery seed for the authorized pilot
         if: ${{ contains(github.event.head_commit.message, '[perfumemarket-only]') || contains(github.event.head_commit.message, 'PerfumeMarket') }}
@@ -150,6 +124,31 @@ jobs:
           fi
           echo "=== CURRENT MACHINES ==="
           flyctl machines list --app scenthunter --json || true
+
+      - name: Read-only Notino public storefront smoke from Fly worker
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        timeout-minutes: 2
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          worker_id="$(flyctl machines list --app scenthunter --json | python -c 'import json,sys; rows=json.load(sys.stdin); matches=[m for m in rows if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="worker"]; print(matches[0]["id"] if matches else "")')"
+          if [[ -z "$worker_id" ]]; then
+            echo "::warning::No started worker machine found for the read-only Notino storefront smoke."
+            exit 0
+          fi
+          echo "Running read-only Notino storefront smoke on worker $worker_id (one query, max two product pages; no DB or queue access)."
+          output="$(flyctl machine exec "$worker_id" "sh -lc 'cd /app/backend && /app/.venv/bin/python scripts/notino_public_storefront_readonly_smoke.py'" --app scenthunter --timeout 90 2>&1)" || {
+            printf '%s\n' "$output" >&2
+            echo "::warning::Notino public storefront smoke failed from Fly; deployment continues, but Phase 0 Notino acceptance remains open."
+            exit 0
+          }
+          printf '%s\n' "$output"
+          grep -Fq "NOTINO_PUBLIC_STOREFRONT_READONLY_SMOKE_RESULT=PASS" <<< "$output" || {
+            echo "::warning::Notino public storefront did not produce one verified product page; Phase 0 acceptance remains open."
+            exit 0
+          }
 
       - name: Seed and verify canonical PostgreSQL catalog and retailer stores
         if: ${{ !contains(github.event.head_commit.message, '[config-only-no-db]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
@@ -250,8 +249,33 @@ jobs:
           print("PUBLISHED_OFFERS=" + str(public["offer_count"]))
           PY
 
+      - name: Run bounded Notino public storefront pilot (maximum two products)
+        if: ${{ contains(github.event.head_commit.message, '[notino-public-only]') }}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          worker_id="$(flyctl machines list --app scenthunter --json | python -c 'import json,sys; rows=json.load(sys.stdin); matches=[m for m in rows if m.get("state")=="started" and (m.get("config",{}).get("metadata",{}).get("fly_process_group")=="worker")]; print(matches[0]["id"] if matches else "")')"
+          if [[ -z "$worker_id" ]]; then
+            echo "::error::No started PostgreSQL worker machine found for the bounded Notino pilot."
+            flyctl machines list --app scenthunter --json
+            exit 1
+          fi
+          echo "Running bounded public Notino.fr pilot on worker $worker_id (max 2 products; no queue jobs)."
+          output="$(flyctl machine exec "$worker_id" "sh -lc 'cd /app/backend && SCENTHUNTER_AUTHORIZE_NOTINO_PUBLIC_PILOT=I_AUTHORIZE_ONE_NOTINO_DISCOVERY_AND_MAX_TWO_FETCHES /app/.venv/bin/python scripts/notino_public_storefront_pilot.py'" --app scenthunter --timeout 120 2>&1)" || {
+            printf '%s\n' "$output" >&2
+            exit 1
+          }
+          printf '%s\n' "$output"
+          grep -Fq "NOTINO_PUBLIC_STOREFRONT_PILOT_RESULT=PASS" <<< "$output" || {
+            echo "Bounded Notino public storefront pilot did not report PASS." >&2
+            exit 1
+          }
+
       - name: Queue and verify PostgreSQL active-offer refresh for Bplatz
-        if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
+        if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') && !contains(github.event.head_commit.message, '[notino-public-only]') }}
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         timeout-minutes: 3
@@ -541,64 +565,3 @@ jobs:
           print("PUBLISHED_OFFERS=" + str(result.get("offer_count", 0)))
           PY
 
-      - name: Bootstrap first canonical Notino ingestion on PostgreSQL
-        if: ${{ contains(github.event.head_commit.message, 'Notino PostgreSQL bootstrap') }}
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        timeout-minutes: 18
-        shell: bash
-        run: |
-          set -euo pipefail
-          worker_id="$(flyctl machines list --app scenthunter --json | python -c 'import json,sys; rows=json.load(sys.stdin); matches=[m for m in rows if m.get("state")=="started" and (m.get("config",{}).get("metadata",{}).get("fly_process_group")=="worker")]; print(matches[0]["id"] if matches else "")')"
-          if [[ -z "$worker_id" ]]; then
-            echo "::error::No started PostgreSQL worker machine found."
-            flyctl machines list --app scenthunter --json
-            exit 1
-          fi
-          echo "Using PostgreSQL worker machine: $worker_id"
-          flyctl machine status "$worker_id" --app scenthunter
-
-          # This bootstrap waits for ingestion (up to 15 minutes). Fly Machine
-          # Exec has a short foreground request deadline, so detach it and poll
-          # a durable exit marker on the worker's persistent volume.
-          remote_script="$(cat <<'REMOTE'
-          set -eu
-          mkdir -p /tmp
-          rm -f /tmp/notino_postgres_bootstrap.exit /tmp/notino_postgres_bootstrap.log
-          nohup /bin/sh -c '
-            /app/.venv/bin/python /app/backend/scripts/bootstrap_notino_postgres.py
-            result=$?
-            echo "$result" > /tmp/notino_postgres_bootstrap.exit
-          ' </dev/null >/tmp/notino_postgres_bootstrap.log 2>&1 &
-          echo NOTINO_POSTGRES_BOOTSTRAP_STARTED
-          REMOTE
-          )"
-          encoded_script="$(printf '%s' "$remote_script" | base64 -w0)"
-          flyctl machine exec "$worker_id" "sh -c 'echo $encoded_script | base64 -d | sh'" --app scenthunter --timeout 90
-
-          for attempt in $(seq 1 190); do
-            poll="$(flyctl machine exec "$worker_id" "sh -c 'if [ -f /tmp/notino_postgres_bootstrap.exit ]; then echo NOTINO_BOOTSTRAP_EXIT=\$(cat /tmp/notino_postgres_bootstrap.exit); else echo NOTINO_BOOTSTRAP_RUNNING; fi'" --app scenthunter --timeout 30 2>&1)" || {
-              echo "Notino PostgreSQL bootstrap poll failed ($attempt/190): $poll"
-              sleep 5
-              continue
-            }
-            printf '%s\n' "$poll"
-            if printf '%s\n' "$poll" | grep -q 'NOTINO_BOOTSTRAP_EXIT=0'; then
-              flyctl machine exec "$worker_id" "tail -n 100 /tmp/notino_postgres_bootstrap.log" --app scenthunter --timeout 30
-              echo "NOTINO_POSTGRES_INGESTION=PASS"
-              break
-            fi
-            if printf '%s\n' "$poll" | grep -Eq 'NOTINO_BOOTSTRAP_EXIT=[1-9]'; then
-              flyctl machine exec "$worker_id" "tail -n 160 /tmp/notino_postgres_bootstrap.log" --app scenthunter --timeout 30 || true
-              exit 1
-            fi
-            if [ "$attempt" -eq 190 ]; then
-              echo "Notino PostgreSQL bootstrap did not finish within 16 minutes." >&2
-              flyctl machine exec "$worker_id" "tail -n 160 /tmp/notino_postgres_bootstrap.log" --app scenthunter --timeout 30 || true
-              exit 1
-            fi
-            sleep 5
-          done
-
-          echo "=== POST-INGESTION WORKER LOGS ==="
-          timeout 30s flyctl logs --app scenthunter --instance "$worker_id" --no-tail || true

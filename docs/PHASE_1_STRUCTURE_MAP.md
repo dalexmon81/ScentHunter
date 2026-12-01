@@ -55,7 +55,7 @@ The additive target packages introduced in this branch are `catalog`, `discovery
 - No FastAPI route behavior changes.
 - No database schema/migration changes.
 - No new scheduler or queue implementation.
-- No CJ/VIV removal; it remains a current Notino ingestion source.
+- Notino production ingestion uses the public Notino.fr storefront; the CJ/VIV path is retired from the production worker.
 - No Fly.io deployment or production secret changes.
 
 ## Verified implementation and limitations
