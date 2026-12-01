@@ -7,7 +7,10 @@ on:
     paths:
       - .github/workflows/phase-0-live-baseline.yml
       - backend/app/api/phase0_baseline.py
+      - backend/app/search/catalog.py
       - backend/postgres_main.py
+      - backend/scripts/backfill_notino_verified_gtin.py
+      - backend/scripts/bootstrap_notino_postgres.py
 
 permissions:
   contents: read
