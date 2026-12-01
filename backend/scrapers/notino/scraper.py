@@ -1709,6 +1709,16 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
     if price_num is None or not _price_is_plausible(price_num, item.get("size_ml") or item.get("sizeml")):
         return None
 
+    raw_price_text = str(item.get("price") or "")
+    currency_explicit = (
+        item.get("currency_explicit") is True
+        or "€" in raw_price_text
+        or bool(re.search(r"\\bEUR\\b", raw_price_text, re.I))
+    )
+    raw_currency = str(item.get("currency") or "").upper()
+    if not currency_explicit or (raw_currency and raw_currency != "EUR"):
+        return None
+
     availability = str(item.get("availability") or "").strip().lower()
     available = item.get("available")
     if available is True:
@@ -1737,6 +1747,7 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
         "price": f"{price_num:.2f} €",
         "price_num": price_num,
         "currency": "EUR",
+        "currency_explicit": True,
         "size_ml": size_ml,
         "availability": availability,
         "available": True if availability == "in_stock" else False if availability == "out_of_stock" else None,
