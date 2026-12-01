@@ -94,6 +94,29 @@ def test_product_parser_rejects_numeric_price_without_explicit_currency():
         "Dior Sauvage",
     ) is None
 
+def test_product_parser_rejects_structured_offer_from_different_product_url():
+    product = {
+        "@type": "Product",
+        "name": "Sauvage Eau de Parfum 100 ml",
+        "brand": {"name": "Dior"},
+        "url": "https://www.notino.fr/dior/blue-jeans/p-999999/",
+        "offers": {
+            "price": "99.90",
+            "priceCurrency": "EUR",
+            "availability": "https://schema.org/InStock",
+        },
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        '<h1>Sauvage Eau de Parfum 100 ml</h1>'
+    )
+    assert scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+        html,
+        "Dior Sauvage",
+    ) is None
+
+
 def test_product_parser_accepts_visible_euro_price_without_structured_data():
     html = """
     <html><body>
