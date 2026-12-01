@@ -18,7 +18,8 @@ The report includes one operational status row for every active retailer.
 Only rows with a populated source count as persisted offers; zero-offer status
 rows are never counted as offers. The report must show zero counts explicitly
 rather than hide retailers with no indexed data. Notino must contribute at
-least one real offer for the current feed/discovery acceptance gate.
+least one real persisted offer acquired from its public Notino.fr storefront
+through the Catalog-First discovery/fetch worker.
 
 ## Store scope
 
