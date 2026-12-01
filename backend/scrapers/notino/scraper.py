@@ -1534,7 +1534,7 @@ def _extract_primary_visible_price(soup: BeautifulSoup) -> str:
         "accessor", "product-carousel",
     )
     for node in list(scoped.find_all(True)):
-        if node.parent is None:
+        if node.parent is None or node.attrs is None:
             continue
         labels = " ".join([
             str(node.get("id") or ""),
