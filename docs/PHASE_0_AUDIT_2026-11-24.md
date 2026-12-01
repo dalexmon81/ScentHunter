@@ -327,8 +327,11 @@ Catalog-First path:
 
 The Phase 0 baseline now separately counts active persisted offers whose
 source is `notino_public_storefront`. Old CJ/VIV offers cannot satisfy that
-gate. The code is not yet a production success: PR review/CI, deployment and
-a bounded read-only verification of the deployed connector are still needed.
+gate. The code is not yet a production success: PR review/CI and deployment are
+still needed. The deploy workflow includes a bounded production pilot capped
+at two product pages; it uses the shared canonical matching/validation and
+offer-persistence path and creates no queue jobs. The pilot passes only when
+at least one resulting offer is currently publishable.
 
 The ParfumCity pilot job
 `bd7647fd-f831-4dec-b06a-56ca603bf46e` is verified in terminal `failed`
