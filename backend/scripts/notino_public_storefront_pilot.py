@@ -27,6 +27,12 @@ MAX_PRODUCTS = 2
 
 
 def main() -> int:
+    authorization = "I_AUTHORIZE_ONE_NOTINO_DISCOVERY_AND_MAX_TWO_FETCHES"
+    if os.environ.get("SCENTHUNTER_AUTHORIZE_NOTINO_PUBLIC_PILOT") != authorization:
+        raise RuntimeError(
+            "Notino production pilot is disabled unless the exact bounded-pilot authorization is set"
+        )
+
     queries = [
         item.strip()
         for item in os.environ.get("SCENTHUNTER_DISCOVERY_QUERIES_NOTINO", "").split(";")
