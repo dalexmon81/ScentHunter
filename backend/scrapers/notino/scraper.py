@@ -363,14 +363,19 @@ def _extract_price(text: Any) -> str:
     cleaned = _clean(text)
     matches = list(PRICE_RE.finditer(cleaned))
     if matches:
-        match = matches[-1]
-        raw = match.group(1) or match.group(2) or match.group(3)
-        if raw:
-            try:
-                value = float(raw.replace(",", "."))
-                return f"{value:.2f}".replace(".", ",") + "€"
-            except (TypeError, ValueError):
-                pass
+        for match in reversed(matches):
+            # A bare "price: 99.90" is not currency evidence. Accept only a
+            # visible euro symbol or an explicit EUR marker on the same price.
+            evidence = match.group(0)
+            if "€" not in evidence and not re.search(r"\\bEUR\\b", evidence, re.I):
+                continue
+            raw = match.group(1) or match.group(2) or match.group(3)
+            if raw:
+                try:
+                    value = float(raw.replace(",", "."))
+                    return f"{value:.2f}".replace(".", ",") + "€"
+                except (TypeError, ValueError):
+                    pass
 
     # Structured JSON is often flattened by readers without a euro symbol.
     # Accept a numeric price only when a nearby EUR marker exists.
