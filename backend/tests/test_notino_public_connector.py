@@ -17,7 +17,14 @@ class FakeScraper:
 
     @staticmethod
     def _normalise_public_offer(item, query):
-        return item
+        normalized = dict(item)
+        availability = str(normalized.get("availability") or "").strip().lower()
+        if normalized.get("available") is True or availability in {"in stock", "instock", "available"}:
+            normalized["availability"] = "in_stock"
+        elif normalized.get("available") is False or availability in {"out of stock", "outofstock", "unavailable"}:
+            normalized["availability"] = "out_of_stock"
+        normalized.setdefault("currency", "EUR")
+        return normalized
 
     def _search_public(self, query):
         return ([{
