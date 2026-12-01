@@ -72,8 +72,10 @@ the caller.
 
 ## Notino pilot
 
-The Notino connector reads the authorized CJ/VIV feed snapshot. Discovery
-queues one fetch task per retailer product. Fetch stages the original evidence,
+The Notino connector searches the public Notino.fr storefront using
+bounded operator-configured queries. It re-fetches each exact product page
+before staging evidence; it never calls the CJ/VIV feed. Discovery queues one
+fetch task per retailer product. Fetch stages the original evidence,
 uses the database-native canonical matcher first, and retains the legacy
 catalog matcher only as a conservative fallback through explicit persisted ID
 maps. Publication requires a resolved canonical UUID, explicit currency
