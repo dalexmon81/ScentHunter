@@ -57,7 +57,7 @@ The old paths above contain imports only; the implementation exists once in the 
 
 - `app.discovery.dispatch` is the shared pagination/queue-dispatch policy used by both Notino and legacy retailer discovery handlers.
 - `app.extraction.product` is the shared known-product and price/stock fetch boundary used by both Notino and legacy retailer workers. It preserves raw fields; it does not parse, match or publish.
-- Retailer-specific transport and parsing remain in `app.connectors.notino_feed`, `app.connectors.legacy_scrapers` and `backend/scrapers/*`; no scraper code was copied or rewritten.
+- Retailer-specific transport and parsing remain in `legacy app.connectors.notino_feed`, `app.connectors.legacy_scrapers` and `backend/scrapers/*`; no scraper code was copied or rewritten.
 - `app.repositories.ingestion_runs` owns transaction-scoped run persistence; the worker path is a compatibility re-export.
 
 ## Proposed extraction sequence
@@ -123,7 +123,7 @@ A read-only scan of all **56** workflow YAML files on this branch was completed.
 
 | Workflow / runtime file | Trigger or role | Finding and boundary |
 |---|---|---|
-| `.github/workflows/notino-cj-feed-import.yml` | Daily schedule `17 5 * * *` plus manual dispatch | Current authorized Notino CJ feed import into PostgreSQL through `bootstrap_notino_postgres.py`; not an old SQLite import path. Keep active until direct Notino discovery passes complete live acceptance. |
+| `.github/workflows/notino-cj-feed-import.yml` | Daily schedule `17 5 * * *` plus manual dispatch | Retired legacy CJ/VIV production import path. Direct public Notino.fr storefront discovery is the intended Catalog-First source; do not manually dispatch this workflow. |
 | `.github/workflows/notino-cj-production-feed-monitor.yml` | Every 6 hours (`17 */6 * * *`) plus manual/maintenance triggers | Read-only production feed/parser and PostgreSQL offer monitor. It does not publish or import offers. |
 | `.github/workflows/notino-catalog-diagnostics.yml` | Daily (`47 6 * * *`), manual, after successful Fly Deploy | Read-only public PostgreSQL catalog/search diagnostic for Dior Sauvage EDP formats and exclusion of unverified Parfum results. |
 | `.github/workflows/fly.yml` | Push to `main` with runtime paths | Production deploy workflow. It stages existing CJ credentials and feed URL and enables the current active offer refresh setting. No changes to this workflow or production secrets were made in Phase 1. |
