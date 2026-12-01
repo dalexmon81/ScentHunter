@@ -354,7 +354,7 @@ def test_apish_search_rejects_non_perfume_results(monkeypatch):
     assert diagnostics["product_calls"] == 0
 
 
-def test_search_prefers_apish_before_direct_public_scraper_when_feed_empty(monkeypatch):
+def test_search_never_uses_apish_or_cj_and_uses_public_storefront(monkeypatch):
     from backend.scrapers.notino import affiliate_feed
     raw_offer = {
         "name": "Dior Sauvage Eau de Parfum 100 ml", "brand": "Dior",
@@ -362,17 +362,20 @@ def test_search_prefers_apish_before_direct_public_scraper_when_feed_empty(monke
         "size_ml": 100, "availability": "in_stock", "available": True,
         "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
     }
-    monkeypatch.setattr(affiliate_feed, "search_feed", lambda query: {
-        "status": "success", "verified": True, "results": [], "error": None, "details": {},
-    })
-    monkeypatch.setattr(scraper, "_search_apish", lambda query: ([raw_offer], {"provider": "api_sh"}))
-    monkeypatch.setattr(scraper, "_search_public", lambda query: (_ for _ in ()).throw(
-        AssertionError("direct scraper should not run")
+    monkeypatch.setattr(affiliate_feed, "search_feed", lambda query: (_ for _ in ()).throw(
+        AssertionError("CJ feed must never be called")
     ))
+    monkeypatch.setattr(scraper, "_search_apish", lambda query: (_ for _ in ()).throw(
+        AssertionError("API.SH is not part of the production search path")
+    ))
+    monkeypatch.setattr(
+        scraper, "_search_public",
+        lambda query: ([raw_offer], {"candidate_count": 1, "direct": [{"status": 403}], "reader": [{"status": 200}]}),
+    )
     report = scraper.search("Dior Sauvage Eau de Parfum 100 ml")
     assert report["status"] == "success"
-    assert report["details"]["source"] == "api_sh_notino"
-    assert report["results"][0]["offer_source"] == "api_sh_notino"
+    assert report["details"]["source"] == "notino_public_storefront"
+    assert report["results"][0]["offer_source"] == "notino_public_storefront"
 
 
 
