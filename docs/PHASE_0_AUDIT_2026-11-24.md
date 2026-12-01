@@ -325,13 +325,22 @@ Catalog-First path:
 - direct Notino product URLs in public catalog results, with no CJ click URL;
 - retired CJ/VIV production import and monitor workflows.
 
-The Phase 0 baseline now separately counts active persisted offers whose
-source is `notino_public_storefront`. Old CJ/VIV offers cannot satisfy that
-gate. The code is not yet a production success: PR review/CI and deployment are
-still needed. The deploy workflow includes a bounded production pilot capped
-at two product pages; it uses the shared canonical matching/validation and
-offer-persistence path and creates no queue jobs. The pilot passes only when
-at least one resulting offer is currently publishable.
+The Phase 0 baseline now separately counts active, currently publishable
+offers whose offer source and raw-page source both identify
+`notino_public_storefront` and whose product-page observation timestamp is
+present. Old CJ/VIV offers cannot satisfy that gate.
+
+The focused PR CI passed the backend unit suite, Notino parser/catalog tests,
+workflow YAML validation, PostgreSQL compatibility and canonical discovery
+regressions. A GitHub-hosted runner received HTTP 403 from Notino's public
+search endpoint, so that environment-specific probe is not used as a release
+gate. The Fly deployment runs the bounded pilot from the production worker's
+network instead. It caps the run at two product pages, validates all pages
+before opening a database connection, uses the shared canonical
+matching/validation and offer-persistence path, and creates no queue jobs. If
+no page is fully verified, the pilot exits without production DB writes. It
+passes only when at least one resulting offer is currently publishable and
+visible in canonical catalog search.
 
 The ParfumCity pilot job
 `bd7647fd-f831-4dec-b06a-56ca603bf46e` is verified in terminal `failed`
