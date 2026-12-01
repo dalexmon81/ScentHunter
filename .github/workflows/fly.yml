@@ -53,9 +53,8 @@ jobs:
 
       - uses: superfly/flyctl-actions/setup-flyctl@master
 
-      # The dedicated Notino CJ Feed Import workflow is the sole production
-      # writer for the authenticated feed in /data/store_catalog.sqlite3.
-      # Stage credentials for this release; do not print or persist them.
+      # Notino production acquisition is handled by the public Notino.fr
+      # storefront connector in the PostgreSQL worker; no CJ credentials are used.
 
       - name: Configure PerfumeMarket discovery seed for the authorized pilot
         if: ${{ contains(github.event.head_commit.message, '[perfumemarket-only]') || contains(github.event.head_commit.message, 'PerfumeMarket') }}
