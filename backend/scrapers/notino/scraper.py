@@ -1580,26 +1580,27 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     offers = selected.get("offers") if isinstance(selected, dict) else None
     if isinstance(offers, list):
         offers = next((item for item in offers if isinstance(item, dict)), {})
-    raw_currency = next((
+    currency_evidence = [
         meta_values[key] for key in (
             "product:price:currency", "og:price:currency", "pricecurrency",
         ) if meta_values.get(key)
-    ), "")
-    if not raw_currency and isinstance(offers, dict):
-        raw_currency = offers.get("priceCurrency") or offers.get("price_currency") or ""
-    if not raw_currency:
-        raw_price_text = str(raw_price or "")
-        if "€" in raw_price_text or re.search(r"\bEUR\b", raw_price_text, re.I):
-            raw_currency = "EUR"
-    if not raw_currency:
+    ]
+    if isinstance(offers, dict):
+        schema_currency = offers.get("priceCurrency") or offers.get("price_currency")
+        if schema_currency:
+            currency_evidence.append(str(schema_currency))
+    raw_price_text = str(raw_price or "")
+    if "€" in raw_price_text or re.search(r"\bEUR\b", raw_price_text, re.I):
+        currency_evidence.append("EUR")
+    if not currency_evidence:
         # Some Notino product templates expose currency only in the visible
         # price. It must match this product's parsed amount, not a shipping or
         # recommendation price elsewhere on the page.
         visible_text = soup.get_text(" ", strip=True)
         visible_price = _extract_price(visible_text)
         if visible_price and abs((_price(visible_price) or 0) - price) < 0.01:
-            raw_currency = "EUR"
-    if str(raw_currency).upper() != "EUR":
+            currency_evidence.append("EUR")
+    if not currency_evidence or any(str(value).upper() not in {"EUR", "€"} for value in currency_evidence):
         return None
 
     controls_text = " ".join(
