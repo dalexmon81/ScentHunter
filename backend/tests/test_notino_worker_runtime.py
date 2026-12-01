@@ -18,14 +18,14 @@ class FakeNotinoConnector:
     async def discover_products(self, *, cursor=None, limit=100):
         return (
             DiscoveredProduct(
-                external_product_id="CJ-123",
-                product_url="https://www.notino.fr/product/cj-123",
-                raw_payload={"external_product_id": "CJ-123"},
+                external_product_id="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+                product_url="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+                raw_payload={"external_product_id": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/"},
             ),
         )
 
     async def fetch_product(self, external_product_id):
-        if external_product_id != "CJ-123":
+        if external_product_id != "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/":
             return None
         return {
             "external_product_id": "CJ-123",
@@ -34,8 +34,8 @@ class FakeNotinoConnector:
             "currency": "EUR",
             "currency_explicit": True,
             "availability": "in_stock",
-            "product_url": "https://www.notino.fr/product/cj-123",
-            "url": "https://www.notino.fr/product/cj-123",
+            "product_url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+            "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
         }
 
 
@@ -79,7 +79,7 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
         self.assertEqual(result["products_discovered"], 1)
         self.assertEqual(result["fetch_jobs_queued"], 1)
         self.assertEqual(result["products_not_queued"], 0)
-        enqueue_fetch.assert_called_once_with(self.store_id, "CJ-123")
+        enqueue_fetch.assert_called_once_with(self.store_id, "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/")
         with self.sessions() as session:
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
             self.assertEqual(run.status, "completed")
@@ -126,10 +126,10 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
     def test_feed_outage_updates_connector_health_without_publishing(self):
         class BrokenConnector(FakeNotinoConnector):
             async def discover_products(self, *, cursor=None, limit=100):
-                raise ConnectorUnavailable("feed timeout")
+                raise ConnectorUnavailable("Notino public storefront timeout")
 
         with patch.object(notino_runtime, "_connector", return_value=BrokenConnector()):
-            with self.assertRaisesRegex(ConnectorUnavailable, "feed timeout"):
+            with self.assertRaisesRegex(ConnectorUnavailable, "Notino public storefront timeout"):
                 notino_runtime.handle_notino_discovery({
                     "store_id": str(self.store_id),
                     "limit": 10,
@@ -137,7 +137,7 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
         with self.sessions() as session:
             store = session.get(Store, self.store_id)
             self.assertEqual(store.consecutive_failures, 1)
-            self.assertEqual(store.last_connector_error, "feed timeout")
+            self.assertEqual(store.last_connector_error, "Notino public storefront timeout")
             self.assertEqual(store.status, "active")
 
     def test_worker_bootstrap_registers_notino_discovery_and_fetch(self):
