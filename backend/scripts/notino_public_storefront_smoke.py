@@ -41,8 +41,8 @@ def main() -> int:
         for key in ("SCENTHUNTER_DISCOVERY_QUERIES_NOTINO",)
     }
     try:
-        # Keep each query independent and tightly bounded. The connector's
-        # discovery makes at most one storefront search and two page checks.
+        # Keep the single approved seed independent and tightly bounded. The connector
+        # makes one storefront search and re-fetches at most two product pages.
         from scrapers.notino import scraper
         old_limits = (scraper.TIMEOUT, scraper.READER_TIMEOUT, scraper.RETRY_COUNT)
         scraper.TIMEOUT, scraper.READER_TIMEOUT, scraper.RETRY_COUNT = 8, 8, 0
