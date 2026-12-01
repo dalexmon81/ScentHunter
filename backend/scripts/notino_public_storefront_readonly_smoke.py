@@ -10,6 +10,7 @@ import json
 import os
 
 from app.connectors.notino_public import NotinoPublicStorefrontConnector
+from scrapers.notino import scraper
 
 
 MAX_PRODUCTS = 2
@@ -24,44 +25,49 @@ def main() -> int:
     if len(queries) != 1:
         raise RuntimeError("Read-only Notino smoke requires exactly one public search query")
 
-    connector = NotinoPublicStorefrontConnector()
-    products = asyncio.run(connector.discover_products(limit=MAX_PRODUCTS))
-    if len(products) > MAX_PRODUCTS:
-        raise RuntimeError("Read-only Notino smoke exceeded its two-product cap")
+    old_limits = (scraper.TIMEOUT, scraper.READER_TIMEOUT, scraper.RETRY_COUNT)
+    scraper.TIMEOUT, scraper.READER_TIMEOUT, scraper.RETRY_COUNT = 8, 8, 0
+    try:
+        connector = NotinoPublicStorefrontConnector()
+        products = asyncio.run(connector.discover_products(limit=MAX_PRODUCTS))
+        if len(products) > MAX_PRODUCTS:
+            raise RuntimeError("Read-only Notino smoke exceeded its two-product cap")
 
-    reports = []
-    verified = 0
-    for product in products:
-        try:
-            raw = asyncio.run(connector.fetch_product(product.external_product_id))
-            if raw is None:
+        reports = []
+        verified = 0
+        for product in products:
+            try:
+                raw = asyncio.run(connector.fetch_product(product.external_product_id))
+                if raw is None:
+                    reports.append({
+                        "product_url": product.product_url,
+                        "status": "not_found_or_unverified",
+                    })
+                    continue
+                parsed = connector.parse_raw(raw)
+                validation = connector.validate_offer(parsed)
+                if validation.valid:
+                    verified += 1
                 reports.append({
                     "product_url": product.product_url,
-                    "status": "not_found_or_unverified",
+                    "status": "verified" if validation.valid else "rejected",
+                    "errors": list(validation.errors),
+                    "price": parsed.get("price"),
+                    "currency": parsed.get("currency"),
+                    "currency_explicit": parsed.get("currency_explicit"),
+                    "availability": parsed.get("availability"),
+                    "size_ml": parsed.get("size_ml"),
+                    "source": parsed.get("source"),
+                    "observed_at": parsed.get("observed_at"),
                 })
-                continue
-            parsed = connector.parse_raw(raw)
-            validation = connector.validate_offer(parsed)
-            if validation.valid:
-                verified += 1
-            reports.append({
-                "product_url": product.product_url,
-                "status": "verified" if validation.valid else "rejected",
-                "errors": list(validation.errors),
-                "price": parsed.get("price"),
-                "currency": parsed.get("currency"),
-                "currency_explicit": parsed.get("currency_explicit"),
-                "availability": parsed.get("availability"),
-                "size_ml": parsed.get("size_ml"),
-                "source": parsed.get("source"),
-                "observed_at": parsed.get("observed_at"),
-            })
-        except Exception as exc:
-            reports.append({
-                "product_url": product.product_url,
-                "status": "error",
-                "error": f"{type(exc).__name__}: {exc}",
-            })
+            except Exception as exc:
+                reports.append({
+                    "product_url": product.product_url,
+                    "status": "error",
+                    "error": f"{type(exc).__name__}: {exc}",
+                })
+    finally:
+        scraper.TIMEOUT, scraper.READER_TIMEOUT, scraper.RETRY_COUNT = old_limits
 
     summary = {
         "mode": "read_only_public_storefront",
