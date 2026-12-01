@@ -84,7 +84,7 @@ def main() -> int:
         now = datetime.now(timezone.utc)
         with Session(engine) as session:
             eligible_ids = {
-                offer.id for offer, store, raw in _eligible_offer_rows(session, now)
+                str(offer.id) for offer, store, raw in _eligible_offer_rows(session, now)
                 if store.slug == "notino-fr" and offer.source == "notino_public_storefront"
             }
             published_ids = {
