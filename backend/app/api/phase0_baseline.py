@@ -154,6 +154,12 @@ def postgres_phase0_baseline(authorization: str = Header(default="")):
                 "total_offers": len(offers),
                 "active_offers": sum(row["offer_status"] == "active" for row in offers),
                 "publishable_offers": sum(row["is_valid_offer"] for row in offers),
+                "notino_public_storefront_offers": sum(
+                    row["offer_status"] == "active"
+                    and row["ingestion_status"] == "promoted"
+                    and row["source"] == "notino_public_storefront"
+                    for row in offers
+                ) if scope_name == "notino" else 0,
                 "offers": offers,
             })
 
