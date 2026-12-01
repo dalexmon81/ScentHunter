@@ -70,6 +70,27 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
             self.assertEqual(raw.status, "promoted")
             self.assertIs(raw.raw_payload["currency_explicit"], True)
 
+    def test_notino_public_storefront_refresh_uses_page_observation_time_without_cj_timestamp(self):
+        observed_at = "2026-12-01T05:10:00+00:00"
+        with self.sessions() as session, session.begin():
+            result = refresh_offer_observation(
+                session, offer_id=self.offer_id,
+                observation={"price": "79.90", "currency": "EUR",
+                             "availability": "in_stock",
+                             "product_url": "https://www.notino.fr/p/123",
+                             "observed_at": observed_at},
+                source="notino_public_storefront", currency_explicit=True,
+            )
+            self.assertEqual(result, self.offer_id)
+        with self.sessions() as session:
+            offer = session.get(Offer, self.offer_id)
+            raw = session.scalar(select(IngestionRaw).where(
+                IngestionRaw.id == offer.ingestion_raw_id
+            ))
+            self.assertEqual(offer.captured_at.isoformat(), observed_at)
+            self.assertEqual(raw.raw_payload["source"], "notino_public_storefront")
+            self.assertEqual(raw.raw_payload["observed_at"], observed_at)
+
     def test_refresh_rejects_currency_not_explicit_in_source(self):
         with self.sessions() as session, session.begin():
             with self.assertRaisesRegex(ValueError, "currency must be explicit"):
