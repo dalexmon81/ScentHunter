@@ -59,6 +59,7 @@ jobs:
           [ "$HTTP" = "200" ] || { echo "::error::PostgreSQL baseline endpoint returned HTTP $HTTP"; cat phase0-postgres-baseline.json; exit 1; }
 
       - name: Validate and summarize the nine-store snapshot
+        id: validate
         shell: bash
         run: |
           set -euo pipefail
@@ -94,26 +95,44 @@ jobs:
               raw = row.get("raw_ingestion_by_status") or {}
               raw_summary = f"{raw.get('pending', 0)} / {raw.get('promoted', 0)} / {raw.get('rejected', 0)}"
               lines.append(f"| {row['store']} | {row['status']} | {row['total_offers']} | {row['active_offers']} | {row['publishable_offers']} | {raw_summary} | {row['last_successful_sync_at'] or '—'} |")
-          gaps = [
-              f"{row['store']}: database record missing" if not row['database_present']
-              else f"{row['store']}: zero publishable offers"
-              for row in stores if not row['database_present'] or row['publishable_offers'] == 0
+          blocking_gaps = []
+          for row in stores:
+              if not row["database_present"]:
+                  blocking_gaps.append(f"{row['store']}: database record missing")
+              elif row["status"] == "active" and row["active_offers"] == 0:
+                  blocking_gaps.append(f"{row['store']}: active retailer has zero persisted offers")
+          notino = next(row for row in stores if row["store"] == "notino")
+          if notino["active_offers"] == 0 and not any("notino:" in gap for gap in blocking_gaps):
+              blocking_gaps.append("notino: no persisted Notino offer for the authorized feed acceptance gate")
+          publishability_warnings = [
+              f"{row['store']}: {row['active_offers']} active offers but {row['publishable_offers']} currently publishable"
+              for row in stores if row["active_offers"] > 0 and row["publishable_offers"] == 0
           ]
-          lines += ["", "## Coverage gaps", "", *(f"- {name}" for name in gaps)] if gaps else ["", "All nine stores have publishable offers."]
-
+          gate_pass = not blocking_gaps
+          lines += ["", "## Phase 0 retailer coverage gate", "",
+                    f"**Result: {'PASS' if gate_pass else 'FAIL'}**", ""]
+          if blocking_gaps:
+              lines += ["### Blocking gaps", "", *(f"- {name}" for name in blocking_gaps)]
+          else:
+              lines.append("All database-active retailers have at least one persisted offer, and Notino has a persisted offer.")
+          lines += ["", "### Publishability warnings", ""]
+          lines += [f"- {name}" for name in publishability_warnings] if publishability_warnings else ["- None"]
           lines += ["", "## Queue status", "", "| Stage | Status | Jobs |", "|---|---|---:|"]
           for item in data.get("queue", []):
               lines.append(f"| {item['stage']} | {item['status']} | {item['count']} |")
           Path("phase0-postgres-baseline.md").write_text("\n".join(lines) + "\n")
           with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a") as f:
               f.write(Path("phase0-postgres-baseline.md").read_text())
-          print("PHASE0_POSTGRES_BASELINE=PASS")
+          with open(__import__("os").environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("gate=" + ("pass" if gate_pass else "fail") + "\n")
+          print("PHASE0_POSTGRES_BASELINE=" + ("PASS" if gate_pass else "FAIL"))
           print("PHASE0_STORES_PRESENT=" + str(data["totals"]["stores_present"]))
           print("PHASE0_OFFERS=" + str(data["totals"]["offers"]))
           print("PHASE0_PUBLISHABLE_OFFERS=" + str(data["totals"]["publishable_offers"]))
           PY
 
       - name: Upload the raw baseline and summary
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: phase0-postgres-live-baseline
@@ -121,3 +140,10 @@ jobs:
             phase0-postgres-baseline.json
             phase0-postgres-baseline.md
           retention-days: 30
+
+      - name: Enforce active retailer baseline gate
+        if: steps.validate.outputs.gate == 'fail'
+        shell: bash
+        run: |
+          echo "::error::Phase 0 baseline failed: at least one database-active retailer has no persisted offer, or Notino has no persisted offer."
+          exit 1
