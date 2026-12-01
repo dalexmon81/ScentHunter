@@ -255,3 +255,14 @@ recovery test. The API smoke workflow now runs after trusted changes land on
 `main` (and remains manually dispatchable); pull requests run static
 validation only. It requires the dedicated SELECT-only
 `RESTORE_DRILL_DATABASE_URL` credential for the disposable clone.
+
+
+### 8.1 Trusted-main 0007 smoke gate
+
+The read-only smoke harness now accepts an exact expected Alembic revision. The trusted main push workflow requires 0007_catalog_identity before it calls the catalog API endpoints. Pull requests run only static validation; the SELECT-only database secret is not exposed to PR code.
+
+After the Notino/Phase 0 PR is merged, the main-branch workflow will either:
+- pass the application-level catalog status/search smoke against the configured 0007 restore clone; or
+- fail closed before API calls if RESTORE_DRILL_DATABASE_URL still points to the historical 0006 clone or to an unexpected schema.
+
+This makes the missing 0007 API check explicit and automatic, but it does not replace the independent logical backup/restore or approved RPO/RTO procedure.
