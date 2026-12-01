@@ -29,6 +29,19 @@ BASE_URL = "https://www.deloox.be"
 # intentionally excluded from discovery to avoid duplicate retailer records.
 DELOOX_BASE_URLS = ("https://www.deloox.be",)
 TIMEOUT = (3.5, 8.0)
+DISCOVERY_TIMEOUT_SECONDS = 60
+
+
+def _deadline_timeout(deadline):
+    """Return a bounded connect/read timeout, or None after the deadline."""
+    if deadline is None:
+        return TIMEOUT
+    remaining = float(deadline) - time.time()
+    if remaining <= 0:
+        return None
+    # Split the remaining budget between connection and response reading.
+    budget = max(0.1, remaining / 2)
+    return (min(float(TIMEOUT[0]), budget), min(float(TIMEOUT[1]), budget))
 MAX_CANDIDATES = 80
 MAX_RESULTS = 80
 MAX_SEARCH_PAGES = 10
@@ -799,7 +812,7 @@ def _fetch_xml(session, url):
     return r.text
 
 
-def _sitemap_product_urls(session, query, max_sitemaps=120, max_urls=MAX_CANDIDATES):
+def _sitemap_product_urls(session, query, max_sitemaps=120, max_urls=MAX_CANDIDATES, deadline=None):
     """Search the retailer's sitemap tree generically and with bounded concurrency.
 
     The previous implementation inspected only a handful of sitemap nodes.
@@ -820,10 +833,13 @@ def _sitemap_product_urls(session, query, max_sitemaps=120, max_urls=MAX_CANDIDA
 
     def fetch_xml(url):
         try:
+            request_timeout = _deadline_timeout(deadline)
+            if request_timeout is None:
+                return None
             r = session.get(
                 url,
                 headers=HEADERS,
-                timeout=TIMEOUT,
+                timeout=request_timeout,
                 allow_redirects=True,
             )
             if r.status_code >= 400:
@@ -1307,7 +1323,7 @@ def _category_page_2_url(url):
     ))
 
 
-def _discover_from_categories(session, query, max_urls=MAX_CANDIDATES):
+def _discover_from_categories(session, query, max_urls=MAX_CANDIDATES, deadline=None):
     """Generic category fallback with bounded, complete pagination.
 
     Category discovery follows the retailer's own pagination/navigation first.
@@ -1318,11 +1334,16 @@ def _discover_from_categories(session, query, max_urls=MAX_CANDIDATES):
     seen_products = set()
 
     for page_url in _category_pages()[:12]:
+        if deadline is not None and time.time() >= float(deadline):
+            break
         try:
+            request_timeout = _deadline_timeout(deadline)
+            if request_timeout is None:
+                break
             r = session.get(
                 page_url,
                 headers=HEADERS,
-                timeout=TIMEOUT,
+                timeout=request_timeout,
                 allow_redirects=True,
             )
         except requests.RequestException:
@@ -1353,16 +1374,21 @@ def _discover_from_categories(session, query, max_urls=MAX_CANDIDATES):
 
         index = 0
         while index < len(pages) and index < MAX_CATEGORY_PAGES:
+            if deadline is not None and time.time() >= float(deadline):
+                break
             current_url = pages[index]
 
             if current_url in loaded:
                 html = loaded[current_url]
             else:
                 try:
+                    request_timeout = _deadline_timeout(deadline)
+                    if request_timeout is None:
+                        break
                     page = session.get(
                         current_url,
                         headers=HEADERS,
-                        timeout=TIMEOUT,
+                        timeout=request_timeout,
                         allow_redirects=True,
                     )
                 except requests.RequestException:
@@ -1461,7 +1487,7 @@ def _discover(session, q, deadline=None):
     # the retailer search surface.
     if deadline is not None and time.time() >= float(deadline):
         return candidates[:MAX_CANDIDATES]
-    category_candidates = _discover_from_categories(session, q, MAX_CANDIDATES)
+    category_candidates = _discover_from_categories(session, q, MAX_CANDIDATES, deadline=deadline)
     if category_candidates:
         _LAST_DISCOVERY_STATE["category_verified"] = True
     for url in category_candidates:
@@ -1477,6 +1503,7 @@ def _discover(session, q, deadline=None):
             q,
             max_sitemaps=48,
             max_urls=MAX_CANDIDATES - len(candidates),
+            deadline=deadline,
         )
         if sitemap_candidates:
             _LAST_DISCOVERY_STATE["sitemap_verified"] = True
@@ -1856,7 +1883,8 @@ def search(query):
     seen = set()
 
     try:
-        candidates = _discover(session, query)[:MAX_CANDIDATES]
+        deadline = time.time() + DISCOVERY_TIMEOUT_SECONDS
+        candidates = _discover(session, query, deadline=deadline)[:MAX_CANDIDATES]
         if not candidates:
             return []
 
