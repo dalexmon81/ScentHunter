@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import unittest
+import requests
 from unittest.mock import patch
 
 from app.connectors.notino_public import NotinoPublicStorefrontConnector
@@ -120,6 +121,22 @@ class NotinoPublicConnectorTests(unittest.TestCase):
         with patch.dict(os.environ, {"SCENTHUNTER_DISCOVERY_QUERIES_NOTINO": "Dior Sauvage"}):
             with self.assertRaisesRegex(ValueError, "notino_public_storefront_http_429"):
                 asyncio.run(connector.discover_products(limit=10))
+
+    def test_product_http_429_does_not_fall_back_to_reader(self):
+        class RateLimitedProductScraper(FakeScraper):
+            def _request(self, session, url):
+                error = requests.HTTPError("HTTP 429")
+                error.response = type("Response", (), {"status_code": 429})()
+                raise error
+
+            def _reader_product(self, session, candidate, query, _allow_variants=True):
+                raise AssertionError("Reader fallback must not run after HTTP 429")
+
+        connector = NotinoPublicStorefrontConnector(scraper_module=RateLimitedProductScraper())
+        with self.assertRaisesRegex(ValueError, "notino_public_product_http_429"):
+            asyncio.run(connector.fetch_product(
+                "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/"
+            ))
 
     def test_connector_rejects_price_without_explicit_eur_evidence(self):
         item = {
