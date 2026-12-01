@@ -140,11 +140,11 @@ jobs:
           fi
           echo "Running read-only Notino storefront smoke on worker $worker_id (one query, max two product pages; no DB or queue access)."
           output="$(flyctl machine exec "$worker_id" "sh -lc 'cd /app/backend && /app/.venv/bin/python scripts/notino_public_storefront_readonly_smoke.py'" --app scenthunter --timeout 90 2>&1)" || {
-            printf '%s\\n' "$output" >&2
+            printf '%s\n' "$output" >&2
             echo "::warning::Notino public storefront smoke failed from Fly; deployment continues, but Phase 0 Notino acceptance remains open."
             exit 0
           }
-          printf '%s\\n' "$output"
+          printf '%s\n' "$output"
           grep -Fq "NOTINO_PUBLIC_STOREFRONT_READONLY_SMOKE_RESULT=PASS" <<< "$output" || {
             echo "::warning::Notino public storefront did not produce one verified product page; Phase 0 acceptance remains open."
             exit 0
