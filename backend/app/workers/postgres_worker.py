@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from app.models import Offer, Store
 from app.connectors.legacy_scrapers import STORE_SLUGS
 from app.workers.queueing import enqueue_offer_refresh
@@ -75,7 +75,8 @@ def _schedule_active_offer_refresh(session_factory) -> None:
             ).join(Store).where(
                 Store.status == "active", Store.slug.in_(("notino-fr", *tuple(STORE_SLUGS))),
                 Offer.status == "active",
-                Offer.external_product_id.is_not(None)
+                Offer.external_product_id.is_not(None),
+                or_(Store.slug != "notino-fr", Offer.source == "notino_public_storefront"),
             ).order_by(Offer.captured_at.asc()).limit(200)).all()
         for store_slug, store_id, external_product_id, product_url, offer_source in rows:
             # Old Notino CJ offers are intentionally not refreshed by the new
