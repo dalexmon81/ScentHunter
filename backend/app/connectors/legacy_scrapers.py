@@ -65,6 +65,16 @@ def _jsonld_has_currency(value: Any) -> bool:
         return any(_jsonld_has_currency(child) for child in value)
     return False
 
+def _jsonld_gtin(value: Any) -> Any:
+    """Read an explicit product-level GTIN; canonical matching validates GS1."""
+    if not isinstance(value, Mapping):
+        return None
+    for field in ("gtin", "gtin13", "gtin12", "gtin14", "gtin8"):
+        candidate = value.get(field)
+        if isinstance(candidate, (str, int)) and str(candidate).strip():
+            return str(candidate).strip()
+    return None
+
 
 def _price_decimal(value: Any) -> Decimal | None:
     if value is None:
@@ -407,7 +417,7 @@ class LegacyScraperConnector(StoreConnector):
             "fragrance": raw.get("fragrance") or source.get("fragrance"),
             "size_ml": size if size is not None else raw.get("size_ml"),
             "concentration": concentration if concentration is not None else raw.get("concentration"),
-            "gtin": _identity_value(identity.get("gtin")) or raw.get("gtin"),
+            "gtin": _identity_value(identity.get("gtin")) or raw.get("gtin") or _jsonld_gtin(jsonld),
             "sku": _identity_value(identity.get("sku")) or raw.get("sku"),
             "mpn": _identity_value(identity.get("mpn")) or raw.get("mpn"),
             "price": str(price) if price is not None else None,
