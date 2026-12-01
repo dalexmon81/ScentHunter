@@ -1531,9 +1531,11 @@ def _extract_primary_visible_price(soup: BeautifulSoup) -> str:
     scoped = BeautifulSoup(str(soup), "html.parser")
     excluded = (
         "related", "recommend", "similar", "cross-sell", "upsell",
-        "accessor", "product-carousel", "product-grid",
+        "accessor", "product-carousel",
     )
     for node in list(scoped.find_all(True)):
+        if node.parent is None:
+            continue
         labels = " ".join([
             str(node.get("id") or ""),
             " ".join(str(value) for value in (node.get("class") or [])),
