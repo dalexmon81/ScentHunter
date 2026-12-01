@@ -13,6 +13,7 @@ on:
       - backend/app/offers/ingestion.py
       - backend/app/pricing/offer_refresh.py
       - backend/scrapers/notino/scraper.py
+      - backend/scripts/notino_public_storefront_pilot.py
       - fly.toml
       - backend/postgres_main.py
       - backend/scripts/backfill_notino_verified_gtin.py
