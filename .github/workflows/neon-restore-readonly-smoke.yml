@@ -28,6 +28,11 @@ on:
         required: true
         type: string
         default: "Vulcan Feu"
+      expected_schema_revision:
+        description: "Required Alembic revision for the disposable clone"
+        required: true
+        type: string
+        default: "0007_catalog_identity"
 
 permissions:
   contents: read
@@ -66,6 +71,7 @@ jobs:
       PGOPTIONS: "-c default_transaction_read_only=on"
       RESTORE_EXPECTED_DATABASE: ${{ inputs.expected_database || 'scenthunter_offerfirst' }}
       RESTORE_SMOKE_SEARCH_QUERY: ${{ inputs.search_query || 'Vulcan Feu' }}
+      RESTORE_EXPECTED_SCHEMA_REVISION: ${{ github.event_name == 'push' && '0007_catalog_identity' || inputs.expected_schema_revision || '' }}
       PYTHONPATH: backend
     steps:
       - name: Checkout tested branch
