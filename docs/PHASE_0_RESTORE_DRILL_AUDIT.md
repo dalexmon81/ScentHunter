@@ -167,3 +167,70 @@ from Neon Console and add it as the GitHub Actions repository secret
 `RESTORE_DRILL_DATABASE_URL`. The expected database input remains
 `scenthunter_offerfirst`. Do not use the owner URL. The role is disposable
 and should be dropped/revoked after the drill once the workflow is complete.
+
+
+## 8. Updated restore-clone evidence — 2026-12-01
+
+**Operational source:** Neon project `square-math-01119225`, branch
+`br-red-night-ba3reqhp`, database `scenthunter_offerfirst`.
+
+**Backup source:** branch `br-lingering-sky-baehcw2s`
+(`phase0-operational-backup-2026-11-25`).
+
+**Restore clone:** branch `br-super-union-bazl2yhp`
+(`phase0-restore-drill-2026-12-01`), created from the backup branch and
+reported by Neon as ready. No writes were performed on this clone during the
+checks below.
+
+The clone is at Alembic revision `0007_catalog_identity`. Its database
+structure contains 20 tables. Read-only counts:
+
+| Entity | Rows |
+|---|---:|
+| Stores | 10 |
+| Brands | 65 |
+| Fragrances | 1,403 |
+| Product variants | 556 |
+| Offers | 167 |
+| Price history | 10,832 |
+| Store products | 33,250 |
+| Ingestion runs | 64,601 |
+| Raw ingestion observations | 62,151 |
+| Match audit | 354 |
+| Ingestion queue jobs | 188,915 |
+| Legacy product mappings | 1,417 |
+| Legacy variant mappings | 547 |
+| Product variant GTINs | 12 |
+
+Three additional read-only integrity queries were re-run on this clone and
+returned zero: offers referencing a missing product variant, price-history
+rows referencing a missing offer, and raw ingestion rows referencing a
+missing store. Earlier clone validation also reported zero across its six
+orphan checks; this update independently re-confirms the three checks listed
+above.
+
+### Updated interpretation
+
+**Now proven:** the backup-derived clone is accessible, has the current
+`0007_catalog_identity` schema, contains the listed operational data, and
+passes the three independently re-run reference-integrity checks.
+
+**Still not proven:** the read-only API smoke workflow has not yet been
+executed against this `0007` clone. The previously successful workflow run
+`45463636458` exercised the two catalog GET endpoints against a clone at
+`0006_postgres_ingestion_queue`, not this updated schema. The clone is also
+not an independent logical export/restore, and no worker startup or job
+execution has been tested against it.
+
+The remaining application-level test requires a dedicated SELECT-only
+`RESTORE_DRILL_DATABASE_URL` Actions secret pointing specifically to this
+clone and a manual `workflow_dispatch` of
+`.github/workflows/neon-restore-readonly-smoke.yml`. The available connected
+GitHub actions in this session cannot create that secret or dispatch that
+workflow. Do not substitute production credentials, do not enable workers,
+and do not claim the application restore gate has passed.
+
+**Phase 0 restore status as of 2026-12-01:** clone/schema/data-integrity
+verification on `0007` is complete; application-level read-only smoke on
+`0007`, independent logical backup/restore, and the documented RPO/RTO
+procedure remain open.
