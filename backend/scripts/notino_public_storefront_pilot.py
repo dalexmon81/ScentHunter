@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.connectors.notino_public import NotinoPublicStorefrontConnector
 from app.db import make_engine
 from app.matching.legacy_fallback import build_legacy_matcher
-from app.models import Offer, Store
+from app.models import Store
 from app.offers.ingestion import persist_connector_record
 from app.search.catalog import _eligible_offer_rows
 
