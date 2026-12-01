@@ -105,3 +105,95 @@ Il file `frontend/index.html` è un singolo file di circa 918 KB. Il runtime att
 7. Consegnare l'inventario finale con evidenze e criteri di accettazione.
 
 **Regola di sicurezza:** nessun componente legacy viene cancellato e nessun volume/database viene eliminato finché dipendenze, uso effettivo e possibilità di ripristino non sono stati verificati.
+
+
+## 8. Operational update — 2026-12-01
+
+This section supersedes earlier store-count snapshots where they conflict with
+the newer read-only PostgreSQL baseline. It does not change the nine-retailer
+acceptance scope.
+
+### 8.1 Latest official PostgreSQL baseline
+
+Workflow: `Phase 0 - PostgreSQL live retailer baseline (read-only)`  
+Run: `46577287110`  
+Snapshot time: `2026-12-01T04:39:24.885582+00:00`  
+Result: **FAIL**.
+
+- 9/9 required store records are present.
+- 7 stores are active.
+- 177 total offers; 177 active.
+- 64 offers are publishable.
+- Catalog: 65 brands, 1,403 fragrances, 556 product variants.
+
+| Retailer | Active offers | Publishable offers | Baseline interpretation |
+|---|---:|---:|---|
+| bplatz | 28 | 28 | Covered |
+| deloox | 7 | 7 | Covered |
+| easycosmetic | 1 | 1 | Covered |
+| notino | 108 | 0 | Offers persisted, freshness gate blocks publication |
+| orioudh | 2 | 0 | Quarantined |
+| parfumcity | 0 | 0 | Blocking coverage gap |
+| parfumzentrum | 7 | 4 | Partially publishable |
+| perfumemarket | 0 | 0 | Store inactive |
+| sabina | 24 | 24 | Covered |
+
+The sole baseline coverage blocker is the active ParfumCity store with zero
+persisted offers. Notino and Orioudh remain important publishability warnings,
+but are not the baseline's zero-offer active-store blocker.
+
+### 8.2 ParfumCity bounded pilot
+
+After explicit user authorization, PR #1037 configured the three approved
+search terms — `Hawas Ice`, `Liquid Brun`, and `9 PM Night Out` — and
+bounded the pilot to one discovery with at most 10 fetch jobs.
+
+Workflow run `46577896089` failed at the retailer request:
+`HTTP 429` for a ParfumCity product endpoint, with `Retry-After: 60s`.
+The discovery did not complete and generated no fetch jobs. A read-only
+operational database check confirmed the ParfumCity store remains active with
+zero offers. Do not repeatedly retry during the retailer's rate-limit window.
+Do not classify this pilot as successful or increase the job limit.
+
+### 8.3 Notino verified GTIN pilot and freshness gate
+
+The targeted authorized CJ/VIV bootstrap promoted four reviewed Dior Sauvage
+EDP GTIN records (30, 60, 100 and 200 ml) into the operational database.
+The source `source_updated_at` values on those records were around
+`2026-11-30T09:34:xxZ`, while the records were promoted on 2026-12-01 around
+04:36 UTC. The captured/source timestamps therefore remained older than the
+12-hour public freshness threshold; they were not rewritten to the promotion
+time.
+
+The public diagnostic workflow `46576980175` failed because public search
+exposed only the 100 ml size instead of all four reviewed sizes. This is
+consistent with the existing freshness gate excluding the older source
+records; it is not evidence that the canonical variant mappings are wrong.
+A read-only SQL check on 2026-12-01 confirmed recent promoted Notino raw rows
+still carry source timestamps from 2026-11-30 around 09:34 UTC and their
+corresponding offers remain active in storage.
+
+Do not lower the 12-hour freshness threshold or manually restamp old feed
+records. Notino needs a newly updated, authorized CJ/VIV source record for
+each reviewed GTIN before those offers can become public.
+
+### 8.4 Current Phase 0 decision
+
+**Phase 0 remains IN PROGRESS and does not pass.** The current blockers and
+remaining proof obligations are:
+
+1. ParfumCity must persist at least one valid offer after the retailer permits
+   requests again.
+2. Notino's four reviewed source records need genuinely fresh CJ/VIV timestamps
+   before they can be published; do not weaken the freshness rule.
+3. The restore clone at schema `0007_catalog_identity` has now passed clone,
+   count and selected referential-integrity checks, documented in
+   `docs/PHASE_0_RESTORE_DRILL_AUDIT.md`. The application-level read-only API
+   smoke on that `0007` clone is still pending, as are independent logical
+   export/restore and documented RPO/RTO.
+4. Rerun the official read-only live baseline after the coverage issue is
+   resolved and retain the new artifact.
+
+No Phase 1 work is authorized by this update. Do not start Phase 1 until the
+Phase 0 acceptance gates are demonstrated and the user explicitly authorizes
+the next phase.
