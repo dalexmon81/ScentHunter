@@ -189,27 +189,39 @@ class NotinoPublicStorefrontConnector(StoreConnector):
         candidate = {"url": url, "name": query, "brand": brand, "source": "known-product-url"}
         session = self._scraper._new_session()
         try:
-            result = self._scraper._reader_product(session, candidate, query, _allow_variants=False)
+            # First parse the exact retailer product page directly. The scraper's
+            # direct parser binds price, stock and size to this URL, avoiding the
+            # ambiguity of a page listing several sibling bottle sizes.
+            try:
+                response = self._scraper._request(session, url)
+                item = self._scraper._parse_product(url, response.text or "", query)
+            except requests.RequestException:
+                # The public reader is a transport fallback only. If it returns
+                # multiple variants for one URL, fail closed rather than assign
+                # a sibling's price/size to this product identifier.
+                item = self._scraper._reader_product(
+                    session, candidate, query, _allow_variants=False
+                )
+                if isinstance(item, list):
+                    return None
+            if not isinstance(item, Mapping):
+                return None
+            item_url = self._scraper._allowed_url(
+                str(item.get("url") or item.get("product_url") or ""), self._scraper.BASE_URL
+            )
+            if item_url != url:
+                return None
+            record = self._to_record(item, query)
+            if record is not None:
+                record["external_product_id"] = url
+                return record
+            return None
         except requests.RequestException as exc:
             raise ConnectorUnavailable(
                 f"Notino product page unavailable: {type(exc).__name__}: {exc}"
             ) from exc
         finally:
             session.close()
-        candidates = result if isinstance(result, list) else [result]
-        for item in candidates:
-            if not isinstance(item, Mapping):
-                continue
-            item_url = self._scraper._allowed_url(
-                str(item.get("url") or item.get("product_url") or ""), self._scraper.BASE_URL
-            )
-            if item_url != url:
-                continue
-            record = self._to_record(item, query)
-            if record is not None:
-                record["external_product_id"] = url
-                return record
-        return None
 
     async def fetch_product(self, external_product_id: str) -> Mapping[str, Any] | None:
         identifier = str(external_product_id or "").strip()
