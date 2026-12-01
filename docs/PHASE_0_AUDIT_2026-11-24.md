@@ -197,3 +197,60 @@ remaining proof obligations are:
 No Phase 1 work is authorized by this update. Do not start Phase 1 until the
 Phase 0 acceptance gates are demonstrated and the user explicitly authorizes
 the next phase.
+
+
+## 9. Notino source-freshness root-cause evidence — 2026-12-01
+
+A further read-only inspection was performed after the 2026-12-01 baseline.
+
+### 9.1 What the source timestamp actually represents
+
+The Notino CJ/VIV parser reads the product-item `last_updated` (or fallback
+`lastupdated` / `updated_at`) field. It deliberately does not substitute the
+feed download time or ingestion time. The source record retained for
+`CHDSVGM_AEDP10` contains:
+
+- `last_updated = 2026-11-30T01:34:37.030-08:00`
+- normalized UTC source timestamp: `2026-11-30T09:34:37.030Z`
+- external product ID: `CHDSVGM_AEDP10`
+- GTIN: `3348901368247`
+
+This confirms that the 09:34 UTC value comes from the source product record,
+not from a local clock conversion bug or from the time the bootstrap ran.
+
+### 9.2 Database-wide Notino timestamp check
+
+On the operational branch `br-red-night-ba3reqhp`, database
+`scenthunter_offerfirst`, a read-only aggregate over Notino raw records
+returned:
+
+- 9,135 rows with status `promoted`.
+- Newest non-null source timestamp:
+  `2026-11-30T09:34:56.315Z`.
+- Oldest non-null source timestamp:
+  `2026-11-23T09:34:29.968Z`.
+- 40,545 rows with no source timestamp.
+- Zero rows with a non-null source timestamp inside the 12-hour freshness
+  window at the time of the query.
+
+This means the immediate blocker is not simply the four Dior GTIN mappings:
+the latest source timestamp currently persisted across the Notino raw dataset
+is older than the publication freshness window. The feed needs genuinely
+newer product-level `last_updated` evidence.
+
+### 9.3 Correct next action
+
+Wait for / obtain an updated authorized CJ/VIV feed snapshot containing
+product-level `last_updated` values inside the existing freshness window,
+then re-run only the four reviewed GTIN validation and public-search
+diagnostics. If the source feed continues to expose old timestamps, raise the
+feed freshness issue with the affiliate-feed provider / Notino contact.
+
+Do not:
+- replace source timestamps with download or ingestion timestamps;
+- change the 12-hour publication threshold;
+- promote old staged rows as fresh;
+- run a full Notino discovery or broad re-ingestion to try to manufacture
+  freshness.
+
+No production data or configuration was changed during this diagnostic.
