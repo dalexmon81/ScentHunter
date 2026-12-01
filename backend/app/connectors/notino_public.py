@@ -68,7 +68,7 @@ class NotinoPublicStorefrontConnector(StoreConnector):
         availability = str(normalized.get("availability") or "").strip().lower()
         if availability not in {"in_stock", "out_of_stock"}:
             return None
-        displayed_price = str(normalized.get("price") or "")
+        displayed_price = str(item.get("price") or "")
         currency_explicit = normalized.get("currency_explicit") is True or "€" in displayed_price
         if not currency_explicit or str(normalized.get("currency") or "").upper() != "EUR":
             return None
