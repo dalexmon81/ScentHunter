@@ -112,7 +112,7 @@ jobs:
                   blocking_gaps.append(f"{row['store']}: active retailer has zero persisted offers")
           notino = next(row for row in stores if row["store"] == "notino")
           if notino.get("notino_public_storefront_offers", 0) < 1:
-              blocking_gaps.append("notino: no active persisted offer acquired from the public Notino.fr storefront")
+              blocking_gaps.append("notino: no active, currently publishable offer acquired from the public Notino.fr storefront")
           publishability_warnings = [
               f"{row['store']}: {row['active_offers']} active offers but {row['publishable_offers']} currently publishable"
               for row in stores if row["active_offers"] > 0 and row["publishable_offers"] == 0
@@ -123,7 +123,7 @@ jobs:
           if blocking_gaps:
               lines += ["### Blocking gaps", "", *(f"- {name}" for name in blocking_gaps)]
           else:
-              lines.append("All database-active retailers have at least one persisted offer, including at least one active Notino offer acquired from the public Notino.fr storefront.")
+              lines.append("All database-active retailers have at least one persisted offer, including one active and currently publishable Notino offer acquired from the public Notino.fr storefront.")
           lines += ["", "### Publishability warnings", ""]
           lines += [f"- {name}" for name in publishability_warnings] if publishability_warnings else ["- None"]
           lines += ["", "## Queue status", "", "| Stage | Status | Jobs |", "|---|---|---:|"]
@@ -154,5 +154,5 @@ jobs:
         if: steps.validate.outputs.gate == 'fail'
         shell: bash
         run: |
-          echo "::error::Phase 0 baseline failed: at least one database-active retailer has no persisted offer, or Notino has no active persisted public-storefront offer."
+          echo "::error::Phase 0 baseline failed: at least one database-active retailer has no persisted offer, or Notino has no active, currently publishable public-storefront offer."
           exit 1
