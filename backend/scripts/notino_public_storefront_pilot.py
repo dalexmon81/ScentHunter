@@ -1,0 +1,116 @@
+"""Bounded production Notino public-storefront pilot.
+
+Fetches at most two products from the configured public Notino.fr search seed
+and persists them through the shared Catalog-First validation/matching path.
+It does not enqueue jobs, import CJ/VIV data, or alter existing queue rows.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.connectors.notino_public import NotinoPublicStorefrontConnector
+from app.db import make_engine
+from app.matching.legacy_fallback import build_legacy_matcher
+from app.models import Offer, Store
+from app.offers.ingestion import persist_connector_record
+from app.search.catalog import _eligible_offer_rows
+
+
+MAX_PRODUCTS = 2
+
+
+def main() -> int:
+    queries = [
+        item.strip()
+        for item in os.environ.get("SCENTHUNTER_DISCOVERY_QUERIES_NOTINO", "").split(";")
+        if item.strip()
+    ]
+    if len(queries) != 1:
+        raise RuntimeError(
+            "Phase 0 Notino pilot requires exactly one configured public-storefront query"
+        )
+
+    connector = NotinoPublicStorefrontConnector()
+    products = asyncio.run(connector.discover_products(limit=MAX_PRODUCTS))
+    if len(products) > MAX_PRODUCTS:
+        raise RuntimeError("Notino public discovery exceeded the two-product pilot cap")
+
+    engine = make_engine()
+    matcher_path = Path(__file__).resolve().parents[1] / "product_catalog.json"
+    matcher = build_legacy_matcher(matcher_path)
+    outcomes: list[dict] = []
+    try:
+        with Session(engine) as session:
+            store = session.scalar(
+                select(Store).where(Store.slug == "notino-fr", Store.status == "active")
+            )
+            if store is None:
+                raise RuntimeError("Active Notino.fr store is missing from the PostgreSQL catalog")
+            store_id = store.id
+
+        for product in products:
+            raw_record = asyncio.run(connector.fetch_product(product.external_product_id))
+            if raw_record is None:
+                outcomes.append({
+                    "product_url": product.product_url,
+                    "status": "not_found_or_unverified",
+                })
+                continue
+            with Session(engine) as session, session.begin():
+                result = persist_connector_record(
+                    session,
+                    connector=connector,
+                    store_id=store_id,
+                    raw_record=dict(raw_record),
+                    matcher=matcher,
+                )
+                outcomes.append({
+                    "product_url": product.product_url,
+                    "status": result.status,
+                    "reason": result.reason,
+                    "offer_id": str(result.offer_id) if result.offer_id else None,
+                    "product_variant_id": (
+                        str(result.product_variant_id) if result.product_variant_id else None
+                    ),
+                })
+
+        now = datetime.now(timezone.utc)
+        with Session(engine) as session:
+            eligible_ids = {
+                offer.id for offer, store, raw in _eligible_offer_rows(session, now)
+                if store.slug == "notino-fr" and offer.source == "notino_public_storefront"
+            }
+            published_ids = {
+                item["offer_id"] for item in outcomes
+                if item.get("offer_id") and item["status"] == "promoted"
+            }
+            publishable = len(eligible_ids.intersection(published_ids))
+
+        summary = {
+            "query_count": len(queries),
+            "discovered": len(products),
+            "fetched": sum(item["status"] != "not_found_or_unverified" for item in outcomes),
+            "promoted": sum(item["status"] == "promoted" for item in outcomes),
+            "publishable": publishable,
+            "outcomes": outcomes,
+        }
+        print("NOTINO_PUBLIC_STOREFRONT_PILOT=" + json.dumps(summary, sort_keys=True))
+        if publishable < 1:
+            raise RuntimeError(
+                "Bounded Notino public-storefront pilot did not produce one publishable offer"
+            )
+        print("NOTINO_PUBLIC_STOREFRONT_PILOT_RESULT=PASS")
+        return 0
+    finally:
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
