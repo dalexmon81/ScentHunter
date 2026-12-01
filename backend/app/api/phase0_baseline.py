@@ -21,7 +21,7 @@ STORE_SCOPE = (
     ("easycosmetic", "easycosmetic-de"),
     ("notino", "notino-fr"),
     ("orioudh", "orioudh"),
-    ("parfumcity", "parfumcity"),
+    ("parfumcity", "parfumcity-nl"),
     ("parfumzentrum", "parfumzentrum-de"),
     ("perfumemarket", "perfumemarket"),
     ("sabina", "sabina-es"),
