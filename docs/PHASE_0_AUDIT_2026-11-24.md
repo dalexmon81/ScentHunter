@@ -352,3 +352,18 @@ the application-level read-only API smoke on that clone, independent logical
 backup/restore, and an approved RPO/RTO recovery procedure remain outstanding.
 
 **Phase 0 remains open. Phase 1 has not started.**
+
+
+## GitHub-hosted Notino access and Fly verification — 2026-12-01
+
+The read-only public-storefront smoke from a GitHub-hosted runner received
+HTTP 403 from the Notino search endpoints. This is runner-network evidence,
+not proof that the Fly worker in Amsterdam is blocked. Repeated GitHub-hosted
+requests have been disabled to avoid hammering the retailer.
+
+The production deploy workflow now runs one read-only Notino public-storefront
+smoke from the started Fly worker after deployment: one configured query,
+maximum two exact product-page fetches, no database access and no queue writes.
+A failure is reported as a warning and leaves the Notino Phase 0 acceptance
+gate open. The actual acceptance gate still requires an active, publishable
+offer persisted with source `notino_public_storefront`.
