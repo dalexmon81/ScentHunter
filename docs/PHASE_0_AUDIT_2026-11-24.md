@@ -186,8 +186,9 @@ remaining proof obligations are:
 1. ParfumCity must persist at least one valid offer after the retailer permits
    requests again.
 2. Notino must run through the public Notino.fr storefront connector and
-   persist at least one active, validated offer. Existing CJ/VIV records are
-   historical and do not satisfy this source-specific acceptance gate.
+   persist at least one active, currently publishable offer with matching
+   offer/raw source markers and a product-page observation timestamp. Existing
+   CJ/VIV records are historical and do not satisfy this source-specific gate.
 3. The restore clone at schema `0007_catalog_identity` has now passed clone,
    count and selected referential-integrity checks, documented in
    `docs/PHASE_0_RESTORE_DRILL_AUDIT.md`. The application-level read-only API
