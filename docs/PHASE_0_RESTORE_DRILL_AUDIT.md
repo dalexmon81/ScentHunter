@@ -234,3 +234,23 @@ and do not claim the application restore gate has passed.
 verification on `0007` is complete; application-level read-only smoke on
 `0007`, independent logical backup/restore, and the documented RPO/RTO
 procedure remain open.
+
+
+## Recovery procedure and RPO/RTO status — 2026-12-01
+
+A recovery procedure has been drafted in
+`docs/PHASE_0_RECOVERY_RUNBOOK.md`. It covers incident containment, isolated
+Neon restore, schema/data-integrity checks, SELECT-only API smoke, explicit
+cutover approval, and post-cutover verification.
+
+The procedure intentionally does not invent service objectives:
+- RPO target: pending project-owner approval.
+- RTO target: pending project-owner approval.
+- Measured RPO/RTO: not available because the application-level API smoke and
+  independent logical backup/restore have not yet been completed.
+
+The isolated clone evidence is not represented as a complete disaster
+recovery test. The API smoke workflow now runs after trusted changes land on
+`main` (and remains manually dispatchable); pull requests run static
+validation only. It requires the dedicated SELECT-only
+`RESTORE_DRILL_DATABASE_URL` credential for the disposable clone.
