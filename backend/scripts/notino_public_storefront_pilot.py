@@ -48,9 +48,9 @@ def main() -> int:
     if len(products) > MAX_PRODUCTS:
         raise RuntimeError("Notino public discovery exceeded the two-product pilot cap")
 
-    engine = make_engine()
     matcher_path = Path(__file__).resolve().parents[1] / "product_catalog.json"
     matcher = build_legacy_matcher(matcher_path)
+    engine = make_engine()
     outcomes: list[dict] = []
     try:
         with Session(engine) as session:
