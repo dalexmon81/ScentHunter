@@ -1589,7 +1589,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         raw_currency = offers.get("priceCurrency") or offers.get("price_currency") or ""
     if not raw_currency:
         raw_price_text = str(raw_price or "")
-        if "€" in raw_price_text or re.search(r"\\bEUR\\b", raw_price_text, re.I):
+        if "€" in raw_price_text or re.search(r"\bEUR\b", raw_price_text, re.I):
             raw_currency = "EUR"
     if not raw_currency:
         # Some Notino product templates expose currency only in the visible
