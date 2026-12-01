@@ -9,7 +9,6 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Brand, Fragrance, IngestionRaw, MatchAudit, Offer, ProductVariant, Store
-from app.connectors.notino_links import validated_cj_offer_url
 
 
 def _utc(value: datetime) -> datetime:
@@ -43,12 +42,7 @@ def _offer_url_valid(url: str, domain: str | None) -> bool:
 
 
 def _display_offer_url(offer: Offer, store: Store, raw: IngestionRaw) -> str:
-    """Use CJ attribution only when its validated target is this exact Notino item."""
-    if store.slug in {"notino", "notino-fr"}:
-        affiliate_url = raw.raw_payload.get("affiliate_url")
-        validated = validated_cj_offer_url(affiliate_url, offer.url) if affiliate_url else None
-        if validated:
-            return validated
+    """Return the direct retailer product URL; Notino uses storefront-native ingestion."""
     return offer.url
 
 
@@ -56,6 +50,10 @@ def _notino_source_timestamp(raw: IngestionRaw) -> datetime | None:
     payload = raw.raw_payload if isinstance(raw.raw_payload, dict) else {}
     value = payload.get("source_updated_at")
     observation = payload.get("refresh_observation")
+    if payload.get("source") == "notino_public_storefront":
+        value = payload.get("observed_at") or (
+            observation.get("observed_at") if isinstance(observation, dict) else None
+        )
     if not value and isinstance(observation, dict):
         value = observation.get("source_updated_at")
     if not value:
@@ -112,8 +110,8 @@ def _eligible_offer_rows(session: Session, now: datetime, variant_ids: list | No
             continue
         if store.slug == "notino-fr":
             source_time = _notino_source_timestamp(raw)
-            # CJ's Notino catalogue can lag the live retailer page. Never label
-            # an old feed price as current merely because we downloaded it now.
+            # Direct storefront prices are fresh only from the actual product-page
+            # observation time; legacy source timestamps remain source-authored.
             if source_time is None or source_time > now + timedelta(minutes=5):
                 continue
             if source_time < now - timedelta(hours=12):
