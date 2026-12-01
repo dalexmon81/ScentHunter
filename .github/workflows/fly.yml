@@ -125,6 +125,31 @@ jobs:
           echo "=== CURRENT MACHINES ==="
           flyctl machines list --app scenthunter --json || true
 
+      - name: Read-only Notino public storefront smoke from Fly worker
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        timeout-minutes: 2
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          worker_id="$(flyctl machines list --app scenthunter --json | python -c 'import json,sys; rows=json.load(sys.stdin); matches=[m for m in rows if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="worker"]; print(matches[0]["id"] if matches else "")')"
+          if [[ -z "$worker_id" ]]; then
+            echo "::warning::No started worker machine found for the read-only Notino storefront smoke."
+            exit 0
+          fi
+          echo "Running read-only Notino storefront smoke on worker $worker_id (one query, max two product pages; no DB or queue access)."
+          output="$(flyctl machine exec "$worker_id" "sh -lc 'cd /app/backend && /app/.venv/bin/python scripts/notino_public_storefront_readonly_smoke.py'" --app scenthunter --timeout 90 2>&1)" || {
+            printf '%s\\n' "$output" >&2
+            echo "::warning::Notino public storefront smoke failed from Fly; deployment continues, but Phase 0 Notino acceptance remains open."
+            exit 0
+          }
+          printf '%s\\n' "$output"
+          grep -Fq "NOTINO_PUBLIC_STOREFRONT_READONLY_SMOKE_RESULT=PASS" <<< "$output" || {
+            echo "::warning::Notino public storefront did not produce one verified product page; Phase 0 acceptance remains open."
+            exit 0
+          }
+
       - name: Seed and verify canonical PostgreSQL catalog and retailer stores
         if: ${{ !contains(github.event.head_commit.message, '[config-only-no-db]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
         env:
