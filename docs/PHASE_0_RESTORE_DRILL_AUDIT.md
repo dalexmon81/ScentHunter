@@ -224,11 +224,12 @@ execution has been tested against it.
 
 The remaining application-level test requires a dedicated SELECT-only
 `RESTORE_DRILL_DATABASE_URL` Actions secret pointing specifically to this
-clone and a manual `workflow_dispatch` of
-`.github/workflows/neon-restore-readonly-smoke.yml`. The available connected
-GitHub actions in this session cannot create that secret or dispatch that
-workflow. Do not substitute production credentials, do not enable workers,
-and do not claim the application restore gate has passed.
+clone. The workflow can be manually dispatched and now also runs after
+trusted changes land on `main`; pull requests run static validation only.
+The connected GitHub actions cannot create or inspect the secret. If it is
+not configured, the trusted-main run will fail with a clear setup message.
+Do not substitute production credentials, do not enable workers, and do not
+claim the application restore gate has passed.
 
 **Phase 0 restore status as of 2026-12-01:** clone/schema/data-integrity
 verification on `0007` is complete; application-level read-only smoke on
