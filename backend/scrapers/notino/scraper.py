@@ -1576,11 +1576,29 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     price = _price(raw_price)
     if price is None:
         return None
+
+    offers = selected.get("offers") if isinstance(selected, dict) else None
+    if isinstance(offers, list):
+        offers = next((item for item in offers if isinstance(item, dict)), {})
     raw_currency = next((
         meta_values[key] for key in (
             "product:price:currency", "og:price:currency", "pricecurrency",
         ) if meta_values.get(key)
-    ), "EUR")
+    ), "")
+    if not raw_currency and isinstance(offers, dict):
+        raw_currency = offers.get("priceCurrency") or offers.get("price_currency") or ""
+    if not raw_currency:
+        raw_price_text = str(raw_price or "")
+        if "€" in raw_price_text or re.search(r"\\bEUR\\b", raw_price_text, re.I):
+            raw_currency = "EUR"
+    if not raw_currency:
+        # Some Notino product templates expose currency only in the visible
+        # price. It must match this product's parsed amount, not a shipping or
+        # recommendation price elsewhere on the page.
+        visible_text = soup.get_text(" ", strip=True)
+        visible_price = _extract_price(visible_text)
+        if visible_price and abs((_price(visible_price) or 0) - price) < 0.01:
+            raw_currency = "EUR"
     if str(raw_currency).upper() != "EUR":
         return None
 
@@ -1592,9 +1610,6 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     if not _price_is_plausible(price, size_ml):
         return None
 
-    offers = selected.get("offers") if isinstance(selected, dict) else None
-    if isinstance(offers, list):
-        offers = next((item for item in offers if isinstance(item, dict)), {})
     schema_stock = str(offers.get("availability") or "").lower() if isinstance(offers, dict) else ""
     if "instock" in schema_stock or "limitedavailability" in schema_stock or "onlineonly" in schema_stock:
         stock = False
@@ -1624,6 +1639,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         "price": f"{price:.2f} €",
         "price_num": price,
         "currency": "EUR",
+        "currency_explicit": True,
         "availability": availability,
         "available": True if stock is False else False if stock is True else None,
         "image": image,
