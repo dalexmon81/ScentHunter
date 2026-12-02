@@ -2,7 +2,9 @@
 
 This adapter is deliberately NOT registered in the production runtime. It uses
 API.SH as a third-party provider, never CJ/VIV, and never writes to PostgreSQL.
-Discovery is query-seeded and paginated; use only operator-approved query seeds.
+Discovery is query-seeded and fetches an API.SH page; end-to-end worker
+pagination is not yet compatible with the shared numeric-offset dispatcher.
+Use only operator-approved query seeds and keep this adapter unregistered.
 """
 from __future__ import annotations
 
