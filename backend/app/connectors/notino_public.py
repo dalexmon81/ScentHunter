@@ -187,9 +187,9 @@ class NotinoPublicStorefrontConnector(StoreConnector):
             return None
         captured_at = datetime.now(timezone.utc).isoformat()
         lowered_html = html.casefold()
-        currency_explicit = (
-            ("pricecurrency" in lowered_html and "eur" in lowered_html)
-            or "€" in str(parsed.get("price") or "")
+        currency_explicit = bool(
+            re.search(r"pricecurrency.{0,40}eur", lowered_html)
+            or re.search(r"(?:€\\s*\\d|\\d[\\d.,]*\\s*€)", html)
         )
         external_id = safe_url
         return {
