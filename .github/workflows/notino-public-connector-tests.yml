@@ -41,4 +41,4 @@ jobs:
       - name: Run offline contract tests
         env:
           PYTHONPATH: backend
-        run: python -m unittest backend.tests.test_notino_public_connector -v
+        run: python -m unittest discover -s backend/tests -p 'test_notino_public_connector.py' -v
