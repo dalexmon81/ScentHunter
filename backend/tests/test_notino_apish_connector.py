@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+import unittest
+from typing import Any
+
+from app.connectors.base import ConnectorUnavailable
+from app.connectors.notino_apish import NotinoApiShConnector
+
+
+class FakeResponse:
+    def __init__(self, payload: dict[str, Any]):
+        self.payload = payload
+    def raise_for_status(self):
+        return None
+    def json(self):
+        return self.payload
+
+
+class FakeSession:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+    def get(self, url, params, headers, timeout):
+        self.calls.append((url, params, headers, timeout))
+        return FakeResponse(self.responses.pop(0))
+
+
+class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
+    def test_discovery_emits_stable_variant_ids_and_page_cursor(self):
+        session = FakeSession([{
+            "credits_used": 1, "fetched_at": "2026-12-02T10:00:00Z",
+            "items": [{
+                "id": "15676518",
+                "url": "https://www.notino.fr/dior/sauvage/p-15676518/",
+                "variants": [
+                    {"id": "16187295", "size": "30 ml"},
+                    {"id": "15676518", "size": "100 ml"},
+                ],
+            }],
+        }])
+        connector = NotinoApiShConnector(
+            api_key="test-key", discovery_query="parfum", session=session
+        )
+        rows = await connector.discover_products(cursor="2", limit=24)
+        self.assertEqual([r.external_product_id for r in rows], ["16187295", "15676518"])
+        self.assertEqual(session.calls[0][1]["page"], 2)
+        self.assertEqual(session.calls[0][1]["country"], "fr")
+
+    async def test_fetch_product_maps_variant_price_gtin_and_stock(self):
+        session = FakeSession([{
+            "id": "15676518", "is_perfume": True, "name": "Sauvage",
+            "brand": "DIOR", "url": "https://www.notino.fr/dior/sauvage/p-15676518/",
+            "fetched_at": "2026-12-02T10:00:00Z", "cached": False, "credits_used": 1,
+            "variants": [{
+                "id": "15676518", "size": "100 ml",
+                "url": "https://www.notino.fr/dior/sauvage/p-15676518/",
+                "price": {"value": 89.9, "currency": "EUR"},
+                "in_stock": True, "ean": "3348901368247",
+                "product_code": "CHD-100",
+            }],
+        }])
+        connector = NotinoApiShConnector(
+            api_key="test-key", discovery_query="parfum", session=session
+        )
+        row = await connector.fetch_product("15676518")
+        self.assertEqual(row["price"], "89.9")
+        self.assertEqual(row["currency"], "EUR")
+        self.assertEqual(row["availability"], "in_stock")
+        self.assertEqual(row["gtin"], "3348901368247")
+        self.assertEqual(row["source"], "api_sh_notino")
+
+    def test_missing_credentials_or_query_fails_closed(self):
+        with self.assertRaises(ValueError):
+            NotinoApiShConnector(api_key="", discovery_query="parfum")
+        with self.assertRaises(ValueError):
+            NotinoApiShConnector(api_key="test-key", discovery_query="")
+
+    def test_unsupported_market_rejected(self):
+        with self.assertRaises(ValueError):
+            NotinoApiShConnector(country="lu", api_key="test-key", discovery_query="parfum")
+
+    def test_page_size_is_bounded_to_api_provider_contract(self):
+        connector = NotinoApiShConnector(
+            api_key="test-key", discovery_query="parfum", session=FakeSession([])
+        )
+        with self.assertRaises(ValueError):
+            import asyncio
+            asyncio.run(connector.discover_products(limit=500))
+
+
+if __name__ == "__main__":
+    unittest.main()
