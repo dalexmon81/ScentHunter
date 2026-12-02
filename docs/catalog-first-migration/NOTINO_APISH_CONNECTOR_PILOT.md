@@ -192,3 +192,13 @@ The merge of the workflow definition does not itself prove the feature-branch
 tests passed. Trigger and inspect a fresh PR run for this branch; report the
 actual run conclusion and individual test results. Keep the connector
 unregistered and production unchanged regardless of CI result.
+
+
+## Offline CI retrigger (2026-12-02)
+
+A documentation-only commit was added after the offline workflow became
+available on `main`, to produce a fresh push event on this feature branch.
+This is a CI trigger only: it does not alter connector behavior, runtime
+registration, freshness validation, database state, workers, or deployment.
+The test outcome remains unverified until the corresponding GitHub Actions
+run completes and its logs are inspected.
