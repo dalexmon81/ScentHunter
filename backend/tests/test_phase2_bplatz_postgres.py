@@ -9,7 +9,10 @@ import unittest
 from decimal import Decimal
 from pathlib import Path
 
-from sqlalchemy import create_engine, delete, func, select
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, get_ident
+
+from sqlalchemy import create_engine, delete, event, func, select
 from sqlalchemy.orm import Session
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,7 +21,7 @@ sys.path.insert(0, str(BACKEND))
 
 from app.models import (  # noqa: E402
     Base, Brand, Fragrance, ProductVariant, Store, LegacyProductIdMap,
-    LegacyVariantIdMap, IngestionRaw, Offer, PriceHistory, MatchAudit,
+    LegacyVariantIdMap, IngestionRaw, Offer, PriceHistory, MatchAudit, StoreProduct,
 )
 from app.offers.bplatz_adapter import persist_bplatz_record  # noqa: E402
 from app.offers.persistence import PromotionRejected  # noqa: E402
@@ -177,6 +180,66 @@ def test_real_bplatz_stage_match_promote_and_repeat_hydration_on_postgres():
             assert session.scalar(select(func.count()).select_from(IngestionRaw)) == 3
 
     finally:
+        engine.dispose()
+
+
+def test_concurrent_store_product_first_observation_is_idempotent_on_postgres():
+    """Two workers discovering one retailer ID concurrently must share one row."""
+    from app.repositories.store_products import upsert_store_product
+
+    assert DATABASE_URL, "requires disposable PostgreSQL service"
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_size=5)
+    barrier = Barrier(2)
+    synchronized_threads = set()
+    try:
+        with engine.begin() as connection:
+            for table in reversed(Base.metadata.sorted_tables):
+                connection.execute(delete(table))
+        with Session(engine) as session, session.begin():
+            store = Store(
+                name="Concurrency Test Store", slug="concurrency-test",
+                domain="concurrency.example", country="DE", currency="EUR",
+                status="active",
+            )
+            session.add(store)
+            session.flush()
+            store_id = store.id
+
+        def synchronize_first_lookup(_conn, _cursor, statement, _parameters, _context, _many):
+            normalized = statement.lower()
+            if "select" in normalized and "store_products" in normalized:
+                thread_id = get_ident()
+                if thread_id not in synchronized_threads:
+                    synchronized_threads.add(thread_id)
+                    barrier.wait(timeout=10)
+
+        event.listen(engine, "before_cursor_execute", synchronize_first_lookup)
+
+        def discover(title):
+            with Session(engine) as session, session.begin():
+                row = upsert_store_product(
+                    session, store_id=store_id,
+                    external_product_id="shared-retailer-item-42",
+                    raw_title=title,
+                )
+                return row.id
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            ids = list(pool.map(discover, ("Concurrent title A", "Concurrent title B")))
+
+        assert ids[0] == ids[1]
+        with Session(engine) as session:
+            rows = session.scalars(select(StoreProduct).where(
+                StoreProduct.store_id == store_id,
+                StoreProduct.external_product_id == "shared-retailer-item-42",
+            )).all()
+            assert len(rows) == 1
+            assert rows[0].raw_title in {"Concurrent title A", "Concurrent title B"}
+    finally:
+        try:
+            event.remove(engine, "before_cursor_execute", synchronize_first_lookup)
+        except Exception:
+            pass
         engine.dispose()
 
 
