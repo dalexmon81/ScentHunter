@@ -1,6 +1,12 @@
 name: Phase 2 PostgreSQL compatibility
 
 on:
+  push:
+    branches: [notino-apish-catalog-first-connector]
+    paths:
+      - "backend/tests/test_phase2_bplatz_postgres.py"
+      - "backend/app/repositories/store_products.py"
+      - ".github/workflows/phase2-postgresql.yml"
   pull_request:
     branches: [main, refactor/catalog-first-architecture, phase1-catalog-boundary-tests-2026-11-24]
     paths:
