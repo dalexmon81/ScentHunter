@@ -166,8 +166,8 @@ class NotinoApiShConnector(StoreConnector):
                         "provider": "api_sh_notino",
                         "country": self.country,
                         "parent_product_id": str(item.get("id") or ""),
-                        "search_item": dict(item),
-                        "variant_hint": dict(variant),
+                        "search_item": _without_restricted_content(item),
+                        "variant_hint": _without_restricted_content(variant),
                         "credits_used": payload.get("credits_used"),
                         "fetched_at": payload.get("fetched_at"),
                     },
@@ -228,14 +228,14 @@ class NotinoApiShConnector(StoreConnector):
             "url": url,
             "gtin": variant.get("ean") or variant.get("gtin"),
             "sku": variant.get("product_code") or detail.get("product_code"),
-            "image_url": (variant.get("images") or [None])[0] if isinstance(variant.get("images"), list) else None,
+            "image_url": None,
             "is_perfume": detail.get("is_perfume"),
             "source": "api_sh_notino",
             "source_updated_at": None,
             "provider_fetched_at": detail.get("fetched_at"),
             "provider_cached": detail.get("cached"),
             "provider_credits_used": detail.get("credits_used"),
-            "raw_payload": dict(detail),
+            "raw_payload": _without_restricted_content(detail),
         }
 
     async def fetch_product(self, external_product_id: str) -> Mapping[str, Any] | None:
@@ -280,7 +280,7 @@ class NotinoApiShConnector(StoreConnector):
             "external_product_id": raw.get("external_product_id"),
             "gtin": raw.get("gtin"),
             "sku": raw.get("sku"),
-            "image_url": raw.get("image_url"),
+            "image_url": None,
             "source": "api_sh_notino",
             "source_updated_at": raw.get("source_updated_at"),
             "raw_payload": {
