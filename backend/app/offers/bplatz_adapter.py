@@ -50,6 +50,15 @@ def persist_bplatz_record(
             session, store_id=store_id, raw_payload=raw_record,
             external_product_id=str(stable_id) if stable_id else None,
         )
+        if stable_id:
+            store_product = upsert_store_product(
+                session, store_id=store_id, external_product_id=str(stable_id),
+                canonical_url=raw_record.get("product_url") or raw_record.get("url"),
+                raw_title=raw_record.get("raw_name") or raw_record.get("title"),
+            )
+            staged = session.get(IngestionRaw, raw_id)
+            staged.store_product_id = store_product.id
+            session.flush()
         reason = f"normalization_failed:{type(exc).__name__}:{exc}"
         record_match(
             session, ingestion_raw_id=raw_id, product_variant_id=None,
