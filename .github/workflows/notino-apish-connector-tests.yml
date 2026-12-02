@@ -24,6 +24,7 @@ on:
       - "backend/tests/test_discovery_dispatch.py"
       - "backend/tests/test_store_products_repository.py"
       - "backend/tests/test_offer_ingestion_identity.py"
+      - "backend/tests/test_offer_refresh_persistence.py"
       - ".github/workflows/notino-apish-connector-tests.yml"
   workflow_dispatch:
 
@@ -61,4 +62,5 @@ jobs:
             backend/tests/test_notino_apish_connector.py \
             backend/tests/test_discovery_dispatch.py \
             backend/tests/test_store_products_repository.py \
-            backend/tests/test_offer_ingestion_identity.py
+            backend/tests/test_offer_ingestion_identity.py \
+            backend/tests/test_offer_refresh_persistence.py
