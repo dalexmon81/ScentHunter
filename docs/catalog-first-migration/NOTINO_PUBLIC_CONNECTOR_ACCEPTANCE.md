@@ -23,3 +23,9 @@ This connector is intentionally not registered in the production worker yet. Bef
 7. persistence creates StoreProduct/Offer/PriceHistory correctly in the isolated database.
 
 Only after all gates pass should `notino_runtime.py` switch to this connector. Keep the old adapter available for rollback until cutover is accepted.
+
+## Live probe result — 2026-12-02
+
+The bounded one-query direct storefront probe received HTTP 403 from the Notino public search endpoint. No proxy, browser automation, CAPTCHA handling, header impersonation, or retry loop was attempted. The direct adapter therefore remains an offline-tested prototype and is not eligible for production activation.
+
+A 403 from the search endpoint means the direct discovery route is not currently available to this worker. Do not treat an empty result as "product not found". The next viable source must be explicitly authorized and independent of CJ/VIV (for example, a Notino-provided data/API agreement or a separately approved data provider). Any paid provider requires a separate cost approval before integration.
