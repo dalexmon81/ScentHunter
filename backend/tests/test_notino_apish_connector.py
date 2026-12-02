@@ -42,7 +42,7 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
         connector = NotinoApiShConnector(
             api_key="test-key", discovery_query="parfum", session=session
         )
-        rows = await connector.discover_products(cursor="24", limit=24)
+        rows = await connector.discover_products(cursor="2", limit=24)
         self.assertEqual(len(rows), 25)
         self.assertEqual(rows[0].external_product_id, "16000000")
         self.assertEqual(rows[-1].external_product_id, "16000024")
