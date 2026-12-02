@@ -32,6 +32,12 @@ class ConnectorIngestionResult:
     reason: str | None = None
 
 
+def _retailer_external_product_id(raw_record: dict) -> str | None:
+    """Return retailer-scoped identity; a GTIN is never a retailer listing ID."""
+    value = raw_record.get("external_product_id") or raw_record.get("sku")
+    return str(value).strip() if value is not None and str(value).strip() else None
+
+
 def persist_connector_record(
     session: Session, *, connector: StoreConnector, store_id: UUID,
     raw_record: dict, matcher: LegacyOfferMatcher,
@@ -44,11 +50,7 @@ def persist_connector_record(
     if not isinstance(raw_record, dict):
         raise TypeError("raw_record must be a dict")
 
-    external_id = (
-        raw_record.get("external_product_id")
-        or raw_record.get("sku")
-        or raw_record.get("gtin")
-    )
+    external_id = _retailer_external_product_id(raw_record)
     raw_payload = dict(raw_record)
     raw_payload["currency_explicit"] = bool(raw_record.get("currency_explicit", False))
     if raw_record.get("source_updated_at"):
