@@ -29,6 +29,29 @@ COUNTRIES = {"de", "at", "ch", "fr", "it", "es", "uk", "ie", "nl", "be", "pt",
 PAGE_SIZE = 24
 PRODUCT_ID_RE = re.compile(r"/p-(\d+)(?:/|$)", re.I)
 
+_RESTRICTED_CONTENT_KEYS = {
+    "image", "images", "imageurl", "imageurls", "thumbnail", "thumbnails",
+    "description", "descriptions", "review", "reviews", "reviewtext", "reviewtexts",
+}
+
+
+def _without_restricted_content(value: Any) -> Any:
+    """Return provider facts while excluding image, description and review content."""
+    if isinstance(value, Mapping):
+        cleaned: dict[str, Any] = {}
+        for key, item in value.items():
+            normalized = re.sub(r"[^a-z0-9]", "", str(key).lower())
+            if normalized in _RESTRICTED_CONTENT_KEYS:
+                continue
+            cleaned[str(key)] = _without_restricted_content(item)
+        return cleaned
+    if isinstance(value, list):
+        return [_without_restricted_content(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_without_restricted_content(item) for item in value)
+    return value
+
+
 
 def _positive_decimal(value: Any) -> Decimal | None:
     if isinstance(value, Mapping):
