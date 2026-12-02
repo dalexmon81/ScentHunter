@@ -16,6 +16,10 @@ on:
       - "backend/app/connectors/notino_apish.py"
       - "backend/app/discovery/dispatch.py"
       - "backend/app/workers/notino_runtime.py"
+      - "backend/app/offers/ingestion.py"
+      - "backend/app/offers/persistence.py"
+      - "backend/app/repositories/store_products.py"
+      - "backend/app/models/catalog.py"
       - "backend/tests/test_notino_apish_connector.py"
       - "backend/tests/test_discovery_dispatch.py"
       - ".github/workflows/notino-apish-connector-tests.yml"
@@ -47,8 +51,11 @@ jobs:
           python -m compileall -q backend/app/connectors
           python -m compileall -q backend/app/discovery
           python -m compileall -q backend/app/workers/notino_runtime.py
+          python -m compileall -q backend/app/offers
+          python -m compileall -q backend/app/repositories/store_products.py
       - name: Run isolated connector and dispatcher tests
         run: |
           python -m pytest -q \
             backend/tests/test_notino_apish_connector.py \
-            backend/tests/test_discovery_dispatch.py
+            backend/tests/test_discovery_dispatch.py \
+            backend/tests/test_store_products_repository.py
