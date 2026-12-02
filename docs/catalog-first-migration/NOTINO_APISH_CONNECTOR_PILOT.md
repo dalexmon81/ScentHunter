@@ -202,3 +202,21 @@ This is a CI trigger only: it does not alter connector behavior, runtime
 registration, freshness validation, database state, workers, or deployment.
 The test outcome remains unverified until the corresponding GitHub Actions
 run completes and its logs are inspected.
+
+
+## Offline CI result (2026-12-02)
+
+GitHub Actions workflow_dispatch run #40 completed successfully on feature
+branch commit `b08edfe563c094d66a98d7ab12f83d2051cd0b85`.
+
+- Run: https://github.com/dalexmon81/ScentHunter/actions/runs/46945142608
+- Job `offline-tests`: success.
+- Dependency installation: success.
+- `compileall`: success.
+- Focused pytest command: **42 passed, 7 subtests passed**.
+- No API.SH live calls, database writes, worker starts, migrations or deploys
+  were part of this workflow.
+
+This verifies only the listed offline test scope at this commit. It does not
+verify PostgreSQL integration, live API.SH behavior, provider freshness
+semantics, or production runtime activation.
