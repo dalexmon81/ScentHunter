@@ -56,9 +56,13 @@ def _safe_product_url(value: Any, country: str) -> str | None:
     parsed = urlparse(value.strip())
     if parsed.scheme != "https" or not parsed.hostname:
         return None
-    if not parsed.hostname.endswith("notino." + country) and not (
-        country == "uk" and parsed.hostname.endswith("notino.co.uk")
-    ):
+    allowed_hosts = {
+        f"notino.{country}",
+        f"www.notino.{country}",
+    }
+    if country == "uk":
+        allowed_hosts.update({"notino.co.uk", "www.notino.co.uk"})
+    if parsed.hostname.lower() not in allowed_hosts:
         return None
     if not PRODUCT_ID_RE.search(parsed.path):
         return None
@@ -130,7 +134,7 @@ class NotinoApiShConnector(StoreConnector):
         try:
             offset = int(cursor or "0")
         except (TypeError, ValueError):
-            raise ValueError("cursor must be a positive page number") from None
+            raise ValueError("cursor must be a non-negative numeric offset") from None
         if offset < 0 or offset % PAGE_SIZE:
             raise ValueError("cursor must be a non-negative multiple of the API page size")
         page = offset // PAGE_SIZE + 1
@@ -272,11 +276,13 @@ class NotinoApiShConnector(StoreConnector):
         }
 
     def validate_offer(self, offer: Mapping[str, Any]):
-        errors = list(super().validate_offer(offer).errors)
+        base_validation = super().validate_offer(offer)
+        errors = list(base_validation.errors)
         if offer.get("currency") != "EUR":
             errors.append("notino_market_currency_not_eur")
         if offer.get("availability") not in {"in_stock", "out_of_stock"}:
             errors.append("availability_not_explicit")
         if offer.get("currency_explicit") is not True:
             errors.append("currency_not_explicit")
-        return type(super().validate_offer(offer))(valid=not errors, errors=tuple(dict.fromkeys(errors)))
+        from app.connectors.base import ConnectorValidation
+        return ConnectorValidation(valid=not errors, errors=tuple(dict.fromkeys(errors)))
