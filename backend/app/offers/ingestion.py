@@ -137,7 +137,6 @@ def persist_connector_record(
         resolved_variant_id = canonical.match.product_variant_id
         if store_product is not None:
             store_product.product_variant_id = resolved_variant_id
-            store_product.status = "active"
         record_match(
             session, ingestion_raw_id=raw_id,
             product_variant_id=resolved_variant_id,
@@ -196,7 +195,6 @@ def persist_connector_record(
     )
     if resolved is not None and store_product is not None:
         store_product.product_variant_id = resolved.product_variant_id
-        store_product.status = "active"
     if resolved is None:
         return ConnectorIngestionResult(
             raw_id, "pending",
