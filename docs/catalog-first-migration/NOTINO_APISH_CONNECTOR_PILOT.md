@@ -22,8 +22,9 @@ An official Notino data/API agreement remains preferable if obtainable.
 - Product: `GET /notino/v1/product`, one credit/call, `id`, `country`.
   Product detail includes variants, EAN, product code, price, stock, URL,
   `fetched_at`, `cached`, and `credits_used`.
-- Supported countries include FR, BE, DE, IT and NL. API.SH does not list LU;
-  Luxembourg must be served only via an explicitly chosen supported market.
+- Supported countries for this adapter are restricted to FR, BE, DE, IT and NL.
+  API.SH does not list LU; Luxembourg must be served only via an explicitly
+  chosen supported market. Other Notino markets are rejected by configuration.
 - Each endpoint supports `fresh`; repeated cached calls are still charged.
   A `fresh=1` request forces a live source fetch and should be reserved for
   deliberate price-refresh jobs, not normal catalog discovery.
@@ -48,8 +49,10 @@ approved scope and page count are known.
   adapter requests that exact page on continuation; the shared dispatcher
   accepts the cursor independently of the number of variant references
   returned and queues every variant without truncating a page.
-- Offline tests cover variable variant counts and provider-owned continuation.
-  They have been added but have NOT yet been executed.
+- Offline tests cover variable variant counts, provider-owned continuation,
+  unsupported markets and variant-specific URL fallback. The first CI execution
+  exposed and fixed a missing sanitizer helper; the corrected suite passed on
+  commit a2555c2. Subsequent changes require their own CI result before acceptance.
 - The existing Notino runtime still defaults discovery limit to 500, while
   this adapter accepts exactly 24 parent products per API.SH page. If this
   adapter is ever selected, runtime configuration must explicitly use 24.
