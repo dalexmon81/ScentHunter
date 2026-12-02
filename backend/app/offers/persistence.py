@@ -196,6 +196,7 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
     if existing is None:
         offer = Offer(
             ingestion_raw_id=row.id, store_id=row.store_id,
+            store_product_id=row.store_product_id,
             product_variant_id=row.product_variant_id,
             external_product_id=row.external_product_id, url=url, price=price,
             currency=currency, availability=availability, source=source,
@@ -211,6 +212,7 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         offer_id = offer.id
     else:
         existing.ingestion_raw_id = row.id
+        existing.store_product_id = row.store_product_id or existing.store_product_id
         existing.external_product_id = row.external_product_id or existing.external_product_id
         existing.product_variant_id = row.product_variant_id
         existing.url = url
