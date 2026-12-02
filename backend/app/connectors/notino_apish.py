@@ -23,9 +23,8 @@ from app.connectors.base import (
 )
 
 BASE_URL = "https://api.api.sh/notino/v1"
-COUNTRIES = {"de", "at", "ch", "fr", "it", "es", "uk", "ie", "nl", "be", "pt",
-             "cz", "sk", "pl", "hu", "ro", "bg", "hr", "si", "se", "dk", "fi",
-             "gr", "ua"}
+# Markets explicitly documented as supported by API.SH for this integration.
+COUNTRIES = {"fr", "be", "de", "it", "nl"}
 PAGE_SIZE = 24
 PRODUCT_ID_RE = re.compile(r"/p-(\d+)(?:/|$)", re.I)
 
@@ -176,15 +175,16 @@ class NotinoApiShConnector(StoreConnector):
             if not isinstance(item, Mapping):
                 continue
             parent_url = _safe_product_url(item.get("url"), self.country)
-            if not parent_url:
-                continue
             for variant in self._item_variants(item):
                 external_id = str(variant.get("id") or "").strip()
                 if not external_id.isdigit():
                     continue
+                product_url = _safe_product_url(variant.get("url"), self.country) or parent_url
+                if not product_url:
+                    continue
                 discovered.setdefault(external_id, DiscoveredProduct(
                     external_product_id=external_id,
-                    product_url=parent_url,
+                    product_url=product_url,
                     raw_payload={
                         "provider": "api_sh_notino",
                         "country": self.country,
