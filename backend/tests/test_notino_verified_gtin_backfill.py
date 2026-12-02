@@ -173,7 +173,6 @@ def test_backfill_uses_prefetched_feed_records_without_network_io(monkeypatch, t
 
 
 def test_apply_links_each_promoted_notino_row_to_store_product(monkeypatch, tmp_path):
-    from decimal import Decimal
     from sqlalchemy import create_engine, select
     from sqlalchemy.orm import Session
     from app.models import (
@@ -196,7 +195,6 @@ def test_apply_links_each_promoted_notino_row_to_store_product(monkeypatch, tmp_
         fragrance = Fragrance(brand_id=brand.id, name="Sauvage", slug="sauvage")
         session.add(fragrance)
         session.flush()
-        product_uuid = __import__("uuid").uuid4()
         session.add(LegacyProductIdMap(
             legacy_product_id=CANONICAL_PRODUCT_ID, fragrance_id=fragrance.id,
         ))
@@ -222,6 +220,7 @@ def test_apply_links_each_promoted_notino_row_to_store_product(monkeypatch, tmp_
                 "product_url": "https://www.notino.fr" + expected["path"],
                 "url": "https://www.notino.fr" + expected["path"],
                 "source": "authorized_cj_viv_xml_feed",
+                "source_updated_at": "2026-12-02T10:00:00+00:00",
             }
         session.flush()
         store_id = store.id
