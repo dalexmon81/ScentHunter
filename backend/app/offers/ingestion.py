@@ -61,6 +61,7 @@ def persist_connector_record(
 
     # Persist retailer identity before attempting canonical matching. This
     # guarantees that unmatched products still have a durable StoreProduct.
+    staged = session.get(IngestionRaw, raw_id)
     store_product = None
     if external_id:
         store_product = upsert_store_product(
