@@ -55,6 +55,26 @@ class DiscoveryDispatchTests(unittest.TestCase):
         self.assertEqual(result.fetch_jobs_queued, 2)
         self.assertIn("enqueue_next_page:RuntimeError:queue down", result.errors)
 
+    def test_provider_cursor_is_used_independently_of_variant_count(self):
+        next_page = Mock()
+        result = dispatch_discovered_products(
+            self.store_id, self.products, cursor="24", limit=24,
+            enqueue_fetch=Mock(), enqueue_next_page=next_page,
+            provider_pagination=True, provider_next_cursor="7",
+        )
+        self.assertEqual(result.next_cursor, "7")
+        next_page.assert_called_once_with(self.store_id, cursor="7", limit=24)
+
+    def test_provider_terminal_page_does_not_infer_more_from_item_count(self):
+        next_page = Mock()
+        result = dispatch_discovered_products(
+            self.store_id, self.products, cursor="24", limit=2,
+            enqueue_fetch=Mock(), enqueue_next_page=next_page,
+            provider_pagination=True, provider_next_cursor=None,
+        )
+        self.assertIsNone(result.next_cursor)
+        next_page.assert_not_called()
+
     def test_rejects_invalid_page_size_and_cursor(self):
         for limit in (0, 1001, True):
             with self.subTest(limit=limit), self.assertRaises(ValueError):
