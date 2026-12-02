@@ -54,6 +54,27 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("description", rows[0].raw_payload["search_item"])
         self.assertNotIn("images", rows[0].raw_payload["variant_hint"])
 
+    async def test_discovery_uses_variant_url_when_parent_url_is_unusable(self):
+        session = FakeSession([{
+            "items": [{
+                "id": "parent-1",
+                "url": "https://notino.fr.evil.example/dior/sauvage/p-12345/",
+                "variants": [{
+                    "id": "12345",
+                    "url": "https://www.notino.fr/dior/sauvage/p-12345/",
+                }],
+            }],
+        }])
+        connector = NotinoApiShConnector(
+            api_key="test-key", discovery_query="parfum", session=session
+        )
+        rows = await connector.discover_products(limit=24)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(
+            rows[0].product_url,
+            "https://www.notino.fr/dior/sauvage/p-12345/",
+        )
+
     async def test_discovery_rejects_non_advancing_provider_cursor(self):
         session = FakeSession([{"items": [], "next_page": 2}])
         connector = NotinoApiShConnector(
@@ -119,8 +140,11 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
             NotinoApiShConnector(api_key="test-key", discovery_query="")
 
     def test_unsupported_market_rejected(self):
-        with self.assertRaises(ValueError):
-            NotinoApiShConnector(country="lu", api_key="test-key", discovery_query="parfum")
+        for country in ("lu", "at", "ch", "uk"):
+            with self.subTest(country=country), self.assertRaises(ValueError):
+                NotinoApiShConnector(
+                    country=country, api_key="test-key", discovery_query="parfum"
+                )
 
     def test_page_size_is_bounded_to_api_provider_contract(self):
         connector = NotinoApiShConnector(
