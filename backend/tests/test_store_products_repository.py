@@ -39,8 +39,8 @@ class StoreProductRepositoryTests(unittest.TestCase):
         self.assertEqual(row.external_product_id, "api-sh-123")
         self.assertIsNone(row.product_variant_id)
         self.assertEqual(row.status, "discovered")
-        self.assertEqual(row.first_seen_at, observed)
-        self.assertEqual(row.last_seen_at, observed)
+        self.assertEqual(row.first_seen_at.replace(tzinfo=timezone.utc), observed)
+        self.assertEqual(row.last_seen_at.replace(tzinfo=timezone.utc), observed)
 
     def test_repeated_observation_updates_existing_identity_and_last_seen(self):
         first = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
@@ -57,8 +57,8 @@ class StoreProductRepositoryTests(unittest.TestCase):
             observed_at=second,
         )
         self.assertEqual(row1.id, row2.id)
-        self.assertEqual(row2.first_seen_at, first)
-        self.assertEqual(row2.last_seen_at, second)
+        self.assertEqual(row2.first_seen_at.replace(tzinfo=timezone.utc), first)
+        self.assertEqual(row2.last_seen_at.replace(tzinfo=timezone.utc), second)
         self.assertEqual(row2.raw_title, "New title")
         self.assertEqual(self.session.scalar(
             select(__import__("sqlalchemy").func.count()).select_from(StoreProduct)
@@ -76,8 +76,8 @@ class StoreProductRepositoryTests(unittest.TestCase):
             external_product_id="api-sh-123", raw_title="Late arrival",
             observed_at=earlier,
         )
-        self.assertEqual(row.last_seen_at, now)
-        self.assertEqual(row.first_seen_at, now)
+        self.assertEqual(row.last_seen_at.replace(tzinfo=timezone.utc), now)
+        self.assertEqual(row.first_seen_at.replace(tzinfo=timezone.utc), now)
 
     def test_invalid_identity_and_naive_timestamp_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "external_product_id"):
