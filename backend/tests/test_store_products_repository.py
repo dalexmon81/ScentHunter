@@ -64,6 +64,32 @@ class StoreProductRepositoryTests(unittest.TestCase):
             select(__import__("sqlalchemy").func.count()).select_from(StoreProduct)
         ), 1)
 
+    def test_discovery_observation_does_not_downgrade_active_product(self):
+        row = upsert_store_product(
+            self.session, store_id=self.store.id,
+            external_product_id="api-sh-active", status="active",
+        )
+        updated = upsert_store_product(
+            self.session, store_id=self.store.id,
+            external_product_id="api-sh-active", status="discovered",
+        )
+        self.assertEqual(updated.id, row.id)
+        self.assertEqual(updated.status, "active")
+
+    def test_explicit_lifecycle_status_can_update_active_product(self):
+        row = upsert_store_product(
+            self.session, store_id=self.store.id,
+            external_product_id="api-sh-lifecycle", status="active",
+        )
+        for status in ("inactive", "unavailable", "quarantined", "unresolved"):
+            with self.subTest(status=status):
+                updated = upsert_store_product(
+                    self.session, store_id=self.store.id,
+                    external_product_id="api-sh-lifecycle", status=status,
+                )
+                self.assertEqual(updated.id, row.id)
+                self.assertEqual(updated.status, status)
+
     def test_older_observation_does_not_move_last_seen_backwards(self):
         now = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
         earlier = now - timedelta(days=1)
