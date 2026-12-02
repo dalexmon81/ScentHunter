@@ -29,12 +29,13 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
     def test_discovery_emits_stable_variant_ids_and_page_cursor(self):
         session = FakeSession([{
             "credits_used": 1, "fetched_at": "2026-12-02T10:00:00Z",
+            "next_page": 3,
             "items": [{
                 "id": "15676518",
                 "url": "https://www.notino.fr/dior/sauvage/p-15676518/",
                 "variants": [
-                    {"id": "16187295", "size": "30 ml"},
-                    {"id": "15676518", "size": "100 ml"},
+                    {"id": str(16000000 + index), "size": f"{index + 1} ml"}
+                    for index in range(25)
                 ],
             }],
         }])
@@ -42,9 +43,21 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
             api_key="test-key", discovery_query="parfum", session=session
         )
         rows = await connector.discover_products(cursor="24", limit=24)
-        self.assertEqual([r.external_product_id for r in rows], ["16187295", "15676518"])
+        self.assertEqual(len(rows), 25)
+        self.assertEqual(rows[0].external_product_id, "16000000")
+        self.assertEqual(rows[-1].external_product_id, "16000024")
+        self.assertEqual(rows.next_cursor, "3")
         self.assertEqual(session.calls[0][1]["page"], 2)
         self.assertEqual(session.calls[0][1]["country"], "fr")
+
+    async def test_discovery_page_without_provider_next_page_is_terminal(self):
+        session = FakeSession([{"items": []}])
+        connector = NotinoApiShConnector(
+            api_key="test-key", discovery_query="parfum", session=session
+        )
+        page = await connector.discover_products(limit=24)
+        self.assertEqual(len(page), 0)
+        self.assertIsNone(page.next_cursor)
 
     async def test_fetch_product_maps_variant_price_gtin_and_stock(self):
         session = FakeSession([{
