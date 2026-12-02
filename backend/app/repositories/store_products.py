@@ -59,7 +59,7 @@ def upsert_store_product(
     row = session.scalar(select(StoreProduct).where(
         StoreProduct.store_id == store_id,
         StoreProduct.external_product_id == external_id,
-    ).with_for_update().limit(1))
+    ).with_for_update().execution_options(populate_existing=True).limit(1))
     created = False
     if row is None:
         candidate = StoreProduct(
@@ -85,7 +85,7 @@ def upsert_store_product(
             row = session.scalar(select(StoreProduct).where(
                 StoreProduct.store_id == store_id,
                 StoreProduct.external_product_id == external_id,
-            ).with_for_update().limit(1))
+            ).with_for_update().execution_options(populate_existing=True).limit(1))
             if row is None:
                 raise
 
