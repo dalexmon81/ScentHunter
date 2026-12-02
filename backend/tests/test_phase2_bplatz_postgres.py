@@ -190,6 +190,7 @@ def test_concurrent_store_product_first_observation_is_idempotent_on_postgres():
     assert DATABASE_URL, "requires disposable PostgreSQL service"
     engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_size=5)
     barrier = Barrier(2)
+    worker_thread_ids = set()
     synchronized_threads = set()
     try:
         with engine.begin() as connection:
@@ -209,13 +210,14 @@ def test_concurrent_store_product_first_observation_is_idempotent_on_postgres():
             normalized = statement.lower()
             if "select" in normalized and "store_products" in normalized:
                 thread_id = get_ident()
-                if thread_id not in synchronized_threads:
+                if thread_id in worker_thread_ids and thread_id not in synchronized_threads:
                     synchronized_threads.add(thread_id)
                     barrier.wait(timeout=10)
 
         event.listen(engine, "before_cursor_execute", synchronize_first_lookup)
 
         def discover(title):
+            worker_thread_ids.add(get_ident())
             with Session(engine) as session, session.begin():
                 row = upsert_store_product(
                     session, store_id=store_id,
