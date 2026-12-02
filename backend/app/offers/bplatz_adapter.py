@@ -67,7 +67,7 @@ def persist_bplatz_record(
         )
         return BplatzPhase2Result(raw_id, "pending", reason=reason)
 
-    stable_id = raw_record.get("sku") or raw_record.get("gtin") or raw_record.get("product_url") or raw_record.get("url")
+    stable_id = raw_record.get("sku") or raw_record.get("external_product_id") or raw_record.get("product_url") or raw_record.get("url")
     raw_id = stage_raw_offer(
         session, store_id=store_id, raw_payload=raw_record,
         external_product_id=str(stable_id) if stable_id else None,
