@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.models import IngestionRaw, Offer, PriceHistory, Store
+from app.repositories.store_products import upsert_store_product
 
 
 def refresh_offer_observation(
@@ -60,9 +61,29 @@ def refresh_offer_observation(
         captured_at = parsed_source_time.astimezone(timezone.utc)
         if captured_at > datetime.now(timezone.utc):
             raise ValueError("retailer source_updated_at cannot be in the future")
+
+    # Refresh is also a retailer observation: keep its raw row attached to the
+    # same StoreProduct and advance last_seen_at without changing canonical identity.
+    store_product = None
+    external_id = str(offer.external_product_id or "").strip()
+    if external_id and len(external_id) <= 240:
+        store_product = upsert_store_product(
+            session,
+            store_id=offer.store_id,
+            external_product_id=external_id,
+            canonical_url=url,
+            product_variant_id=offer.product_variant_id,
+            status="active",
+            observed_at=datetime.now(timezone.utc),
+        )
+    elif offer.store_product_id is not None:
+        from app.models import StoreProduct
+        store_product = session.get(StoreProduct, offer.store_product_id)
+
     raw = IngestionRaw(
         store_id=offer.store_id,
         external_product_id=offer.external_product_id,
+        store_product_id=store_product.id if store_product is not None else None,
         raw_payload={"refresh_observation": observation, "source": source,
                      "source_updated_at": source_updated_at,
                      "currency_explicit": True},
@@ -75,6 +96,8 @@ def refresh_offer_observation(
     session.flush()
 
     offer.ingestion_raw_id = raw.id
+    if store_product is not None:
+        offer.store_product_id = store_product.id
     offer.url = url
     offer.price = price
     offer.currency = currency
