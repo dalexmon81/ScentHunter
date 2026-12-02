@@ -182,9 +182,9 @@ class NotinoPublicStorefrontConnector(StoreConnector):
         if not isinstance(parsed, Mapping):
             return None
         captured_at = datetime.now(timezone.utc).isoformat()
-        currency_explicit = bool(
-            re.search(r'priceCurrency\\s*["\\']?\\s*[:=]\\s*["\\']EUR', html, re.I)
-            or re.search(r'(?:product:price:currency|og:price:currency)["\\']?\\s+content=["\\']EUR', html, re.I)
+        lowered_html = html.casefold()
+        currency_explicit = (
+            ("pricecurrency" in lowered_html and "eur" in lowered_html)
             or "€" in str(parsed.get("price") or "")
         )
         external_id = safe_url
