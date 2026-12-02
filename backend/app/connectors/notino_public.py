@@ -105,6 +105,10 @@ class NotinoPublicStorefrontConnector(StoreConnector):
                 raise ConnectorUnavailable(
                     f"Notino robots policy could not be checked: {type(exc).__name__}"
                 ) from exc
+            if 300 <= response.status_code <= 399:
+                raise ConnectorUnavailable(
+                    "Notino robots policy endpoint redirected; redirect is not followed"
+                )
             if 500 <= response.status_code <= 599:
                 raise ConnectorUnavailable(
                     f"Notino robots policy endpoint returned HTTP {response.status_code}"
