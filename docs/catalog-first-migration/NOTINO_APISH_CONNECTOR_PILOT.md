@@ -30,9 +30,11 @@ An official Notino data/API agreement remains preferable if obtainable.
 
 ## Cost controls
 
-Current public pricing: 100 free credits/month; pay-as-you-go top-up from $15
-for 7,500 credits ($2/1,000); monthly plans from $50 for 50,000 credits
-($1/1,000). API calls answered from cache are charged. Set hard daily/monthly
+The public pricing page currently advertises 100 free credits/month, while
+the API.SH Terms have also been observed to state 1,000. Treat the free quota
+as unconfirmed and verify it in the account before budgeting. Pay-as-you-go
+top-up is advertised from $15 for 7,500 credits ($2/1,000); monthly plans
+from $50 for 50,000 credits ($1/1,000). API calls answered from cache are charged. Set hard daily/monthly
 spend limits and per-key monthly caps in API.SH before any real request.
 
 Illustrative initial acquisition cost: one search page plus one product-detail
@@ -42,7 +44,15 @@ approved scope and page count are known.
 ## Implementation limits
 
 - Query-seeded discovery only; not a claim of exhaustive catalog coverage.
-- Discovery page size is 24 to match API.SH.
+- The prototype currently translates API.SH search results into variant-level
+  references, but the shared dispatcher advances its numeric cursor by the
+  number of returned references and assumes that count equals the page size.
+  API.SH pages 24 parent products, each of which may contain a variable number
+  of variants. Therefore the current pagination contract is NOT safe: it can
+  stop early or truncate variant references. Do not enable discovery/runtime
+  until a page-aware continuation contract is implemented and tested.
+- The current Notino runtime also defaults discovery limit to 500, while this
+  prototype accepts exactly 24. Runtime registration is intentionally blocked.
 - Only variant IDs are used as stable external IDs.
 - Only explicit EUR and explicit stock states can pass publication validation.
 - Provider fetch timestamp is retained as provider provenance; it is not
@@ -58,8 +68,9 @@ approved scope and page count are known.
 2. Obtain an API key with strict daily/monthly and per-key spend caps.
 3. Execute a bounded live FR probe (one search + one detail, maximum 2 credits),
    then validate the returned JSON shape and current source availability.
-4. Add runtime pagination configuration (24-item pages) and integration tests
-   against an isolated PostgreSQL database only after gates 1-3 pass.
+4. Redesign the shared discovery continuation contract around provider page
+   cursors (not variant counts), then add offline pagination tests and isolated
+   PostgreSQL integration tests only after gates 1-3 pass.
 5. Do not replace the current runtime or close PR #1052 until all acceptance
    tests pass and production change is separately authorized.
 
