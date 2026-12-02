@@ -18,7 +18,9 @@ from urllib.parse import urlparse
 
 import requests
 
-from app.connectors.base import ConnectorUnavailable, DiscoveredProduct, StoreConnector
+from app.connectors.base import (
+    ConnectorUnavailable, DiscoveryPage, DiscoveredProduct, StoreConnector,
+)
 
 BASE_URL = "https://api.api.sh/notino/v1"
 COUNTRIES = {"de", "at", "ch", "fr", "it", "es", "uk", "ie", "nl", "be", "pt",
@@ -130,7 +132,7 @@ class NotinoApiShConnector(StoreConnector):
 
     async def discover_products(
         self, *, cursor: str | None = None, limit: int = PAGE_SIZE
-    ) -> Sequence[DiscoveredProduct]:
+    ) -> DiscoveryPage:
         if limit != PAGE_SIZE:
             raise ValueError(f"API.SH discovery page size must be {PAGE_SIZE}")
         try:
@@ -171,7 +173,19 @@ class NotinoApiShConnector(StoreConnector):
                         "fetched_at": payload.get("fetched_at"),
                     },
                 ))
-        return tuple(discovered.values())[:PAGE_SIZE]
+        provider_next = payload.get("next_page")
+        if provider_next in (None, False, "", 0):
+            next_cursor = None
+        elif provider_next is True:
+            next_cursor = str(page + 1)
+        elif isinstance(provider_next, (int, str)) and str(provider_next).isdigit():
+            next_cursor = str(provider_next)
+        else:
+            raise ConnectorUnavailable("API.SH Notino search returned an invalid next_page cursor")
+        return DiscoveryPage(
+            products=tuple(discovered.values()),
+            next_cursor=next_cursor,
+        )
 
     def _variant_record(self, detail: Mapping[str, Any], external_id: str) -> dict[str, Any] | None:
         variants = detail.get("variants")
