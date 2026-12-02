@@ -44,10 +44,10 @@ approved scope and page count are known.
 ## Implementation limits
 
 - Query-seeded discovery only; not a claim of exhaustive catalog coverage.
-- The prototype now returns a provider-aware DiscoveryPage carrying API.SH's
-  next_page cursor. The shared dispatcher accepts this cursor independently
-  of the number of variant references returned, and queues every variant
-  without truncating a page.
+- The prototype now returns a provider-aware DiscoveryPage carrying API.SH's next_page page number. The
+  adapter requests that exact page on continuation; the shared dispatcher
+  accepts the cursor independently of the number of variant references
+  returned and queues every variant without truncating a page.
 - Offline tests cover variable variant counts and provider-owned continuation.
   They have been added but have NOT yet been executed.
 - The existing Notino runtime still defaults discovery limit to 500, while
