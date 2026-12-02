@@ -242,5 +242,11 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         reason="promoted_from_resolved_canonical_variant_match",
     ))
     row.status = "promoted"
+    if row.store_product_id is not None:
+        from app.models import StoreProduct
+        store_product = session.get(StoreProduct, row.store_product_id)
+        if store_product is not None:
+            store_product.product_variant_id = row.product_variant_id
+            store_product.status = "active"
     session.flush()
     return offer_id
