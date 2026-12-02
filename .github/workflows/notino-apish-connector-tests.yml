@@ -1,6 +1,9 @@
 name: Notino API.SH connector offline tests
 
 on:
+  push:
+    branches:
+      - notino-apish-catalog-first-connector
   pull_request:
     branches:
       - main
