@@ -100,7 +100,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker run --rm --network host postgres:18 \
+          docker run --rm --network host -e PGPASSWORD=local_restore_only_password postgres:18 \
             createdb --host=127.0.0.1 --username=restore_test scenthunter_restore_check
           docker run --rm --network host \
             -v "$RUNNER_TEMP/scenthunter-logical-backup:/backup" \
