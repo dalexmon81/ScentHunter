@@ -50,6 +50,14 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.calls[0][1]["page"], 2)
         self.assertEqual(session.calls[0][1]["country"], "fr")
 
+    async def test_discovery_rejects_non_advancing_provider_cursor(self):
+        session = FakeSession([{"items": [], "next_page": 2}])
+        connector = NotinoApiShConnector(
+            api_key="test-key", discovery_query="parfum", session=session
+        )
+        with self.assertRaises(ConnectorUnavailable):
+            await connector.discover_products(cursor="2", limit=24)
+
     async def test_discovery_page_without_provider_next_page_is_terminal(self):
         session = FakeSession([{"items": []}])
         connector = NotinoApiShConnector(
