@@ -26,7 +26,7 @@ class FakeSession:
 
 
 class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
-    def test_discovery_emits_stable_variant_ids_and_page_cursor(self):
+    async def test_discovery_emits_stable_variant_ids_and_page_cursor(self):
         session = FakeSession([{
             "credits_used": 1, "fetched_at": "2026-12-02T10:00:00Z",
             "next_page": 3,
