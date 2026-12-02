@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import Store, StoreProduct
@@ -57,8 +58,9 @@ def upsert_store_product(
         StoreProduct.store_id == store_id,
         StoreProduct.external_product_id == external_id,
     ).limit(1))
+    created = False
     if row is None:
-        row = StoreProduct(
+        candidate = StoreProduct(
             store_id=store_id,
             external_product_id=external_id,
             canonical_url=canonical_url,
@@ -68,8 +70,24 @@ def upsert_store_product(
             first_seen_at=observed,
             last_seen_at=observed,
         )
-        session.add(row)
-    else:
+        try:
+            # A savepoint lets us recover from a competing worker inserting
+            # the same retailer identity without aborting the caller's
+            # transaction. The unique constraint remains the final arbiter.
+            with session.begin_nested():
+                session.add(candidate)
+                session.flush()
+            row = candidate
+            created = True
+        except IntegrityError:
+            row = session.scalar(select(StoreProduct).where(
+                StoreProduct.store_id == store_id,
+                StoreProduct.external_product_id == external_id,
+            ).limit(1))
+            if row is None:
+                raise
+
+    if not created:
         if canonical_url:
             row.canonical_url = canonical_url
         if raw_title:
