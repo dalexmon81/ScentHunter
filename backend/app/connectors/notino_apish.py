@@ -28,10 +28,16 @@ COUNTRIES = {"fr", "be", "de", "it", "nl"}
 PAGE_SIZE = 24
 PRODUCT_ID_RE = re.compile(r"/p-(\d+)(?:/|$)", re.I)
 
-_RESTRICTED_CONTENT_KEYS = {
-    "image", "images", "imageurl", "imageurls", "thumbnail", "thumbnails",
-    "description", "descriptions", "review", "reviews", "reviewtext", "reviewtexts",
-}
+_RESTRICTED_CONTENT_KEYS = {"description", "descriptions", "review", "reviews", "reviewtext", "reviewtexts"}
+
+
+def _is_restricted_content_key(key: Any) -> bool:
+    normalized = re.sub(r"[^a-z0-9]", "", str(key).lower())
+    return (
+        normalized in _RESTRICTED_CONTENT_KEYS
+        or "image" in normalized
+        or normalized.startswith(("thumbnail", "picture", "gallery", "photo"))
+    )
 
 
 def _without_restricted_content(value: Any) -> Any:
@@ -39,8 +45,7 @@ def _without_restricted_content(value: Any) -> Any:
     if isinstance(value, Mapping):
         cleaned: dict[str, Any] = {}
         for key, item in value.items():
-            normalized = re.sub(r"[^a-z0-9]", "", str(key).lower())
-            if normalized in _RESTRICTED_CONTENT_KEYS:
+            if _is_restricted_content_key(key):
                 continue
             cleaned[str(key)] = _without_restricted_content(item)
         return cleaned
