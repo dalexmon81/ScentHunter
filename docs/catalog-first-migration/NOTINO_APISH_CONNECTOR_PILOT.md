@@ -178,3 +178,17 @@ change Notino runtime selection, alter freshness gates, or touch production DBs.
 
 No backfill was executed with `--apply`; no production or pilot database was
 changed. GitHub Actions results remain unverified until a run is returned.
+
+
+## CI workflow installation (2026-12-02)
+
+The isolated offline GitHub Actions workflow is now present on `main` via
+PR #1054 (squash merge commit `888d0dbae80a12ea80647796c92a4f3a236807a9`).
+It runs compile checks and the focused Notino, dispatcher, StoreProduct,
+ingestion, refresh and verified-GTIN backfill tests. The workflow uses
+`PYTHONPATH=backend` and makes no API.SH calls.
+
+The merge of the workflow definition does not itself prove the feature-branch
+tests passed. Trigger and inspect a fresh PR run for this branch; report the
+actual run conclusion and individual test results. Keep the connector
+unregistered and production unchanged regardless of CI result.
