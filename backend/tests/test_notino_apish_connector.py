@@ -33,8 +33,9 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
             "items": [{
                 "id": "15676518",
                 "url": "https://www.notino.fr/dior/sauvage/p-15676518/",
+                "images": ["https://cdn.example/image.jpg"], "description": "copyrighted copy",
                 "variants": [
-                    {"id": str(16000000 + index), "size": f"{index + 1} ml"}
+                    {"id": str(16000000 + index), "size": f"{index + 1} ml", "images": ["https://cdn.example/variant.jpg"]}
                     for index in range(25)
                 ],
             }],
@@ -49,6 +50,9 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows.next_cursor, "3")
         self.assertEqual(session.calls[0][1]["page"], 2)
         self.assertEqual(session.calls[0][1]["country"], "fr")
+        self.assertNotIn("images", rows[0].raw_payload["search_item"])
+        self.assertNotIn("description", rows[0].raw_payload["search_item"])
+        self.assertNotIn("images", rows[0].raw_payload["variant_hint"])
 
     async def test_discovery_rejects_non_advancing_provider_cursor(self):
         session = FakeSession([{"items": [], "next_page": 2}])
@@ -77,7 +81,8 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
                 "url": "https://www.notino.fr/dior/sauvage/p-15676518/",
                 "price": {"value": 89.9, "currency": "EUR"},
                 "in_stock": True, "ean": "3348901368247",
-                "product_code": "CHD-100",
+                "product_code": "CHD-100", "images": ["https://cdn.example/image.jpg"],
+                "description": "copyrighted product copy", "reviews": [{"text": "review"}],
             }],
         }])
         connector = NotinoApiShConnector(
@@ -89,6 +94,10 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["availability"], "in_stock")
         self.assertEqual(row["gtin"], "3348901368247")
         self.assertEqual(row["source"], "api_sh_notino")
+        self.assertIsNone(row["image_url"])
+        self.assertNotIn("images", row["raw_payload"]["variants"][0])
+        self.assertNotIn("description", row["raw_payload"])
+        self.assertNotIn("reviews", row["raw_payload"]["variants"][0])
 
     def test_rejects_lookalike_notino_hosts(self):
         from app.connectors.notino_apish import _safe_product_url
