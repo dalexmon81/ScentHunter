@@ -126,6 +126,14 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["availability"], "in_stock")
         self.assertEqual(row["gtin"], "3348901368247")
         self.assertEqual(row["source"], "api_sh_notino")
+        self.assertEqual(row["provider_fetched_at"], "2026-12-02T10:00:00Z")
+        self.assertIsNone(row["source_updated_at"])
+        parsed = connector.parse_raw(row)
+        self.assertIsNone(parsed["source_updated_at"])
+        self.assertEqual(
+            parsed["raw_payload"]["provider_fetched_at"],
+            "2026-12-02T10:00:00Z",
+        )
         self.assertIsNone(row["image_url"])
         self.assertNotIn("images", row["raw_payload"]["variants"][0])
         self.assertNotIn("description", row["raw_payload"])
