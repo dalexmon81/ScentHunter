@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from app.models import Base, IngestionRaw, Store, StoreProduct
+from app.models import Base, Brand, Fragrance, IngestionRaw, ProductVariant, Store, StoreProduct
 from app.repositories.store_products import upsert_store_product
 
 
@@ -122,6 +122,40 @@ class StoreProductRepositoryTests(unittest.TestCase):
             upsert_store_product(
                 self.session, store_id=uuid4(), external_product_id="api-sh-125"
             )
+
+
+    def test_missing_variant_observation_preserves_existing_canonical_link(self):
+        brand = Brand(name="Test Brand", slug="test-brand", normalized_name="test brand")
+        self.session.add(brand)
+        self.session.flush()
+        fragrance = Fragrance(brand_id=brand.id, name="Test Fragrance", slug="test-fragrance")
+        self.session.add(fragrance)
+        self.session.flush()
+        variant = ProductVariant(
+            fragrance_id=fragrance.id,
+            concentration="EDP",
+            size_ml=100,
+            canonical_key="test-brand:test-fragrance:edp:100ml",
+        )
+        self.session.add(variant)
+        self.session.flush()
+
+        first = upsert_store_product(
+            self.session, store_id=self.store.id,
+            external_product_id="retailer-item-with-verified-match",
+            product_variant_id=variant.id,
+            status="active",
+        )
+        repeated = upsert_store_product(
+            self.session, store_id=self.store.id,
+            external_product_id="retailer-item-with-verified-match",
+            raw_title="Updated retailer title",
+        )
+
+        self.assertEqual(repeated.id, first.id)
+        self.assertEqual(repeated.product_variant_id, variant.id)
+        self.assertEqual(repeated.status, "active")
+        self.assertEqual(repeated.raw_title, "Updated retailer title")
 
     def test_ingestion_raw_can_link_to_store_product(self):
         product = upsert_store_product(
