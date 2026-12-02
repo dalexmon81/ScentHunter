@@ -1,0 +1,97 @@
+name: ScentHunter - isolated logical backup and restore drill
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_database:
+        description: "Expected disposable Neon clone database (never production)"
+        required: true
+        type: string
+        default: "scenthunter_offerfirst"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scenthunter-logical-backup-restore-drill
+  cancel-in-progress: false
+
+jobs:
+  logical-backup-restore:
+    name: pg_dump and restore into clean PostgreSQL 18
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      restore-postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: restore_test
+          POSTGRES_PASSWORD: local_restore_only_password
+          POSTGRES_DB: restore_validation
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U restore_test -d restore_validation"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      RESTORE_EXPORT_DATABASE_URL: ${{ secrets.RESTORE_EXPORT_DATABASE_URL }}
+      RESTORE_TARGET_DATABASE_URL: postgresql://restore_test:local_restore_only_password@127.0.0.1:5432/restore_validation
+      RESTORE_EXPECTED_DATABASE: ${{ inputs.expected_database }}
+      PG_CONTAINER_ID: ${{ job.services.restore-postgres.id }}
+      PGOPTIONS: "-c default_transaction_read_only=on"
+
+    steps:
+      - name: Checkout tested branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PostgreSQL client library
+        run: python -m pip install "psycopg[binary]>=3.2,<4"
+
+      - name: Require isolated, read-only source credential
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${RESTORE_EXPORT_DATABASE_URL:-}" ]]; then
+            echo "::error::Configure RESTORE_EXPORT_DATABASE_URL with the dedicated read-only credential for the disposable Neon clone."
+            exit 1
+          fi
+          if [[ -z "${PG_CONTAINER_ID:-}" ]]; then
+            echo "::error::The local PostgreSQL restore service is unavailable."
+            exit 1
+          fi
+
+      - name: Export disposable Neon database with pg_dump
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec -e RESTORE_EXPORT_DATABASE_URL="${RESTORE_EXPORT_DATABASE_URL}" "${PG_CONTAINER_ID}" \
+            bash -ceu 'pg_dump --format=custom --no-owner --no-acl --verbose --file=/tmp/scenthunter-logical.dump "$RESTORE_EXPORT_DATABASE_URL"'
+          docker exec "${PG_CONTAINER_ID}" pg_restore --list /tmp/scenthunter-logical.dump >/tmp/scenthunter-dump-toc.txt
+          test -s /tmp/scenthunter-dump-toc.txt
+          echo "LOGICAL_DUMP_CREATED=PASS"
+
+      - name: Restore dump into a clean PostgreSQL database
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec "${PG_CONTAINER_ID}" createdb -U restore_test scenthunter_restore_check
+          docker exec "${PG_CONTAINER_ID}" pg_restore --exit-on-error --no-owner --no-acl \
+            --dbname=postgresql://restore_test:local_restore_only_password@127.0.0.1:5432/scenthunter_restore_check \
+            /tmp/scenthunter-logical.dump
+          echo "LOGICAL_RESTORE_COMPLETED=PASS"
+
+      - name: Compare restored schema and every table row count
+        env:
+          RESTORE_TARGET_DATABASE_URL: postgresql://restore_test:local_restore_only_password@127.0.0.1:5432/scenthunter_restore_check
+        run: python backend/scripts/logical_backup_restore_smoke.py
+
+      - name: Report dump size without publishing database contents
+        if: always()
+        run: docker exec "${PG_CONTAINER_ID}" stat -c 'LOGICAL_DUMP_BYTES=%s' /tmp/scenthunter-logical.dump || true
