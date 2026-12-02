@@ -169,3 +169,99 @@ def test_backfill_uses_prefetched_feed_records_without_network_io(monkeypatch, t
 
     assert summary["gtin_candidates"] == 4
     assert summary["database_written"] is False
+
+
+
+def test_apply_links_each_promoted_notino_row_to_store_product(monkeypatch, tmp_path):
+    from decimal import Decimal
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+    from app.models import (
+        Base, Brand, Fragrance, ProductVariant, Store, StoreProduct,
+        LegacyProductIdMap, LegacyVariantIdMap, IngestionRaw, Offer,
+    )
+    from scripts import backfill_notino_verified_gtin as module
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    records = {}
+    with Session(engine) as session, session.begin():
+        store = Store(
+            name="Notino.fr", slug="notino-fr", domain="notino.fr",
+            country="FR", currency="EUR", status="active",
+        )
+        brand = Brand(name="Dior", slug="dior", normalized_name="dior")
+        session.add_all([store, brand])
+        session.flush()
+        fragrance = Fragrance(brand_id=brand.id, name="Sauvage", slug="sauvage")
+        session.add(fragrance)
+        session.flush()
+        product_uuid = __import__("uuid").uuid4()
+        session.add(LegacyProductIdMap(
+            legacy_product_id=CANONICAL_PRODUCT_ID, fragrance_id=fragrance.id,
+        ))
+        for gtin, expected in VERIFIED_GTINS.items():
+            variant = ProductVariant(
+                fragrance_id=fragrance.id, concentration="Eau de Parfum",
+                size_ml=expected["size_ml"],
+                canonical_key=f"dior|sauvage|edp|{expected['size_ml']}",
+            )
+            session.add(variant)
+            session.flush()
+            session.add(LegacyVariantIdMap(
+                legacy_variant_id=expected["variant_id"],
+                product_variant_id=variant.id,
+            ))
+            records[gtin] = {
+                "external_product_id": expected["external_product_id"],
+                "title": f"DIOR Sauvage Eau de Parfum {expected['size_ml']} ml",
+                "brand": "DIOR", "gtin": gtin, "size_ml": expected["size_ml"],
+                "concentration": "Eau de Parfum", "price": "69.70",
+                "currency": "EUR", "currency_explicit": True,
+                "availability": "in_stock",
+                "product_url": "https://www.notino.fr" + expected["path"],
+                "url": "https://www.notino.fr" + expected["path"],
+                "source": "authorized_cj_viv_xml_feed",
+            }
+        session.flush()
+        store_id = store.id
+
+    class StubCatalog:
+        def get(self, product_id):
+            from types import SimpleNamespace
+            assert product_id == CANONICAL_PRODUCT_ID
+            return SimpleNamespace(variants=[
+                SimpleNamespace(variant_id=item["variant_id"], size_ml=item["size_ml"])
+                for item in VERIFIED_GTINS.values()
+            ])
+
+    monkeypatch.setattr(module.CatalogRepository, "from_file", lambda _path: StubCatalog())
+    try:
+        with Session(engine) as session, session.begin():
+            store = session.get(Store, store_id)
+            summary = module.backfill_verified_notino_gtins(
+                session, store, catalog_path=tmp_path / "unused.json",
+                apply=True, feed_records=records,
+            )
+            assert summary["promoted_unique_gtins"] == 4
+        with Session(engine) as session:
+            products = session.scalars(select(StoreProduct).where(
+                StoreProduct.store_id == store_id
+            )).all()
+            raws = session.scalars(select(IngestionRaw).where(
+                IngestionRaw.store_id == store_id
+            )).all()
+            offers = session.scalars(select(Offer).where(
+                Offer.store_id == store_id
+            )).all()
+            assert len(products) == len(raws) == len(offers) == 4
+            by_external = {item.external_product_id: item for item in products}
+            for raw in raws:
+                product = by_external[raw.external_product_id]
+                offer = next(item for item in offers if item.external_product_id == raw.external_product_id)
+                assert raw.store_product_id == product.id
+                assert offer.store_product_id == product.id
+                assert product.product_variant_id == offer.product_variant_id
+                assert product.status == "active"
+    finally:
+        engine.dispose()
