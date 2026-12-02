@@ -27,6 +27,8 @@ def dispatch_discovered_products(
     limit: int,
     enqueue_fetch: Callable[[UUID, str], Any],
     enqueue_next_page: Callable[..., Any],
+    provider_pagination: bool = False,
+    provider_next_cursor: str | None = None,
 ) -> DiscoveryDispatchResult:
     """Queue every discovered reference and continue pagination when a page is full.
 
@@ -49,9 +51,14 @@ def dispatch_discovered_products(
                 f"enqueue_fetch:{product.external_product_id}:{type(exc).__name__}:{exc}"
             )
 
-    next_cursor = None
-    if len(products) == limit:
-        next_cursor = str(int(cursor or 0) + len(products))
+    if provider_pagination:
+        if provider_next_cursor is not None and not str(provider_next_cursor).isdigit():
+            raise ValueError("provider_next_cursor must be a non-negative numeric cursor")
+        next_cursor = str(provider_next_cursor) if provider_next_cursor is not None else None
+    else:
+        next_cursor = str(int(cursor or 0) + len(products)) if len(products) == limit else None
+
+    if next_cursor is not None:
         try:
             enqueue_next_page(store_id, cursor=next_cursor, limit=limit)
         except Exception as exc:
