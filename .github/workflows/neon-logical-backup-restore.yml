@@ -36,7 +36,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     env:
-      RESTORE_EXPORT_DATABASE_URL: ${{ secrets.RESTORE_EXPORT_DATABASE_URL }}
+      RESTORE_EXPORT_DATABASE_URL: ${{ secrets.RESTORE_DRILL_DATABASE_URL }}
       RESTORE_TARGET_DATABASE_URL: postgresql://restore_test:local_restore_only_password@127.0.0.1:5432/restore_validation
       RESTORE_EXPECTED_DATABASE: ${{ inputs.expected_database }}
       PG_CONTAINER_ID: ${{ job.services.restore-postgres.id }}
@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${RESTORE_EXPORT_DATABASE_URL:-}" ]]; then
-            echo "::error::Configure RESTORE_EXPORT_DATABASE_URL with the dedicated read-only credential for the disposable Neon clone."
+            echo "::error::Configure RESTORE_DRILL_DATABASE_URL with the dedicated read-only credential for the disposable Neon clone."
             exit 1
           fi
           if [[ -z "${PG_CONTAINER_ID:-}" ]]; then
