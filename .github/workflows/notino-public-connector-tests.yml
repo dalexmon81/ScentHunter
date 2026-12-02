@@ -1,0 +1,44 @@
+name: Notino public connector contract
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/connectors/notino_public.py"
+      - "backend/tests/test_notino_public_connector.py"
+      - ".github/workflows/notino-public-connector-tests.yml"
+  push:
+    branches:
+      - notino-public-storefront-connector
+    paths:
+      - "backend/app/connectors/notino_public.py"
+      - "backend/tests/test_notino_public_connector.py"
+      - ".github/workflows/notino-public-connector-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notino-public-connector-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install only connector test dependencies
+        run: python -m pip install requests==2.32.3 beautifulsoup4==4.12.3
+      - name: Compile connector
+        env:
+          PYTHONPATH: backend
+        run: python -m py_compile backend/app/connectors/notino_public.py
+      - name: Run offline contract tests
+        env:
+          PYTHONPATH: backend
+        run: python -m unittest backend.tests.test_notino_public_connector -v
