@@ -112,3 +112,29 @@ during this audit.
 
 This module has no import or reference to affiliate feeds, CJ, VIV, affiliate
 credentials, browser automation, proxies, or Notino's blocked public storefront.
+
+
+## StoreProduct follow-up audit (2026-12-02)
+
+A subsequent review extended the retailer-identity persistence work beyond the
+shared connector path:
+
+- The shared ingestion path now creates/updates StoreProduct using only a
+  retailer-scoped `external_product_id` or retailer SKU. GTIN is kept for
+  canonical variant matching and is never used as a retailer listing identity.
+- Bplatz's separate compatibility adapter now also upserts StoreProduct,
+  links the staged IngestionRaw row, and relies on the shared promotion layer
+  to attach the Offer and activate the StoreProduct only after successful
+  promotion. Unmatched and normalization-failed Bplatz records retain their
+  retailer identity when a retailer SKU or product URL is available.
+- The Bplatz adapter no longer falls back to GTIN for retailer identity.
+  Its existing persistence integration test now asserts the StoreProduct,
+  IngestionRaw and Offer links and the final canonical variant association.
+- Regression tests were added for the shared connector's external-ID/SKU
+  precedence and for never using GTIN as StoreProduct identity.
+- GitHub Actions still returned no run for the latest branch pushes at the
+  time of this update. These changes are committed but their tests are not
+  claimed as passing. The end-to-end Bplatz test also needs execution in CI.
+
+This work remains isolated on the feature branch. It does not register API.SH,
+change Notino runtime selection, alter freshness gates, or touch production DBs.
