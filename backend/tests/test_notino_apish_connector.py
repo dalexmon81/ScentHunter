@@ -69,6 +69,19 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["gtin"], "3348901368247")
         self.assertEqual(row["source"], "api_sh_notino")
 
+    def test_rejects_lookalike_notino_hosts(self):
+        from app.connectors.notino_apish import _safe_product_url
+        self.assertIsNone(_safe_product_url(
+            "https://evilnotino.fr/dior/sauvage/p-12345/", "fr"
+        ))
+        self.assertIsNone(_safe_product_url(
+            "https://notino.fr.evil.example/dior/sauvage/p-12345/", "fr"
+        ))
+        self.assertEqual(
+            _safe_product_url("https://www.notino.fr/dior/sauvage/p-12345/", "fr"),
+            "https://www.notino.fr/dior/sauvage/p-12345/",
+        )
+
     def test_missing_credentials_or_query_fails_closed(self):
         with self.assertRaises(ValueError):
             NotinoApiShConnector(api_key="", discovery_query="parfum")
