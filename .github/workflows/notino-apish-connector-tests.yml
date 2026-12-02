@@ -1,5 +1,9 @@
 name: Notino API.SH connector offline tests
 
+concurrency:
+  group: notino-apish-offline-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
