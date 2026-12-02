@@ -80,11 +80,11 @@ on `main` found these concrete blockers:
 - The offer promotion layer independently rejects a `notino-fr` offer when
   `source_updated_at` is absent. A provider-specific freshness contract must
   be designed and reviewed before changing either gate.
-- `StoreProduct` exists in the schema and migration backfill, but the current
-  shared `persist_connector_record` path does not upsert a `StoreProduct`
-  or set `IngestionRaw.store_product_id`. Consequently a new API.SH item
-  cannot yet satisfy the intended retailer-identity linkage; promotion also
-  does not currently assign `Offer.store_product_id` from that raw row.
+- The feature branch now updates the shared `persist_connector_record` path
+  to upsert `StoreProduct` from retailer `external_product_id` or SKU, link
+  `IngestionRaw.store_product_id`, and pass that identity through promotion
+  to `Offer.store_product_id`. This is covered by dedicated unit tests, but
+  those tests still require a confirmed CI run.
 - `notino_runtime.py` still constructs `NotinoAffiliateFeedConnector`.
   The API.SH connector remains intentionally unregistered and must not be
   selected by worker configuration until the above persistence and freshness
@@ -138,3 +138,43 @@ shared connector path:
 
 This work remains isolated on the feature branch. It does not register API.SH,
 change Notino runtime selection, alter freshness gates, or touch production DBs.
+
+
+## Extended persistence-path audit (2026-12-02)
+
+- The production Fly configuration in `fly.toml` starts
+  `postgres_main:app` and `app.workers.postgres_worker`. Public search is
+  served by `app.api.catalog_search` and requires PostgreSQL. The old
+  `backend/main.py` / `catalog_engine.py` SQLite application is not the
+  configured production entrypoint; it remains a compatibility surface used
+  by scripts, diagnostics and the optional Next Engine shadow path. Do not
+  delete it based on this configuration alone.
+- Deloox, Sabina, Easycosmetic and Parfumzentrum use
+  `app.workers.legacy_runtime` and the shared
+  `persist_connector_record` ingestion path in the PostgreSQL worker.
+  Notino is dispatched to its dedicated runtime, which still selects the
+  affiliate-feed connector. Bplatz has a separate adapter for the isolated
+  pilot/compatibility path; its PostgreSQL worker uses the shared connector
+  route where configured.
+- Both reviewed verified-GTIN backfill scripts can write PostgreSQL when
+  explicitly run with `--apply`. They previously staged/promoted rows without
+  consistently linking a StoreProduct. The feature branch now upserts and
+  links StoreProduct in both the Notino and Bplatz apply paths. Bplatz identity
+  is derived only from external ID, SKU or product URL; GTIN is never used as
+  retailer listing identity.
+- The Notino backfill has a new SQLite-isolated regression test that exercises
+  all four reviewed GTIN promotions and checks StoreProduct links on
+  IngestionRaw and Offer. The test is added to the offline workflow.
+- The Bplatz legacy SQLite catalog stores product observations in its own
+  `store_products` / `store_product_variants` tables. This is a separate
+  legacy schema, not the PostgreSQL `StoreProduct` entity. The current
+  production Fly process configuration does not launch `backend/main.py`;
+  retain the SQLite path as compatibility code until all static and runtime
+  callers are mapped.
+- The common refresh persistence service now links each new refresh
+  `IngestionRaw` observation to the existing StoreProduct (or upserts it
+  from the Offer's retailer external ID), and keeps the Offer's
+  `store_product_id` aligned. A regression test covers the refresh linkage.
+
+No backfill was executed with `--apply`; no production or pilot database was
+changed. GitHub Actions results remain unverified until a run is returned.
