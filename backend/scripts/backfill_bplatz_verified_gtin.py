@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.db import make_engine
 from app.models import IngestionRaw, Offer, Store
+from app.repositories.store_products import upsert_store_product
 from app.search.catalog import _offer_url_valid
 from app.offers.persistence import record_legacy_match, promote_offer
 from scenthunter_next_engine.canonical_matcher import CanonicalMatcher
@@ -73,6 +74,13 @@ def main() -> int:
                 gtin = str(payload.get("gtin") or payload.get("gtin13") or "").strip()
                 if not gtin:
                     skipped["missing_gtin"] += 1
+                    continue
+                retailer_id = (
+                    row.external_product_id or payload.get("external_product_id")
+                    or payload.get("sku") or payload.get("product_url") or payload.get("url")
+                )
+                if not str(retailer_id or "").strip():
+                    skipped["missing_retailer_product_identity"] += 1
                     continue
                 if gtin in seen_gtins:
                     duplicate_rows += 1
@@ -181,6 +189,19 @@ def main() -> int:
                             "method": "reviewed_verified_gtin_registry",
                         }
                         row.raw_payload = payload
+                        retailer_id = str(
+                            row.external_product_id or payload.get("external_product_id")
+                            or payload.get("sku") or payload.get("product_url") or payload.get("url")
+                        ).strip()
+                        row.external_product_id = retailer_id
+                        store_product = upsert_store_product(
+                            session, store_id=store.id,
+                            external_product_id=retailer_id,
+                            canonical_url=offer.product_url,
+                            raw_title=offer.raw_name,
+                            status="active",
+                        )
+                        row.store_product_id = store_product.id
                         resolved = record_legacy_match(
                             session,
                             ingestion_raw_id=row.id,
@@ -191,6 +212,7 @@ def main() -> int:
                         )
                         if resolved is None:
                             raise RuntimeError(f"Canonical DB mapping missing for GTIN {gtin}")
+                        store_product.product_variant_id = resolved.product_variant_id
                         promote_offer(
                             session,
                             ingestion_raw_id=row.id,
