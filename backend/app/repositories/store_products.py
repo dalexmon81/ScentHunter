@@ -54,10 +54,12 @@ def upsert_store_product(
     if session.get(Store, store_id) is None:
         raise ValueError("unknown store_id")
 
+    # Serialize updates to an existing retailer identity on databases that support row locks.
+    # This keeps concurrent observations from moving last_seen_at backwards.
     row = session.scalar(select(StoreProduct).where(
         StoreProduct.store_id == store_id,
         StoreProduct.external_product_id == external_id,
-    ).limit(1))
+    ).with_for_update().limit(1))
     created = False
     if row is None:
         candidate = StoreProduct(
@@ -83,7 +85,7 @@ def upsert_store_product(
             row = session.scalar(select(StoreProduct).where(
                 StoreProduct.store_id == store_id,
                 StoreProduct.external_product_id == external_id,
-            ).limit(1))
+            ).with_for_update().limit(1))
             if row is None:
                 raise
 
