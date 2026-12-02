@@ -65,6 +65,36 @@ approved scope and page count are known.
 - No database writes, runtime registration, worker activation, secret creation,
   production deploy, or API call is performed by this prototype.
 
+## Integration audit findings (2026-12-02)
+
+The offline connector suite does not prove that the adapter can currently
+publish an offer through the shared Catalog-First persistence path. A review
+of `backend/app/offers/ingestion.py`, `backend/app/offers/persistence.py`,
+`backend/app/models/catalog.py`, and `backend/app/workers/notino_runtime.py`
+on `main` found these concrete blockers:
+
+- The current Notino ingestion path rejects a Notino record without
+  `source_updated_at` as `missing_retailer_source_updated_at`. API.SH's
+  `fetched_at` is the provider's retrieval time, not a timestamp supplied by
+  Notino. It must not be copied into `source_updated_at` to bypass this gate.
+- The offer promotion layer independently rejects a `notino-fr` offer when
+  `source_updated_at` is absent. A provider-specific freshness contract must
+  be designed and reviewed before changing either gate.
+- `StoreProduct` exists in the schema and migration backfill, but the current
+  shared `persist_connector_record` path does not upsert a `StoreProduct`
+  or set `IngestionRaw.store_product_id`. Consequently a new API.SH item
+  cannot yet satisfy the intended retailer-identity linkage; promotion also
+  does not currently assign `Offer.store_product_id` from that raw row.
+- `notino_runtime.py` still constructs `NotinoAffiliateFeedConnector`.
+  The API.SH connector remains intentionally unregistered and must not be
+  selected by worker configuration until the above persistence and freshness
+  contracts have dedicated tests.
+
+These are integration blockers, not failures of the isolated adapter tests.
+Do not merge or activate this connector until they are resolved and verified
+with isolated persistence tests. No production database or worker was touched
+during this audit.
+
 ## Required next gates
 
 1. API.SH confirms in writing the planned commercial comparison use, catalog
