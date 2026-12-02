@@ -1,0 +1,69 @@
+# Notino API.SH Catalog-First connector pilot
+
+Status: isolated prototype only. This adapter is not exported through the package,
+not registered in `notino_runtime.py`, and is not deployable as the active source.
+
+## Source and commercial/legal gates
+
+API.SH is a third-party public-data provider, not Notino's official API and not
+CJ/VIV. API.SH Terms (updated 2026-11-12) permit storing and displaying factual
+response fields such as prices, currency, availability, sizes and identifiers.
+They do not grant rights to copyrighted images, descriptions or review text.
+The Terms also expressly warn that systematic copying of all or a large part
+of a website catalog may be restricted by database or unfair-competition laws,
+including in the EU. Obtain a written API.SH response on intended catalog scale
+and have the EU database-right position reviewed before any broad discovery.
+An official Notino data/API agreement remains preferable if obtainable.
+
+## Endpoint contract
+
+- Search: `GET /notino/v1/search`, one credit/call, `q`, `country`, `sort`,
+  `page`; 24 items/page; `next_page` is documented as the continuation cursor.
+- Product: `GET /notino/v1/product`, one credit/call, `id`, `country`.
+  Product detail includes variants, EAN, product code, price, stock, URL,
+  `fetched_at`, `cached`, and `credits_used`.
+- Supported countries include FR, BE, DE, IT and NL. API.SH does not list LU;
+  Luxembourg must be served only via an explicitly chosen supported market.
+- Each endpoint supports `fresh`; repeated cached calls are still charged.
+  A `fresh=1` request forces a live source fetch and should be reserved for
+  deliberate price-refresh jobs, not normal catalog discovery.
+
+## Cost controls
+
+Current public pricing: 100 free credits/month; pay-as-you-go top-up from $15
+for 7,500 credits ($2/1,000); monthly plans from $50 for 50,000 credits
+($1/1,000). API calls answered from cache are charged. Set hard daily/monthly
+spend limits and per-key monthly caps in API.SH before any real request.
+
+Illustrative initial acquisition cost: one search page plus one product-detail
+call per product = 1 + N credits. A full catalog crawl is not costed until the
+approved scope and page count are known.
+
+## Implementation limits
+
+- Query-seeded discovery only; not a claim of exhaustive catalog coverage.
+- Discovery page size is 24 to match API.SH.
+- Only variant IDs are used as stable external IDs.
+- Only explicit EUR and explicit stock states can pass publication validation.
+- Provider fetch timestamp is retained as provider provenance; it is not
+  represented as Notino's own source-update timestamp.
+- The raw provider response is retained for audit/matching.
+- No database writes, runtime registration, worker activation, secret creation,
+  production deploy, or API call is performed by this prototype.
+
+## Required next gates
+
+1. API.SH confirms in writing the planned commercial comparison use, catalog
+   scale, storage duration and display of price/stock/identifiers.
+2. Obtain an API key with strict daily/monthly and per-key spend caps.
+3. Execute a bounded live FR probe (one search + one detail, maximum 2 credits),
+   then validate the returned JSON shape and current source availability.
+4. Add runtime pagination configuration (24-item pages) and integration tests
+   against an isolated PostgreSQL database only after gates 1-3 pass.
+5. Do not replace the current runtime or close PR #1052 until all acceptance
+   tests pass and production change is separately authorized.
+
+## No-CJ guarantee
+
+This module has no import or reference to affiliate feeds, CJ, VIV, affiliate
+credentials, browser automation, proxies, or Notino's blocked public storefront.
