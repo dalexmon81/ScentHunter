@@ -58,7 +58,7 @@ approved scope and page count are known.
 - Only explicit EUR and explicit stock states can pass publication validation.
 - Provider fetch timestamp is retained as provider provenance; it is not
   represented as Notino's own source-update timestamp.
-- The raw provider response is retained for audit/matching.
+- Provider payloads are sanitized before retention: image URLs, images, descriptions and review content are removed. Only permitted factual fields and provenance are retained.
 - No database writes, runtime registration, worker activation, secret creation,
   production deploy, or API call is performed by this prototype.
 
