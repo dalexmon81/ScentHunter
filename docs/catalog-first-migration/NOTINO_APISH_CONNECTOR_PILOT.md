@@ -220,3 +220,36 @@ branch commit `b08edfe563c094d66a98d7ab12f83d2051cd0b85`.
 This verifies only the listed offline test scope at this commit. It does not
 verify PostgreSQL integration, live API.SH behavior, provider freshness
 semantics, or production runtime activation.
+
+
+## Extended offline CI and timestamp-provenance verification (2026-12-02)
+
+The expanded combined offline workflow was executed for PR #1053 at the merge
+ref containing feature head `1ba22d1` and main base `888d0db`:
+
+- PR run: https://github.com/dalexmon81/ScentHunter/actions/runs/46950123626
+- Job `offline-tests`: success; dependency installation and compile checks passed.
+- Combined pytest result: **59 passed, 7 subtests passed**.
+- The Bplatz persistence suite was also run independently:
+  https://github.com/dalexmon81/ScentHunter/actions/runs/46950116125
+  and again at merge commit `17f4ce7`:
+  https://github.com/dalexmon81/ScentHunter/actions/runs/46950367580
+- Both standalone Bplatz runs passed; the latest standalone output reported
+  **17 passed**. The combined PR run also included that same Bplatz test file.
+
+Timestamp contract confirmed in the API.SH adapter:
+
+- API.SH `fetched_at` is retained only as `provider_fetched_at` provenance.
+- `source_updated_at` remains explicitly `None`; it is not synthesized from
+  provider retrieval time.
+- The shared Notino FR ingestion and offer-promotion gates still require a
+  retailer-supplied `source_updated_at`. Therefore API.SH records remain
+  blocked from publication until a reviewed provider-specific freshness
+  contract is designed. Do not weaken the gate or map provider time into the
+  retailer timestamp.
+- An additional offline regression assertion now checks that parsing
+  preserves `provider_fetched_at` and leaves `source_updated_at` unset.
+  This latest assertion still requires its own fresh CI run.
+
+No live API.SH request, API key, production database write, worker activation,
+migration or deployment was performed.
