@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
-from app.models import Base, Brand, Fragrance, Offer, PriceHistory, ProductVariant, Store, IngestionRaw
+from app.models import Base, Brand, Fragrance, Offer, PriceHistory, ProductVariant, Store, IngestionRaw, StoreProduct
 from app.pricing.offer_refresh import refresh_offer_observation
 
 
@@ -28,13 +28,22 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
                                      canonical_key="dior|sauvage|edp|100")
             session.add(variant)
             session.flush()
-            offer = Offer(store_id=store.id, product_variant_id=variant.id,
+            store_product = StoreProduct(
+                store_id=store.id, external_product_id="CJ-123",
+                canonical_url="https://www.notino.fr/p/123",
+                product_variant_id=variant.id, status="active",
+            )
+            session.add(store_product)
+            session.flush()
+            offer = Offer(store_id=store.id, store_product_id=store_product.id,
+                          product_variant_id=variant.id,
                           external_product_id="CJ-123", url="https://www.notino.fr/p/123",
                           price=Decimal("89.90"), currency="EUR", availability="in_stock",
                           source="cj_feed", status="active")
             session.add(offer)
             session.flush()
             self.offer_id = offer.id
+            self.store_product_id = store_product.id
 
     def tearDown(self):
         self.engine.dispose()
@@ -69,6 +78,12 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
             self.assertEqual(history[0].price, Decimal("79.90"))
             self.assertEqual(raw.status, "promoted")
             self.assertIs(raw.raw_payload["currency_explicit"], True)
+            self.assertEqual(raw.store_product_id, self.store_product_id)
+            self.assertEqual(offer.store_product_id, self.store_product_id)
+            store_product = session.get(StoreProduct, self.store_product_id)
+            self.assertEqual(store_product.product_variant_id, offer.product_variant_id)
+            self.assertEqual(store_product.status, "active")
+            self.assertGreaterEqual(store_product.last_seen_at, store_product.first_seen_at)
 
     def test_refresh_rejects_currency_not_explicit_in_source(self):
         with self.sessions() as session, session.begin():
