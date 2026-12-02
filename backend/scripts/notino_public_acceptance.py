@@ -25,7 +25,8 @@ async def main() -> int:
         normalized = connector.parse_raw(raw)
         validation = connector.validate_offer(normalized)
         report = {
-            "discovered": len(products),
+            "source": "notino_public_storefront",
+        "discovered": len(products),
             "sample_product": products[0].product_url,
             "name_present": bool(normalized.get("raw_name")),
             "brand_present": bool(normalized.get("brand_raw")),
