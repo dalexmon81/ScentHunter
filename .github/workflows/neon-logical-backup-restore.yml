@@ -85,7 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/scenthunter-logical-backup"
-          docker run --rm --network host \
+          docker run --rm --network host -e PGOPTIONS="$PGOPTIONS" \
             -v "$RUNNER_TEMP/scenthunter-logical-backup:/backup" \
             postgres:18 pg_dump --format=custom --no-owner --no-acl --verbose \
               --file=/backup/scenthunter-logical.dump "$RESTORE_EXPORT_DATABASE_URL"
