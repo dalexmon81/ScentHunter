@@ -128,11 +128,12 @@ class NotinoApiShConnector(StoreConnector):
         if limit != PAGE_SIZE:
             raise ValueError(f"API.SH discovery page size must be {PAGE_SIZE}")
         try:
-            page = int(cursor or "1")
+            offset = int(cursor or "0")
         except (TypeError, ValueError):
             raise ValueError("cursor must be a positive page number") from None
-        if page < 1:
-            raise ValueError("cursor must be a positive page number")
+        if offset < 0 or offset % PAGE_SIZE:
+            raise ValueError("cursor must be a non-negative multiple of the API page size")
+        page = offset // PAGE_SIZE + 1
         payload = await asyncio.to_thread(
             self._get, "search",
             {"q": self.discovery_query, "country": self.country, "sort": "price_asc", "page": page},
@@ -209,7 +210,7 @@ class NotinoApiShConnector(StoreConnector):
             "image_url": (variant.get("images") or [None])[0] if isinstance(variant.get("images"), list) else None,
             "is_perfume": detail.get("is_perfume"),
             "source": "api_sh_notino",
-            "source_updated_at": detail.get("fetched_at"),
+            "source_updated_at": None,
             "provider_fetched_at": detail.get("fetched_at"),
             "provider_cached": detail.get("cached"),
             "provider_credits_used": detail.get("credits_used"),
