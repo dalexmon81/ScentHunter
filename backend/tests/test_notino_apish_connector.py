@@ -33,9 +33,17 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
             "items": [{
                 "id": "15676518",
                 "url": "https://www.notino.fr/dior/sauvage/p-15676518/",
-                "images": ["https://cdn.example/image.jpg"], "description": "copyrighted copy",
+                "images": ["https://cdn.example/image.jpg"],
+                "thumbnail_url": "https://cdn.example/thumb.jpg",
+                "product_images": ["https://cdn.example/product.jpg"],
+                "description": "copyrighted copy",
                 "variants": [
-                    {"id": str(16000000 + index), "size": f"{index + 1} ml", "images": ["https://cdn.example/variant.jpg"]}
+                    {
+                        "id": str(16000000 + index),
+                        "size": f"{index + 1} ml",
+                        "images": ["https://cdn.example/variant.jpg"],
+                        "mainImage": "https://cdn.example/main.jpg",
+                    }
                     for index in range(25)
                 ],
             }],
@@ -51,8 +59,11 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.calls[0][1]["page"], 2)
         self.assertEqual(session.calls[0][1]["country"], "fr")
         self.assertNotIn("images", rows[0].raw_payload["search_item"])
+        self.assertNotIn("thumbnail_url", rows[0].raw_payload["search_item"])
+        self.assertNotIn("product_images", rows[0].raw_payload["search_item"])
         self.assertNotIn("description", rows[0].raw_payload["search_item"])
         self.assertNotIn("images", rows[0].raw_payload["variant_hint"])
+        self.assertNotIn("mainImage", rows[0].raw_payload["variant_hint"])
 
     async def test_discovery_uses_variant_url_when_parent_url_is_unusable(self):
         session = FakeSession([{
