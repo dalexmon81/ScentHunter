@@ -245,6 +245,77 @@ def test_concurrent_store_product_first_observation_is_idempotent_on_postgres():
         engine.dispose()
 
 
+def test_locked_store_product_refreshes_stale_identity_map_before_timestamp_update():
+    """A waiting session must compare against the latest committed last_seen_at."""
+    from datetime import datetime, timezone
+    from app.repositories.store_products import upsert_store_product
+
+    assert DATABASE_URL, "requires disposable PostgreSQL service"
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    stale_session = None
+    try:
+        with engine.begin() as connection:
+            for table in reversed(Base.metadata.sorted_tables):
+                connection.execute(delete(table))
+
+        first_seen = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
+        newer_seen = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+        delayed_seen = datetime(2026, 12, 2, 11, 0, tzinfo=timezone.utc)
+
+        with Session(engine) as session, session.begin():
+            store = Store(
+                name="Stale Identity Map Test Store", slug="stale-identity-map-test",
+                domain="stale.example", country="DE", currency="EUR",
+                status="active",
+            )
+            session.add(store)
+            session.flush()
+            store_id = store.id
+            upsert_store_product(
+                session, store_id=store_id,
+                external_product_id="stale-map-retailer-item",
+                observed_at=first_seen,
+            )
+
+        # Session A loads the old value and keeps it in its identity map.
+        stale_session = Session(engine)
+        stale_row = stale_session.scalar(select(StoreProduct).where(
+            StoreProduct.store_id == store_id,
+            StoreProduct.external_product_id == "stale-map-retailer-item",
+        ))
+        assert stale_row is not None
+        assert stale_row.last_seen_at.replace(tzinfo=timezone.utc) == first_seen
+
+        # Session B commits a newer observation while Session A remains open.
+        with Session(engine) as newer_session, newer_session.begin():
+            upsert_store_product(
+                newer_session, store_id=store_id,
+                external_product_id="stale-map-retailer-item",
+                observed_at=newer_seen,
+            )
+
+        # Session A now acquires FOR UPDATE, but its ORM identity map is stale.
+        # populate_existing=True must refresh the locked row before comparison.
+        upsert_store_product(
+            stale_session, store_id=store_id,
+            external_product_id="stale-map-retailer-item",
+            observed_at=delayed_seen,
+        )
+        stale_session.commit()
+
+        with Session(engine) as verify_session:
+            final_row = verify_session.scalar(select(StoreProduct).where(
+                StoreProduct.store_id == store_id,
+                StoreProduct.external_product_id == "stale-map-retailer-item",
+            ))
+            assert final_row is not None
+            assert final_row.last_seen_at.replace(tzinfo=timezone.utc) == newer_seen
+    finally:
+        if stale_session is not None:
+            stale_session.close()
+        engine.dispose()
+
+
 def test_hydration_worker_persists_bplatz_offer_on_postgres(monkeypatch):
     """Exercise the durable hydration worker context against disposable PostgreSQL."""
     from unittest.mock import patch
