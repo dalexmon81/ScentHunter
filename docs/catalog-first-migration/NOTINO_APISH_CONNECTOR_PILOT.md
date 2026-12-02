@@ -44,15 +44,16 @@ approved scope and page count are known.
 ## Implementation limits
 
 - Query-seeded discovery only; not a claim of exhaustive catalog coverage.
-- The prototype currently translates API.SH search results into variant-level
-  references, but the shared dispatcher advances its numeric cursor by the
-  number of returned references and assumes that count equals the page size.
-  API.SH pages 24 parent products, each of which may contain a variable number
-  of variants. Therefore the current pagination contract is NOT safe: it can
-  stop early or truncate variant references. Do not enable discovery/runtime
-  until a page-aware continuation contract is implemented and tested.
-- The current Notino runtime also defaults discovery limit to 500, while this
-  prototype accepts exactly 24. Runtime registration is intentionally blocked.
+- The prototype now returns a provider-aware DiscoveryPage carrying API.SH's
+  next_page cursor. The shared dispatcher accepts this cursor independently
+  of the number of variant references returned, and queues every variant
+  without truncating a page.
+- Offline tests cover variable variant counts and provider-owned continuation.
+  They have been added but have NOT yet been executed.
+- The existing Notino runtime still defaults discovery limit to 500, while
+  this adapter accepts exactly 24 parent products per API.SH page. If this
+  adapter is ever selected, runtime configuration must explicitly use 24.
+  Runtime registration remains intentionally blocked pending verification.
 - Only variant IDs are used as stable external IDs.
 - Only explicit EUR and explicit stock states can pass publication validation.
 - Provider fetch timestamp is retained as provider provenance; it is not
@@ -68,9 +69,9 @@ approved scope and page count are known.
 2. Obtain an API key with strict daily/monthly and per-key spend caps.
 3. Execute a bounded live FR probe (one search + one detail, maximum 2 credits),
    then validate the returned JSON shape and current source availability.
-4. Redesign the shared discovery continuation contract around provider page
-   cursors (not variant counts), then add offline pagination tests and isolated
-   PostgreSQL integration tests only after gates 1-3 pass.
+4. Execute the new offline pagination tests; then add isolated PostgreSQL
+   integration tests only after gates 1-3 pass and configure any future
+   API.SH runtime to request exactly 24 parent products per page.
 5. Do not replace the current runtime or close PR #1052 until all acceptance
    tests pass and production change is separately authorized.
 
