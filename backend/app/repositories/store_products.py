@@ -80,7 +80,10 @@ def upsert_store_product(
         # discovery observation. Explicit lifecycle statuses may still update.
         if row.status != "active" or status == "active":
             row.status = status
-        if observed > row.last_seen_at:
+        previous_seen = row.last_seen_at
+        if previous_seen.tzinfo is None:
+            previous_seen = previous_seen.replace(tzinfo=timezone.utc)
+        if observed > previous_seen:
             row.last_seen_at = observed
     session.flush()
     return row
