@@ -1,0 +1,86 @@
+"""Repository helpers for retailer-specific product identity.
+
+StoreProduct is the stable identity of one item at one retailer. It is
+intentionally independent from canonical ProductVariant matching.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import Store, StoreProduct
+
+
+_ALLOWED_STATUSES = {
+    "discovered", "active", "inactive", "unavailable", "quarantined", "unresolved",
+}
+
+
+def upsert_store_product(
+    session: Session,
+    *,
+    store_id: UUID,
+    external_product_id: str,
+    canonical_url: str | None = None,
+    raw_title: str | None = None,
+    product_variant_id: UUID | None = None,
+    status: str = "discovered",
+    observed_at: datetime | None = None,
+) -> StoreProduct:
+    """Create or update one retailer item, without inventing canonical identity.
+
+    Caller owns the transaction. Repeated observations update last_seen_at;
+    first_seen_at is preserved. A missing variant never clears a prior verified
+    association, while a supplied variant updates it explicitly.
+    """
+    external_id = str(external_product_id or "").strip()
+    if not external_id:
+        raise ValueError("external_product_id is required")
+    if len(external_id) > 240:
+        raise ValueError("external_product_id exceeds 240 characters")
+    if status not in _ALLOWED_STATUSES:
+        raise ValueError(f"invalid StoreProduct status: {status}")
+    if canonical_url is not None and len(canonical_url) > 10000:
+        raise ValueError("canonical_url is too long")
+    if raw_title is not None and len(raw_title) > 10000:
+        raise ValueError("raw_title is too long")
+    observed = observed_at or datetime.now(timezone.utc)
+    if observed.tzinfo is None:
+        raise ValueError("observed_at must be timezone-aware")
+    if session.get(Store, store_id) is None:
+        raise ValueError("unknown store_id")
+
+    row = session.scalar(select(StoreProduct).where(
+        StoreProduct.store_id == store_id,
+        StoreProduct.external_product_id == external_id,
+    ).limit(1))
+    if row is None:
+        row = StoreProduct(
+            store_id=store_id,
+            external_product_id=external_id,
+            canonical_url=canonical_url,
+            raw_title=raw_title,
+            product_variant_id=product_variant_id,
+            status=status,
+            first_seen_at=observed,
+            last_seen_at=observed,
+        )
+        session.add(row)
+    else:
+        if canonical_url:
+            row.canonical_url = canonical_url
+        if raw_title:
+            row.raw_title = raw_title
+        if product_variant_id is not None:
+            row.product_variant_id = product_variant_id
+        # Do not downgrade an active/verified retailer item on a weaker
+        # discovery observation. Explicit lifecycle statuses may still update.
+        if row.status != "active" or status == "active":
+            row.status = status
+        if observed > row.last_seen_at:
+            row.last_seen_at = observed
+    session.flush()
+    return row
