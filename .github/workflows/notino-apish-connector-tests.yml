@@ -22,6 +22,7 @@ on:
       - "backend/app/models/catalog.py"
       - "backend/tests/test_notino_apish_connector.py"
       - "backend/tests/test_discovery_dispatch.py"
+      - "backend/tests/test_store_products_repository.py"
       - ".github/workflows/notino-apish-connector-tests.yml"
   workflow_dispatch:
 
