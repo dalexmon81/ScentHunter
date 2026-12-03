@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     Fragrance, IngestionRaw, LegacyProductIdMap, LegacyVariantIdMap,
-    MatchAudit, Offer, PriceHistory, ProductVariant, Store,
+    MatchAudit, Offer, PriceHistory, ProductVariant, Store, StoreProduct,
 )
 
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
@@ -58,8 +58,54 @@ def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
         raise TypeError("raw_payload must be a dict")
     if session.get(Store, store_id) is None:
         raise ValueError("unknown store_id")
-    row = IngestionRaw(store_id=store_id, raw_payload=raw_payload,
-                       external_product_id=external_product_id, status="pending")
+    store_product = None
+    if external_product_id:
+        external_id = str(external_product_id).strip()
+        if not external_id:
+            external_id = None
+        if external_id:
+            store_product = session.scalar(select(StoreProduct).where(
+                StoreProduct.store_id == store_id,
+                StoreProduct.external_product_id == external_id,
+            ))
+            if store_product is None:
+                store_product = StoreProduct(
+                    store_id=store_id,
+                    external_product_id=external_id,
+                    canonical_url=(
+                        raw_payload.get("product_url")
+                        or raw_payload.get("url")
+                    ),
+                    raw_title=(
+                        raw_payload.get("title")
+                        or raw_payload.get("raw_name")
+                        or raw_payload.get("name")
+                    ),
+                    status="discovered",
+                )
+                session.add(store_product)
+                session.flush()
+            else:
+                store_product.last_seen_at = datetime.now(timezone.utc)
+                store_product.canonical_url = (
+                    raw_payload.get("product_url")
+                    or raw_payload.get("url")
+                    or store_product.canonical_url
+                )
+                store_product.raw_title = (
+                    raw_payload.get("title")
+                    or raw_payload.get("raw_name")
+                    or raw_payload.get("name")
+                    or store_product.raw_title
+                )
+
+    row = IngestionRaw(
+        store_id=store_id,
+        raw_payload=raw_payload,
+        external_product_id=external_product_id,
+        store_product_id=store_product.id if store_product is not None else None,
+        status="pending",
+    )
     session.add(row)
     session.flush()
     return row.id
@@ -146,8 +192,41 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
     store = session.get(Store, row.store_id)
     if store is None or store.status != "active":
         raise PromotionRejected("store is not active")
-    if session.get(ProductVariant, row.product_variant_id) is None:
+    variant = session.get(ProductVariant, row.product_variant_id)
+    if variant is None:
         raise PromotionRejected("canonical product variant UUID does not exist")
+
+    store_product = None
+    if row.external_product_id:
+        store_product = session.scalar(select(StoreProduct).where(
+            StoreProduct.store_id == row.store_id,
+            StoreProduct.external_product_id == row.external_product_id,
+        ))
+        if store_product is None:
+            store_product = StoreProduct(
+                store_id=row.store_id,
+                external_product_id=row.external_product_id,
+                canonical_url=row.raw_payload.get("product_url") or row.raw_payload.get("url"),
+                raw_title=(
+                    row.raw_payload.get("title")
+                    or row.raw_payload.get("raw_name")
+                    or row.raw_payload.get("name")
+                ),
+                status="discovered",
+            )
+            session.add(store_product)
+            session.flush()
+        if (
+            store_product.product_variant_id is not None
+            and store_product.product_variant_id != variant.id
+        ):
+            raise PromotionRejected(
+                "retailer product identity is already linked to a different canonical variant"
+            )
+        store_product.product_variant_id = variant.id
+        store_product.status = "active"
+        store_product.last_seen_at = datetime.now(timezone.utc)
+        row.store_product_id = store_product.id
     if not isinstance(price, Decimal) or not price.is_finite() or price <= 0:
         raise PromotionRejected("price must be a positive finite Decimal")
     if not isinstance(currency, str) or not _CURRENCY.fullmatch(currency):
@@ -196,6 +275,7 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
     if existing is None:
         offer = Offer(
             ingestion_raw_id=row.id, store_id=row.store_id,
+            store_product_id=store_product.id if store_product is not None else None,
             product_variant_id=row.product_variant_id,
             external_product_id=row.external_product_id, url=url, price=price,
             currency=currency, availability=availability, source=source,
@@ -211,6 +291,7 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         offer_id = offer.id
     else:
         existing.ingestion_raw_id = row.id
+        existing.store_product_id = store_product.id if store_product is not None else existing.store_product_id
         existing.external_product_id = row.external_product_id or existing.external_product_id
         existing.product_variant_id = row.product_variant_id
         existing.url = url
