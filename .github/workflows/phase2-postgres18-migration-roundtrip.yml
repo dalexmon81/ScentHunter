@@ -1,0 +1,49 @@
+name: Phase 2 PostgreSQL 18 migration round-trip
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/alembic/**"
+      - "backend/app/models/**"
+      - "backend/scripts/test_phase2_postgres_migration_roundtrip.py"
+      - "backend/requirements.txt"
+      - ".github/workflows/phase2-postgres18-migration-roundtrip.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  migration-roundtrip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: phase2
+          POSTGRES_PASSWORD: phase2_ci_only
+          POSTGRES_DB: phase2_migration_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U phase2 -d phase2_migration_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PYTHONPATH: ${{ github.workspace }}/backend
+      SCENTHUNTER_CATALOG_DATABASE_URL: postgresql+psycopg://phase2:phase2_ci_only@127.0.0.1:5432/phase2_migration_test
+      SCENTHUNTER_PHASE2_DISPOSABLE_DB: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend database dependencies
+        run: python -m pip install -r backend/requirements.txt
+      - name: Verify PostgreSQL 18 migration upgrade, repeat, downgrade and re-upgrade
+        run: python backend/scripts/test_phase2_postgres_migration_roundtrip.py
