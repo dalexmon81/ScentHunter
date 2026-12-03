@@ -31,6 +31,29 @@ class ImportGraphAuditTests(unittest.TestCase):
         imports = graph["modules"]["legacy"]["imports"]
         self.assertIn("catalog_engine", [item["module"] for item in imports])
 
+
+    def test_detects_circular_import_components(self):
+        from scripts.audit_python_import_graph import find_circular_imports
+
+        graph = {
+            "app.api": [{"module": "app.services", "line": 1}],
+            "app.services": [{"module": "app.repositories", "line": 2}],
+            "app.repositories": [{"module": "app.api", "line": 3}],
+            "app.models": [],
+        }
+        self.assertEqual(
+            find_circular_imports(graph),
+            [["app.api", "app.repositories", "app.services"]],
+        )
+
+    def test_detects_self_import_cycle(self):
+        from scripts.audit_python_import_graph import find_circular_imports
+
+        self.assertEqual(
+            find_circular_imports({"app.loop": [{"module": "app.loop", "line": 1}]}),
+            [["app.loop"]],
+        )
+
     def test_reports_python_syntax_errors_without_importing_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

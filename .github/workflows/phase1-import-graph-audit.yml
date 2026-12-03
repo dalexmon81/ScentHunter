@@ -31,7 +31,7 @@ jobs:
       - name: Build static import graph
         run: |
           python backend/scripts/audit_python_import_graph.py --root backend > backend-import-graph.json
-          python -c "import json; d=json.load(open('backend-import-graph.json')); print('modules:', d['module_count']); print('syntax errors:', len(d['syntax_errors'])); print('unresolved relative imports:', len(d['unresolved_relative_imports']))"
+          python -c "import json; d=json.load(open('backend-import-graph.json')); print('modules:', d['module_count']); print('syntax errors:', len(d['syntax_errors'])); print('unresolved relative imports:', len(d['unresolved_relative_imports'])); print('circular import components:', len(d.get('circular_imports', []))); [print('cycle:', ' -> '.join(x)) for x in d.get('circular_imports', [])]"
       - name: Upload import graph artifact
         uses: actions/upload-artifact@v4
         with:
