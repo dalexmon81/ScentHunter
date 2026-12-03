@@ -189,7 +189,9 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
     result = build_import_graph(args.root)
-    result["circular_imports"] = find_circular_imports({\n        name: data["imports"] for name, data in result["modules"].items()\n    })\n    print(json.dumps(result, indent=2, sort_keys=True))
+    result["circular_imports"] = find_circular_imports({
+        name: data["imports"] for name, data in result["modules"].items()
+    })\n    print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["syntax_errors"] else 0
 
 
