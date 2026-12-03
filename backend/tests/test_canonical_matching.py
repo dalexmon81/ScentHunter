@@ -6,7 +6,7 @@ from uuid import uuid4
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.models import Base, Brand, Fragrance, Offer, PriceHistory, ProductVariant, Store
+from app.models import Base, Brand, Fragrance, Offer, PriceHistory, ProductVariant, Store, StoreProduct
 from decimal import Decimal
 from app.offers.persistence import promote_offer, record_match, stage_raw_offer
 from app.matching.canonical_matching import _gtin, resolve_canonical_variant
@@ -128,6 +128,72 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertEqual(
             self.session.query(PriceHistory).filter_by(offer_id=first_offer_id).count(),
             2,
+        )
+
+    def test_offer_ingestion_persists_one_stable_store_product_identity(self):
+        first_raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "product_url": "https://notino.fr/p/sauvage",
+                "source_updated_at": "2026-11-24T04:00:00+00:00",
+            },
+            external_product_id="STORE-SKU-1",
+        )
+        first_product = self.session.scalar(
+            __import__("sqlalchemy").select(StoreProduct).where(
+                StoreProduct.store_id == self.store.id,
+                StoreProduct.external_product_id == "STORE-SKU-1",
+            )
+        )
+        self.assertIsNotNone(first_product)
+        self.assertEqual(first_product.status, "discovered")
+
+        record_match(
+            self.session, ingestion_raw_id=first_raw_id,
+            product_variant_id=self.variant.id, method="gtin_exact",
+        )
+        first_offer_id = promote_offer(
+            self.session, ingestion_raw_id=first_raw_id,
+            price=Decimal("89.90"), currency="EUR",
+            url="https://notino.fr/p/sauvage", availability="in_stock",
+            source="fixture",
+        )
+        self.session.flush()
+        first_offer = self.session.get(Offer, first_offer_id)
+        self.assertEqual(first_offer.store_product_id, first_product.id)
+        self.assertEqual(first_product.product_variant_id, self.variant.id)
+        self.assertEqual(first_product.status, "active")
+
+        second_raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "product_url": "https://notino.fr/p/sauvage",
+                "source_updated_at": "2026-11-24T05:00:00+00:00",
+            },
+            external_product_id="STORE-SKU-1",
+        )
+        second_raw = self.session.get(__import__("app.models", fromlist=["IngestionRaw"]).IngestionRaw, second_raw_id)
+        self.assertEqual(second_raw.store_product_id, first_product.id)
+        record_match(
+            self.session, ingestion_raw_id=second_raw_id,
+            product_variant_id=self.variant.id, method="gtin_exact",
+        )
+        second_offer_id = promote_offer(
+            self.session, ingestion_raw_id=second_raw_id,
+            price=Decimal("88.90"), currency="EUR",
+            url="https://notino.fr/p/sauvage", availability="in_stock",
+            source="fixture",
+        )
+        second_offer = self.session.get(Offer, second_offer_id)
+        self.assertEqual(first_offer_id, second_offer_id)
+        self.assertEqual(second_offer.store_product_id, first_product.id)
+        self.assertEqual(
+            self.session.query(StoreProduct).filter_by(
+                store_id=self.store.id, external_product_id="STORE-SKU-1"
+            ).count(),
+            1,
         )
 
     def test_valid_gtin_accepts_standard_spacing_and_hyphen_formatting(self):
