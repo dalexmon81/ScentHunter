@@ -171,3 +171,27 @@ Latest CI on the corrected PR head:
 - Next Engine shadow/integration contract: success, including read-only catalog smoke and preflight.
 
 No legacy module was deleted or moved. No production database, worker, secret, Fly configuration, deployment or retailer schedule was changed. PR #1056 remains a draft and unmerged.
+
+
+## 10. Cross-check against the repository's earlier Phase 1 maps
+
+The repository already contains `docs/PHASE_1_STRUCTURE_MAP.md` and `docs/PHASE_1_LEGACY_DEPENDENCY_MAP.md` on the audited base. This addendum supplements those documents; it does not replace their extraction history or earlier characterization-test evidence. Their older static-graph snapshot (191 modules / 447 local edges) was generated from a different commit and must not be numerically compared as if it were the same tree as this run (206 modules).
+
+A closer read of the current Notino path confirms these distinct layers:
+
+1. `app.workers.notino_runtime` owns the queue handlers and persistence orchestration.
+2. `app.connectors.notino_feed.NotinoAffiliateFeedConnector` adapts feed records to the shared connector contract.
+3. `backend/scrapers/notino/affiliate_feed.py` owns the authorized XML feed parsing/transport and still contains legacy SQLite helper paths.
+4. `app.matching.legacy_fallback` isolates the transitional Next Engine matcher, loaded from `product_catalog.json`.
+
+The active worker's Notino adapter imports the feed parser directly. The circular static dependency is specifically in legacy helper paths inside `affiliate_feed.py` and `catalog_engine.py`, not proof that the active PostgreSQL API or worker startup currently crashes. Any future extraction should split pure XML/feed parsing from the legacy SQLite helper functions, preserve source timestamps and affiliate URL validation, and retain the current connector interface. It must be validated against `backend/tests/test_notino_affiliate_feed.py`, `backend/tests/test_notino_links.py`, `tests/test_notino_authorized_feed.py`, `tests/test_notino_search_adapter.py` and the current worker contract tests.
+
+## 11. Final PR-head verification
+
+After the documentation was added, the latest PR head was `1ee9e81989d4cb410eb249f2068014588c174be2`. GitHub reported these relevant checks completed successfully:
+- `import-graph`
+- `Hydration queue and search regressions`
+- `next-engine-shadow-tests`
+- `parser-regression`
+
+The Netlify preview checks completed with neutral conclusions; they are not backend test failures. PR #1056 remains open, draft, and unmerged. The base `main` SHA remained `888d0dbae80a12ea80647796c92a4f3a236807a9` at the time of verification.
