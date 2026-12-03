@@ -131,6 +131,51 @@ class CanonicalMatchingTests(unittest.TestCase):
         )
 
 
+
+    def test_retailer_identity_cannot_be_relinked_to_another_variant(self):
+        from app.offers.persistence import PromotionRejected
+
+        first_raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={"title": "Dior Sauvage EDP 100 ml"},
+            external_product_id="SAME-RETAILER-SKU",
+        )
+        record_match(
+            self.session, ingestion_raw_id=first_raw_id,
+            product_variant_id=self.variant.id, method="gtin_exact",
+        )
+        promote_offer(
+            self.session, ingestion_raw_id=first_raw_id,
+            price=Decimal("89.90"), currency="EUR",
+            url="https://notino.fr/p/sauvage", availability="in_stock",
+            source="fixture",
+        )
+
+        other_variant = ProductVariant(
+            id=uuid4(), fragrance_id=self.fragrance.id,
+            concentration="Eau de Toilette", size_ml=100,
+            is_tester=False, is_refill=False, is_gift_set=False, is_mini=False,
+            canonical_key="dior|sauvage|edt|100|regular",
+        )
+        self.session.add(other_variant)
+        self.session.flush()
+        second_raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={"title": "Dior Sauvage EDT 100 ml"},
+            external_product_id="SAME-RETAILER-SKU",
+        )
+        record_match(
+            self.session, ingestion_raw_id=second_raw_id,
+            product_variant_id=other_variant.id, method="deterministic_variant",
+        )
+        with self.assertRaises(PromotionRejected):
+            promote_offer(
+                self.session, ingestion_raw_id=second_raw_id,
+                price=Decimal("79.90"), currency="EUR",
+                url="https://notino.fr/p/sauvage", availability="in_stock",
+                source="fixture",
+            )
+
     def test_external_product_id_is_normalized_once_for_raw_and_store_identity(self):
         raw_id = stage_raw_offer(
             self.session, store_id=self.store.id,
