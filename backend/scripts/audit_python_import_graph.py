@@ -191,7 +191,8 @@ def main() -> int:
     result = build_import_graph(args.root)
     result["circular_imports"] = find_circular_imports({
         name: data["imports"] for name, data in result["modules"].items()
-    })\n    print(json.dumps(result, indent=2, sort_keys=True))
+    })
+    print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["syntax_errors"] else 0
 
 
