@@ -98,6 +98,8 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
             store_id, products, cursor=str(cursor) if cursor is not None else None,
             limit=limit, enqueue_fetch=enqueue_offer_fetch,
             enqueue_next_page=enqueue_discovery,
+            provider_pagination=hasattr(products, "next_cursor"),
+            provider_next_cursor=getattr(products, "next_cursor", None),
         )
         queued = dispatch.fetch_jobs_queued
         next_cursor = dispatch.next_cursor

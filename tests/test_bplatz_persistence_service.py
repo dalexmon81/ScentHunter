@@ -309,6 +309,15 @@ def test_bplatz_phase2_adapter_runs_real_persistence_contract(tmp_path):
                 "Bplatz", "bplatz.de", "DE", "EUR", "active",
             )
             assert raw is not None and raw.status == "promoted"
+            assert raw.store_product_id is not None
+            from app.models import StoreProduct
+            store_product = session.get(StoreProduct, raw.store_product_id)
+            assert store_product is not None
+            assert store_product.store_id == store_id
+            assert store_product.external_product_id == str(record["sku"])
+            assert store_product.product_variant_id == result.product_variant_id
+            assert store_product.status == "active"
+            assert offer.store_product_id == store_product.id
             assert raw.legacy_product_id == group.canonical_product_id
             assert raw.legacy_variant_id == group.canonical_variant_id
             assert session.scalar(select(PriceHistory).where(

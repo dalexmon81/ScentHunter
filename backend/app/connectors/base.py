@@ -36,6 +36,25 @@ class DiscoveredProduct:
 
 
 @dataclass(frozen=True, slots=True)
+class DiscoveryPage(Sequence[DiscoveredProduct]):
+    """A provider page whose continuation cursor is independent of item count."""
+
+    products: tuple[DiscoveredProduct, ...]
+    next_cursor: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.next_cursor is not None and not str(self.next_cursor).isdigit():
+            raise ValueError("next_cursor must be a non-negative numeric provider cursor")
+        object.__setattr__(self, "products", tuple(self.products))
+
+    def __len__(self) -> int:
+        return len(self.products)
+
+    def __getitem__(self, index):
+        return self.products[index]
+
+
+@dataclass(frozen=True, slots=True)
 class ConnectorValidation:
     """Validation outcome for a normalized offer candidate."""
 

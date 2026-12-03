@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.db import make_engine
 from app.models import IngestionRaw, Offer, Store
+from app.repositories.store_products import upsert_store_product
 from app.search.catalog import _offer_url_valid
 from app.offers.persistence import record_legacy_match, promote_offer
 from scenthunter_next_engine.canonical_matcher import CanonicalMatcher
@@ -25,6 +26,21 @@ from scenthunter_next_engine.offer_normalizer import normalize_offer
 
 
 _SIZE_RE = re.compile(r"(?<!\d)(\d+(?:[.,]\d+)?)\s*(ml|cl|dl|l)\b", re.I)
+
+
+def _retailer_product_id(row_external_id: str | None, payload: dict) -> str | None:
+    """Return a stable retailer identity; GTIN is deliberately never a fallback."""
+    for value in (
+        row_external_id,
+        payload.get("external_product_id"),
+        payload.get("sku"),
+        payload.get("product_url"),
+        payload.get("url"),
+    ):
+        normalized = str(value or "").strip()
+        if normalized:
+            return normalized
+    return None
 
 
 def _explicit_title_size(title: str) -> int | None:
@@ -74,6 +90,10 @@ def main() -> int:
                 if not gtin:
                     skipped["missing_gtin"] += 1
                     continue
+                retailer_id = _retailer_product_id(row.external_product_id, payload)
+                if retailer_id is None:
+                    skipped["missing_retailer_product_identity"] += 1
+                    continue
                 if gtin in seen_gtins:
                     duplicate_rows += 1
                     continue
@@ -121,7 +141,7 @@ def main() -> int:
                 existing_offer = session.scalar(
                     select(Offer).where(
                         Offer.store_id == store.id,
-                        Offer.external_product_id == row.external_product_id,
+                        Offer.external_product_id == retailer_id,
                         Offer.status == "active",
                     )
                 )
@@ -181,6 +201,18 @@ def main() -> int:
                             "method": "reviewed_verified_gtin_registry",
                         }
                         row.raw_payload = payload
+                        retailer_id = _retailer_product_id(row.external_product_id, payload)
+                        if retailer_id is None:
+                            raise RuntimeError(f"Stable Bplatz retailer identity missing for GTIN {gtin}")
+                        row.external_product_id = retailer_id
+                        store_product = upsert_store_product(
+                            session, store_id=store.id,
+                            external_product_id=retailer_id,
+                            canonical_url=offer.product_url,
+                            raw_title=offer.raw_name,
+                            status="active",
+                        )
+                        row.store_product_id = store_product.id
                         resolved = record_legacy_match(
                             session,
                             ingestion_raw_id=row.id,
@@ -191,6 +223,7 @@ def main() -> int:
                         )
                         if resolved is None:
                             raise RuntimeError(f"Canonical DB mapping missing for GTIN {gtin}")
+                        store_product.product_variant_id = resolved.product_variant_id
                         promote_offer(
                             session,
                             ingestion_raw_id=row.id,

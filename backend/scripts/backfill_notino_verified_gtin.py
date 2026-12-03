@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.db import make_engine
 from app.models import IngestionRaw, Offer, Store
+from app.repositories.store_products import upsert_store_product
 from app.search.catalog import _offer_url_valid
 from app.offers.persistence import (
     promote_offer,
@@ -258,6 +259,14 @@ def backfill_verified_notino_gtins(
                 "method": "notino_reviewed_verified_gtin_current_feed",
             }
             row.raw_payload = payload
+            store_product = upsert_store_product(
+                session, store_id=store.id,
+                external_product_id=external_id,
+                canonical_url=offer.product_url,
+                raw_title=offer.raw_name,
+                status="active",
+            )
+            row.store_product_id = store_product.id
 
             resolved = record_legacy_match(
                 session,
@@ -269,6 +278,7 @@ def backfill_verified_notino_gtins(
             )
             if resolved is None:
                 raise RuntimeError(f"Canonical DB mapping missing for GTIN {gtin}")
+            store_product.product_variant_id = resolved.product_variant_id
 
             existing = session.scalar(
                 select(Offer).where(

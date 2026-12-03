@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 from app.offers.persistence import (
     promote_offer, record_legacy_match, record_match, stage_raw_offer,
 )
+from app.models import IngestionRaw
+from app.repositories.store_products import upsert_store_product
 from app.matching.legacy_fallback import LegacyOfferMatcher, resolve_legacy_catalog_match
 from app.offers.normalization import normalize_offer
 
@@ -43,11 +45,20 @@ def persist_bplatz_record(
             raw_record, retailer="Bplatz", currency_default=currency_default,
         )
     except (TypeError, ValueError) as exc:
-        stable_id = raw_record.get("sku") or raw_record.get("gtin") or raw_record.get("product_url") or raw_record.get("url")
+        stable_id = raw_record.get("sku") or raw_record.get("external_product_id") or raw_record.get("product_url") or raw_record.get("url")
         raw_id = stage_raw_offer(
             session, store_id=store_id, raw_payload=raw_record,
             external_product_id=str(stable_id) if stable_id else None,
         )
+        if stable_id:
+            store_product = upsert_store_product(
+                session, store_id=store_id, external_product_id=str(stable_id),
+                canonical_url=raw_record.get("product_url") or raw_record.get("url"),
+                raw_title=raw_record.get("raw_name") or raw_record.get("title"),
+            )
+            staged = session.get(IngestionRaw, raw_id)
+            staged.store_product_id = store_product.id
+            session.flush()
         reason = f"normalization_failed:{type(exc).__name__}:{exc}"
         record_match(
             session, ingestion_raw_id=raw_id, product_variant_id=None,
@@ -56,11 +67,21 @@ def persist_bplatz_record(
         )
         return BplatzPhase2Result(raw_id, "pending", reason=reason)
 
-    stable_id = raw_record.get("sku") or raw_record.get("gtin") or raw_record.get("product_url") or raw_record.get("url")
+    stable_id = raw_record.get("sku") or raw_record.get("external_product_id") or raw_record.get("product_url") or raw_record.get("url")
     raw_id = stage_raw_offer(
         session, store_id=store_id, raw_payload=raw_record,
         external_product_id=str(stable_id) if stable_id else None,
     )
+
+    staged = session.get(IngestionRaw, raw_id)
+    if stable_id:
+        store_product = upsert_store_product(
+            session, store_id=store_id, external_product_id=str(stable_id),
+            canonical_url=normalized.product_url,
+            raw_title=raw_record.get("raw_name") or raw_record.get("title"),
+        )
+        staged.store_product_id = store_product.id
+        session.flush()
 
     legacy_match = resolve_legacy_catalog_match(matcher, normalized)
     if legacy_match.reason:

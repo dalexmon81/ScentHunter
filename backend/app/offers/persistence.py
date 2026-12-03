@@ -196,6 +196,7 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
     if existing is None:
         offer = Offer(
             ingestion_raw_id=row.id, store_id=row.store_id,
+            store_product_id=row.store_product_id,
             product_variant_id=row.product_variant_id,
             external_product_id=row.external_product_id, url=url, price=price,
             currency=currency, availability=availability, source=source,
@@ -211,6 +212,7 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         offer_id = offer.id
     else:
         existing.ingestion_raw_id = row.id
+        existing.store_product_id = row.store_product_id or existing.store_product_id
         existing.external_product_id = row.external_product_id or existing.external_product_id
         existing.product_variant_id = row.product_variant_id
         existing.url = url
@@ -240,5 +242,11 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         reason="promoted_from_resolved_canonical_variant_match",
     ))
     row.status = "promoted"
+    if row.store_product_id is not None:
+        from app.models import StoreProduct
+        store_product = session.get(StoreProduct, row.store_product_id)
+        if store_product is not None:
+            store_product.product_variant_id = row.product_variant_id
+            store_product.status = "active"
     session.flush()
     return offer_id

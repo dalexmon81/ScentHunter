@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.connectors.base import StoreConnector
 from app.models import IngestionRaw, Store
+from app.repositories.store_products import upsert_store_product
 from app.matching.canonical_matching import resolve_canonical_variant
 from app.offers.persistence import (
     promote_offer, record_legacy_match, record_match, stage_raw_offer,
@@ -31,6 +32,12 @@ class ConnectorIngestionResult:
     reason: str | None = None
 
 
+def _retailer_external_product_id(raw_record: dict) -> str | None:
+    """Return retailer-scoped identity; a GTIN is never a retailer listing ID."""
+    value = raw_record.get("external_product_id") or raw_record.get("sku")
+    return str(value).strip() if value is not None and str(value).strip() else None
+
+
 def persist_connector_record(
     session: Session, *, connector: StoreConnector, store_id: UUID,
     raw_record: dict, matcher: LegacyOfferMatcher,
@@ -43,11 +50,7 @@ def persist_connector_record(
     if not isinstance(raw_record, dict):
         raise TypeError("raw_record must be a dict")
 
-    external_id = (
-        raw_record.get("external_product_id")
-        or raw_record.get("sku")
-        or raw_record.get("gtin")
-    )
+    external_id = _retailer_external_product_id(raw_record)
     raw_payload = dict(raw_record)
     raw_payload["currency_explicit"] = bool(raw_record.get("currency_explicit", False))
     if raw_record.get("source_updated_at"):
@@ -57,6 +60,22 @@ def persist_connector_record(
         session, store_id=store_id, raw_payload=raw_payload,
         external_product_id=str(external_id) if external_id else None,
     )
+
+    # Persist retailer identity before attempting canonical matching. This
+    # guarantees that unmatched products still have a durable StoreProduct.
+    staged = session.get(IngestionRaw, raw_id)
+    store_product = None
+    if external_id:
+        store_product = upsert_store_product(
+            session,
+            store_id=store_id,
+            external_product_id=str(external_id),
+            canonical_url=raw_record.get("product_url") or raw_record.get("url"),
+            raw_title=raw_record.get("title") or raw_record.get("raw_name"),
+            observed_at=None,
+        )
+        staged.store_product_id = store_product.id
+        session.flush()
 
     source_store = session.get(Store, store_id)
     if connector.store_key == "notino" and source_store is not None and source_store.slug == "notino-fr" and not raw_record.get("source_updated_at"):
@@ -118,6 +137,8 @@ def persist_connector_record(
 
     if canonical.match is not None:
         resolved_variant_id = canonical.match.product_variant_id
+        if store_product is not None:
+            store_product.product_variant_id = resolved_variant_id
         record_match(
             session, ingestion_raw_id=raw_id,
             product_variant_id=resolved_variant_id,
@@ -174,6 +195,8 @@ def persist_connector_record(
         method=f"{connector.store_key}_canonical_matcher",
         unresolved_status="pending",
     )
+    if resolved is not None and store_product is not None:
+        store_product.product_variant_id = resolved.product_variant_id
     if resolved is None:
         return ConnectorIngestionResult(
             raw_id, "pending",
