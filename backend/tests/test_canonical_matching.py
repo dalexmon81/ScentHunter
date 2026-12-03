@@ -137,7 +137,10 @@ class CanonicalMatchingTests(unittest.TestCase):
 
         first_raw_id = stage_raw_offer(
             self.session, store_id=self.store.id,
-            raw_payload={"title": "Dior Sauvage EDP 100 ml"},
+            raw_payload={
+                "title": "Dior Sauvage EDP 100 ml",
+                "source_updated_at": "2026-12-03T23:00:00+00:00",
+            },
             external_product_id="SAME-RETAILER-SKU",
         )
         record_match(
@@ -161,7 +164,10 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.session.flush()
         second_raw_id = stage_raw_offer(
             self.session, store_id=self.store.id,
-            raw_payload={"title": "Dior Sauvage EDT 100 ml"},
+            raw_payload={
+                "title": "Dior Sauvage EDT 100 ml",
+                "source_updated_at": "2026-12-03T23:01:00+00:00",
+            },
             external_product_id="SAME-RETAILER-SKU",
         )
         record_match(
