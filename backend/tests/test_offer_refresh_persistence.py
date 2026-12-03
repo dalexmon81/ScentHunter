@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
 
@@ -39,7 +40,9 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
                           product_variant_id=variant.id,
                           external_product_id="CJ-123", url="https://www.notino.fr/p/123",
                           price=Decimal("89.90"), currency="EUR", availability="in_stock",
-                          source="cj_feed", status="active")
+                          source="cj_feed",
+                          captured_at=datetime(2026, 11, 23, 10, 0, tzinfo=timezone.utc),
+                          status="active")
             session.add(offer)
             session.flush()
             self.offer_id = offer.id
@@ -84,6 +87,25 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
             self.assertEqual(store_product.product_variant_id, offer.product_variant_id)
             self.assertEqual(store_product.status, "active")
             self.assertGreaterEqual(store_product.last_seen_at, store_product.first_seen_at)
+
+    def test_refresh_rejects_out_of_order_source_timestamp(self):
+        with self.sessions() as session, session.begin():
+            with self.assertRaisesRegex(ValueError, "older than the current offer"):
+                refresh_offer_observation(
+                    session, offer_id=self.offer_id,
+                    observation={"price": "69.90", "currency": "EUR",
+                                 "availability": "in_stock",
+                                 "product_url": "https://www.notino.fr/p/123",
+                                 "source_updated_at": "2026-11-22T10:00:00+00:00"},
+                    source="authorized_cj_feed", currency_explicit=True,
+                )
+        with self.sessions() as session:
+            offer = session.get(Offer, self.offer_id)
+            history = session.scalars(select(PriceHistory).where(
+                PriceHistory.offer_id == self.offer_id
+            )).all()
+            self.assertEqual(offer.price, Decimal("89.90"))
+            self.assertEqual(len(history), 0)
 
     def test_refresh_observation_preserves_established_store_product_lifecycle(self):
         for status in ("active", "inactive", "unavailable", "quarantined", "unresolved"):
