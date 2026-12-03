@@ -1,6 +1,13 @@
 name: ScentHunter - isolated Neon restore read-only catalog smoke
 
 on:
+  push:
+    branches:
+      - phase0-restore-api-smoke-drill
+    paths:
+      - .github/workflows/neon-restore-readonly-smoke.yml
+      - backend/scripts/restore_readonly_smoke.py
+      - backend/app/**
   pull_request:
     paths:
       - "backend/app/**"
@@ -46,7 +53,7 @@ jobs:
 
   readonly-api-smoke:
     # Neon quota/restore checks are deliberately manual-only; PRs run static validation above.
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     name: Catalog status and search against disposable Neon clone
     runs-on: ubuntu-latest
     timeout-minutes: 10
