@@ -62,7 +62,7 @@ The additive target packages introduced in this branch are `catalog`, `discovery
 
 - The canonical implementation package boundary is in place for the current scope. `app/repositories` currently contains transaction-scoped ingestion-run persistence; full ORM isolation is intentionally incremental and is not claimed complete.
 - `backend/tests` remains the authoritative test discovery location. `app/tests` is a package boundary, not a second test suite.
-- The static graph is a CI artifact, not a dynamic runtime trace. It records 191 modules, 447 local import edges, no syntax errors and no unresolved relative imports on the audited PR commit.
+- The earlier 191-module / 447-edge graph below is a historical snapshot, not the current result. The refreshed CI graph for PR #1003 records 205 backend Python modules, 482 local import edges, 0 syntax errors, 0 static cycles and 1 unresolved relative import (`offer_engine.refresh_worker.py:16` → missing `offer_engine.runtime`). The worker is not configured in Fly and remains inactive/incomplete; see `docs/PHASE_1_REPOSITORY_ORGANIZATION_2026-11-29.md` for the current evidence and interpretation.
 - The graph still contains direct legacy-runtime references documented in `docs/PHASE_1_LEGACY_DEPENDENCY_MAP.md`. All 56 workflow YAML files were also scanned for legacy/feed/CSV/XML references and scheduled triggers. These are retained compatibility boundaries, not completed retirements.
 - CI evidence is limited to the named workflows and commit in the dependency map. A skipped live CJ feed check is not considered a successful live test.
 
