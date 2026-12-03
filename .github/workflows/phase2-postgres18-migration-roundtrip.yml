@@ -49,4 +49,5 @@ jobs:
       - name: Verify PostgreSQL 18 migration upgrade, repeat, downgrade and re-upgrade
         run: python backend/scripts/test_phase2_postgres_migration_roundtrip.py
       - name: Verify concurrent StoreProduct identity creation across independent transactions
+        timeout-minutes: 2
         run: python backend/scripts/test_phase2_store_product_concurrency.py
