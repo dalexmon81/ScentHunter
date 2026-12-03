@@ -1,6 +1,12 @@
 name: ScentHunter - isolated logical backup and restore drill
 
 on:
+  push:
+    branches:
+      - phase0-logical-backup-restore-drill
+    paths:
+      - .github/workflows/neon-logical-backup-restore.yml
+      - backend/scripts/logical_backup_restore_smoke.py
   workflow_dispatch:
     inputs:
       expected_database:
