@@ -73,7 +73,10 @@ def refresh_offer_observation(
             external_product_id=external_id,
             canonical_url=url,
             product_variant_id=offer.product_variant_id,
-            status="active",
+            # A price/stock refresh is an observation, not an explicit
+            # StoreProduct lifecycle decision. Preserve quarantine and any
+            # other established lifecycle state.
+            status="discovered",
             observed_at=datetime.now(timezone.utc),
         )
     elif offer.store_product_id is not None:
