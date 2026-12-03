@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -51,6 +52,57 @@ def resolve_legacy_ids(
     )
 
 
+
+def _get_or_create_store_product(
+    session: Session, *, store_id: UUID, external_id: str,
+    raw_payload: dict,
+) -> StoreProduct:
+    """Resolve one retailer identity safely when workers race to create it."""
+    product = session.scalar(select(StoreProduct).where(
+        StoreProduct.store_id == store_id,
+        StoreProduct.external_product_id == external_id,
+    ))
+    if product is None:
+        candidate = StoreProduct(
+            store_id=store_id,
+            external_product_id=external_id,
+            canonical_url=raw_payload.get("product_url") or raw_payload.get("url"),
+            raw_title=(
+                raw_payload.get("title")
+                or raw_payload.get("raw_name")
+                or raw_payload.get("name")
+            ),
+            status="discovered",
+        )
+        try:
+            # The savepoint lets us recover from the unique-key race without
+            # rolling back the caller's entire ingestion transaction.
+            with session.begin_nested():
+                session.add(candidate)
+                session.flush()
+            product = candidate
+        except IntegrityError:
+            product = session.scalar(select(StoreProduct).where(
+                StoreProduct.store_id == store_id,
+                StoreProduct.external_product_id == external_id,
+            ))
+            if product is None:
+                raise
+    product.last_seen_at = datetime.now(timezone.utc)
+    product.canonical_url = (
+        raw_payload.get("product_url")
+        or raw_payload.get("url")
+        or product.canonical_url
+    )
+    product.raw_title = (
+        raw_payload.get("title")
+        or raw_payload.get("raw_name")
+        or raw_payload.get("name")
+        or product.raw_title
+    )
+    return product
+
+
 def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
                     external_product_id: str | None = None) -> UUID:
     """Persist original retailer payload as pending. Caller owns transaction."""
@@ -61,42 +113,13 @@ def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
     external_id = str(external_product_id).strip() if external_product_id is not None else None
     if not external_id:
         external_id = None
-    store_product = None
-    if external_id:
-        store_product = session.scalar(select(StoreProduct).where(
-            StoreProduct.store_id == store_id,
-            StoreProduct.external_product_id == external_id,
-        ))
-        if store_product is None:
-            store_product = StoreProduct(
-                store_id=store_id,
-                external_product_id=external_id,
-                canonical_url=(
-                    raw_payload.get("product_url")
-                    or raw_payload.get("url")
-                ),
-                raw_title=(
-                    raw_payload.get("title")
-                    or raw_payload.get("raw_name")
-                    or raw_payload.get("name")
-                ),
-                status="discovered",
-            )
-            session.add(store_product)
-            session.flush()
-        else:
-            store_product.last_seen_at = datetime.now(timezone.utc)
-            store_product.canonical_url = (
-                raw_payload.get("product_url")
-                or raw_payload.get("url")
-                or store_product.canonical_url
-            )
-            store_product.raw_title = (
-                raw_payload.get("title")
-                or raw_payload.get("raw_name")
-                or raw_payload.get("name")
-                or store_product.raw_title
-            )
+    store_product = (
+        _get_or_create_store_product(
+            session, store_id=store_id, external_id=external_id,
+            raw_payload=raw_payload,
+        )
+        if external_id else None
+    )
 
     row = IngestionRaw(
         store_id=store_id,
@@ -199,26 +222,14 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
     if not external_id:
         external_id = None
     row.external_product_id = external_id
-    store_product = None
-    if external_id:
-        store_product = session.scalar(select(StoreProduct).where(
-            StoreProduct.store_id == row.store_id,
-            StoreProduct.external_product_id == external_id,
-        ))
-        if store_product is None:
-            store_product = StoreProduct(
-                store_id=row.store_id,
-                external_product_id=external_id,
-                canonical_url=row.raw_payload.get("product_url") or row.raw_payload.get("url"),
-                raw_title=(
-                    row.raw_payload.get("title")
-                    or row.raw_payload.get("raw_name")
-                    or row.raw_payload.get("name")
-                ),
-                status="discovered",
-            )
-            session.add(store_product)
-            session.flush()
+    store_product = (
+        _get_or_create_store_product(
+            session, store_id=row.store_id, external_id=external_id,
+            raw_payload=row.raw_payload,
+        )
+        if external_id else None
+    )
+    if store_product is not None:
         if (
             store_product.product_variant_id is not None
             and store_product.product_variant_id != variant.id
