@@ -130,6 +130,35 @@ class CanonicalMatchingTests(unittest.TestCase):
             2,
         )
 
+
+    def test_external_product_id_is_normalized_once_for_raw_and_store_identity(self):
+        raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={"title": "Dior Sauvage"},
+            external_product_id="  STORE-SKU-TRIM  ",
+        )
+        raw = self.session.get(IngestionRaw, raw_id)
+        product = self.session.scalar(
+            select(StoreProduct).where(
+                StoreProduct.store_id == self.store.id,
+                StoreProduct.external_product_id == "STORE-SKU-TRIM",
+            )
+        )
+        self.assertEqual(raw.external_product_id, "STORE-SKU-TRIM")
+        self.assertIsNotNone(product)
+        self.assertEqual(raw.store_product_id, product.id)
+
+    def test_blank_external_product_id_does_not_create_store_identity(self):
+        raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={"title": "Unknown retailer item"},
+            external_product_id="   ",
+        )
+        raw = self.session.get(IngestionRaw, raw_id)
+        self.assertIsNone(raw.external_product_id)
+        self.assertIsNone(raw.store_product_id)
+        self.assertEqual(self.session.query(StoreProduct).count(), 0)
+
     def test_offer_ingestion_persists_one_stable_store_product_identity(self):
         first_raw_id = stage_raw_offer(
             self.session, store_id=self.store.id,
