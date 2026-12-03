@@ -62,6 +62,17 @@ def refresh_offer_observation(
         if captured_at > datetime.now(timezone.utc):
             raise ValueError("retailer source_updated_at cannot be in the future")
 
+    # A delayed observation must not roll the current offer back to an older
+    # retailer snapshot. SQLite may return a naive datetime for this column.
+    current_captured_at = offer.captured_at
+    if current_captured_at is not None:
+        if current_captured_at.tzinfo is None:
+            current_captured_at = current_captured_at.replace(tzinfo=timezone.utc)
+        else:
+            current_captured_at = current_captured_at.astimezone(timezone.utc)
+        if captured_at < current_captured_at:
+            raise ValueError("refresh observation is older than the current offer")
+
     # Refresh is also a retailer observation: keep its raw row attached to the
     # same StoreProduct and advance last_seen_at without changing canonical identity.
     store_product = None
