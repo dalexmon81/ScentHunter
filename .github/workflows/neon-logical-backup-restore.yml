@@ -44,7 +44,7 @@ jobs:
     env:
       RESTORE_EXPORT_DATABASE_URL: ${{ secrets.RESTORE_DRILL_DATABASE_URL }}
       RESTORE_TARGET_DATABASE_URL: postgresql://restore_test:local_restore_only_password@127.0.0.1:5432/restore_validation
-      RESTORE_EXPECTED_DATABASE: ${{ inputs.expected_database }}
+      RESTORE_EXPECTED_DATABASE: ${{ inputs.expected_database || 'scenthunter_offerfirst' }}
       PGOPTIONS: "-c default_transaction_read_only=on"
 
     steps:
@@ -80,7 +80,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker exec -e RESTORE_EXPORT_DATABASE_URL="${RESTORE_EXPORT_DATABASE_URL}" "${PG_CONTAINER_ID}" \
+          CLEAN_RESTORE_EXPORT_DATABASE_URL="$(printf '%s' "${RESTORE_EXPORT_DATABASE_URL}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//')"
+          if [[ -z "${CLEAN_RESTORE_EXPORT_DATABASE_URL}" ]]; then
+            echo "::error::RESTORE_DRILL_DATABASE_URL is empty after trimming whitespace."
+            exit 1
+          fi
+          docker exec -e RESTORE_EXPORT_DATABASE_URL="${CLEAN_RESTORE_EXPORT_DATABASE_URL}" "${PG_CONTAINER_ID}" \
             bash -ceu 'pg_dump --format=custom --no-owner --no-acl --verbose --file=/tmp/scenthunter-logical.dump "$RESTORE_EXPORT_DATABASE_URL"'
           docker exec "${PG_CONTAINER_ID}" pg_restore --list /tmp/scenthunter-logical.dump >/tmp/scenthunter-dump-toc.txt
           test -s /tmp/scenthunter-dump-toc.txt
