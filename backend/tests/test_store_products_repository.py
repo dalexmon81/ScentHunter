@@ -76,6 +76,21 @@ class StoreProductRepositoryTests(unittest.TestCase):
         self.assertEqual(updated.id, row.id)
         self.assertEqual(updated.status, "active")
 
+    def test_discovery_preserves_all_established_lifecycle_states(self):
+        for status in ("active", "inactive", "unavailable", "quarantined", "unresolved"):
+            with self.subTest(status=status):
+                external_id = f"api-sh-preserve-{status}"
+                row = upsert_store_product(
+                    self.session, store_id=self.store.id,
+                    external_product_id=external_id, status=status,
+                )
+                observed = upsert_store_product(
+                    self.session, store_id=self.store.id,
+                    external_product_id=external_id,
+                )
+                self.assertEqual(observed.id, row.id)
+                self.assertEqual(observed.status, status)
+
     def test_explicit_lifecycle_status_can_update_active_product(self):
         row = upsert_store_product(
             self.session, store_id=self.store.id,
