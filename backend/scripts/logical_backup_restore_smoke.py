@@ -64,8 +64,8 @@ def main() -> int:
         raise RuntimeError("Source must be a PostgreSQL URL")
     if (parsed.path or "").lstrip("/") != EXPECTED_DATABASE:
         raise RuntimeError("Source URL does not point to the expected disposable database")
-    if parsed.hostname != "ep-icy-unit-ba0881v1.c-8.eu-central-1.aws.neon.tech":
-        raise RuntimeError("Source URL is not the approved phase0-restore-test-2026-12-02 Neon endpoint")
+    if parsed.hostname != "ep-mute-snow-bae2ergd.c-8.eu-central-1.aws.neon.tech":
+        raise RuntimeError("Source URL is not the approved phase0-restore-test-2026-12-03 Neon endpoint")
 
     with psycopg.connect(source_url, options="-c default_transaction_read_only=on") as source:
         identity = source.execute(
