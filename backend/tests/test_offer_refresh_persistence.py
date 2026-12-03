@@ -85,6 +85,25 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
             self.assertEqual(store_product.status, "active")
             self.assertGreaterEqual(store_product.last_seen_at, store_product.first_seen_at)
 
+    def test_refresh_observation_preserves_established_store_product_lifecycle(self):
+        for status in ("active", "inactive", "unavailable", "quarantined", "unresolved"):
+            with self.subTest(status=status):
+                with self.sessions() as session, session.begin():
+                    store_product = session.get(StoreProduct, self.store_product_id)
+                    store_product.status = status
+                    session.flush()
+                    refresh_offer_observation(
+                        session, offer_id=self.offer_id,
+                        observation={"price": "78.90", "currency": "EUR",
+                                     "availability": "in_stock",
+                                     "product_url": "https://www.notino.fr/p/123",
+                                     "source_updated_at": "2026-12-02T10:00:00+00:00"},
+                        source="authorized_cj_feed", currency_explicit=True,
+                    )
+                with self.sessions() as session:
+                    refreshed = session.get(StoreProduct, self.store_product_id)
+                    self.assertEqual(refreshed.status, status)
+
     def test_refresh_rejects_currency_not_explicit_in_source(self):
         with self.sessions() as session, session.begin():
             with self.assertRaisesRegex(ValueError, "currency must be explicit"):
