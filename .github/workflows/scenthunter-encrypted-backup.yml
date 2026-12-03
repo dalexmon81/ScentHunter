@@ -1,0 +1,254 @@
+name: ScentHunter - encrypted PostgreSQL backup (Phase 0 test)
+
+on:
+  push:
+    branches:
+      - phase0-github-encrypted-backup
+    paths:
+      - .github/workflows/scenthunter-encrypted-backup.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scenthunter-encrypted-backup
+  cancel-in-progress: false
+
+jobs:
+  encrypted-backup:
+    name: Read-only dump, encrypt, restore and verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout test branch
+        uses: actions/checkout@v4
+
+      - name: Validate the exact operational source and backup secrets
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.SCENTHUNTER_BACKUP_DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.SCENTHUNTER_BACKUP_ENCRYPTION_PASSPHRASE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          test -n "${BACKUP_DATABASE_URL:-}" || { echo "::error::Missing SCENTHUNTER_BACKUP_DATABASE_URL"; exit 1; }
+          test -n "${BACKUP_PASSPHRASE:-}" || { echo "::error::Missing SCENTHUNTER_BACKUP_ENCRYPTION_PASSPHRASE"; exit 1; }
+          python - <<'PY'
+          import os
+          from urllib.parse import unquote, urlsplit
+
+          parsed = urlsplit(os.environ["BACKUP_DATABASE_URL"])
+          if parsed.scheme not in ("postgres", "postgresql"):
+              raise SystemExit("Refusing: source is not a PostgreSQL URL")
+          if parsed.hostname != "ep-aged-thunder-ba5bz2vz.c-8.eu-central-1.aws.neon.tech":
+              raise SystemExit("Refusing: source endpoint is not the approved operational Neon branch")
+          if unquote(parsed.username or "") != "scenthunter_backup_ro":
+              raise SystemExit("Refusing: source role is not the dedicated read-only backup role")
+          if (parsed.path or "").lstrip("/") != "scenthunter_offerfirst":
+              raise SystemExit("Refusing: source database is not scenthunter_offerfirst")
+          print("BACKUP_SOURCE_IDENTITY_CHECK=PASS")
+          PY
+
+      - name: Confirm database role is read-only
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.SCENTHUNTER_BACKUP_DATABASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          identity="$(docker run --rm --network host \
+            -e BACKUP_DATABASE_URL \
+            -e PGOPTIONS='-c default_transaction_read_only=on' \
+            postgres:18 psql "$BACKUP_DATABASE_URL" -X -A -t -F '|' -v ON_ERROR_STOP=1 \
+            -c "SELECT current_user, current_database(), current_setting('transaction_read_only'), r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication, r.rolbypassrls, has_database_privilege(current_user, current_database(), 'CREATE'), has_table_privilege(current_user, 'public.offers', 'INSERT'), has_table_privilege(current_user, 'public.offers', 'UPDATE'), has_table_privilege(current_user, 'public.offers', 'DELETE') FROM pg_roles r WHERE r.rolname=current_user")"
+          expected="scenthunter_backup_ro|scenthunter_offerfirst|on|f|f|f|f|f|f|f|f|f"
+          if [[ "$identity" != "$expected" ]]; then
+            echo "::error::Read-only role verification failed; no dump was created."
+            exit 1
+          fi
+          echo "READ_ONLY_ROLE_VERIFICATION=PASS"
+
+      - name: Export the operational database with PostgreSQL 18 pg_dump
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.SCENTHUNTER_BACKUP_DATABASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          docker run --rm --network host \
+            -e BACKUP_DATABASE_URL \
+            -e PGOPTIONS='-c default_transaction_read_only=on' \
+            -v "$GITHUB_WORKSPACE:/backup" \
+            postgres:18 pg_dump --format=custom --no-owner --no-acl --compress=6 \
+            --file=/backup/scenthunter.dump "$BACKUP_DATABASE_URL"
+          test -s "$GITHUB_WORKSPACE/scenthunter.dump"
+          dump_bytes="$(stat -c '%s' "$GITHUB_WORKSPACE/scenthunter.dump")"
+          if (( dump_bytes > 188743680 )); then
+            echo "::error::Dump exceeds the 180 MiB safety limit; refusing artifact upload."
+            rm -f "$GITHUB_WORKSPACE/scenthunter.dump"
+            exit 1
+          fi
+          echo "LOGICAL_DUMP_CREATED=PASS"
+          echo "LOGICAL_DUMP_BYTES=$dump_bytes"
+
+      - name: Encrypt dump with GPG AES-256 before any upload
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.SCENTHUNTER_BACKUP_ENCRYPTION_PASSPHRASE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          printf '%s\n' "$BACKUP_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback \
+            --passphrase-fd 0 --symmetric --cipher-algo AES256 --s2k-mode 3 \
+            --s2k-digest-algo SHA512 --s2k-count 65011712 \
+            --output "$GITHUB_WORKSPACE/scenthunter.dump.gpg" "$GITHUB_WORKSPACE/scenthunter.dump"
+          test -s "$GITHUB_WORKSPACE/scenthunter.dump.gpg"
+          printf '%s\n' "$BACKUP_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback \
+            --passphrase-fd 0 --decrypt --output /tmp/scenthunter.verify.dump \
+            "$GITHUB_WORKSPACE/scenthunter.dump.gpg"
+          cmp "$GITHUB_WORKSPACE/scenthunter.dump" /tmp/scenthunter.verify.dump
+          rm -f "$GITHUB_WORKSPACE/scenthunter.dump" /tmp/scenthunter.verify.dump
+          echo "ENCRYPTION_AND_DECRYPTION_CHECK=PASS"
+
+      - name: Start a disposable PostgreSQL 18 restore target
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name scenthunter-restore-check \
+            -e POSTGRES_USER=restore_test \
+            -e POSTGRES_PASSWORD=local_restore_only_password \
+            -e POSTGRES_DB=restore_validation \
+            -p 5432:5432 postgres:18
+          for attempt in $(seq 1 30); do
+            if docker exec scenthunter-restore-check pg_isready -U restore_test -d restore_validation >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker exec scenthunter-restore-check pg_isready -U restore_test -d restore_validation
+          docker exec scenthunter-restore-check createdb -U restore_test scenthunter_restore_check
+          docker cp "$GITHUB_WORKSPACE/scenthunter.dump.gpg" scenthunter-restore-check:/tmp/scenthunter.dump.gpg
+
+      - name: Decrypt and restore into the disposable PostgreSQL target
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.SCENTHUNTER_BACKUP_ENCRYPTION_PASSPHRASE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          printf '%s\n' "$BACKUP_PASSPHRASE" | docker exec -i scenthunter-restore-check \
+            gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --decrypt \
+            --output /tmp/scenthunter.dump /tmp/scenthunter.dump.gpg
+          docker exec scenthunter-restore-check pg_restore --exit-on-error --no-owner --no-acl \
+            --dbname=postgresql://restore_test:local_restore_only_password@127.0.0.1:5432/scenthunter_restore_check \
+            /tmp/scenthunter.dump
+          echo "ENCRYPTED_BACKUP_RESTORE=PASS"
+
+      - name: Compare source and restored schema and table row counts
+        env:
+          RESTORE_SOURCE_DATABASE_URL: ${{ secrets.SCENTHUNTER_BACKUP_DATABASE_URL }}
+          RESTORE_TARGET_DATABASE_URL: postgresql://restore_test:local_restore_only_password@127.0.0.1:5432/scenthunter_restore_check
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check "psycopg[binary]>=3.2,<4"
+          python - <<'PY'
+          import os
+          import psycopg
+          from psycopg import sql
+
+          source_url = os.environ["RESTORE_SOURCE_DATABASE_URL"]
+          target_url = os.environ["RESTORE_TARGET_DATABASE_URL"]
+
+          def table_counts(conn):
+              tables = conn.execute("""
+                  SELECT n.nspname, c.relname
+                  FROM pg_class c
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE c.relkind IN ('r', 'p')
+                    AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                    AND n.nspname NOT LIKE 'pg_toast%'
+                  ORDER BY n.nspname, c.relname
+              """).fetchall()
+              result = {}
+              for schema, table in tables:
+                  query = sql.SQL("SELECT count(*) FROM {}.{}").format(
+                      sql.Identifier(schema), sql.Identifier(table)
+                  )
+                  result[(schema, table)] = conn.execute(query).fetchone()[0]
+              return result
+
+          def columns(conn):
+              return conn.execute("""
+                  SELECT table_schema, table_name, ordinal_position, column_name,
+                         data_type, udt_schema, udt_name, is_nullable, column_default
+                  FROM information_schema.columns
+                  WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+                    AND table_schema NOT LIKE 'pg_toast%'
+                  ORDER BY table_schema, table_name, ordinal_position
+              """).fetchall()
+
+          def extensions(conn):
+              return conn.execute(
+                  "SELECT extname, extversion FROM pg_extension ORDER BY extname"
+              ).fetchall()
+
+          with psycopg.connect(source_url, options="-c default_transaction_read_only=on") as source:
+              identity = source.execute("""
+                  SELECT current_database(), current_user, current_setting('transaction_read_only'),
+                         r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication,
+                         r.rolbypassrls, has_database_privilege(current_user, current_database(), 'CREATE')
+                  FROM pg_roles r WHERE r.rolname=current_user
+              """).fetchone()
+              if identity != (
+                  "scenthunter_offerfirst", "scenthunter_backup_ro", "on",
+                  False, False, False, False, False, False
+              ):
+                  raise SystemExit("Source identity or read-only verification failed")
+              source_counts = table_counts(source)
+              source_columns = columns(source)
+              source_extensions = extensions(source)
+              source_revision = source.execute(
+                  "SELECT version_num FROM alembic_version ORDER BY version_num DESC LIMIT 1"
+              ).fetchone()[0]
+
+          with psycopg.connect(target_url) as target:
+              target_counts = table_counts(target)
+              target_columns = columns(target)
+              target_extensions = extensions(target)
+              target_revision = target.execute(
+                  "SELECT version_num FROM alembic_version ORDER BY version_num DESC LIMIT 1"
+              ).fetchone()[0]
+
+          if source_revision != target_revision:
+              raise SystemExit("Alembic revision differs after restore")
+          if source_counts != target_counts:
+              raise SystemExit("Table inventory or row counts differ after restore")
+          if source_columns != target_columns:
+              raise SystemExit("Column metadata differs after restore")
+          if source_extensions != target_extensions:
+              raise SystemExit("Installed extensions differ after restore")
+
+          print(f"RESTORED_TABLES={len(source_counts)}")
+          print(f"RESTORED_ROWS_TOTAL={sum(source_counts.values())}")
+          print(f"ALEMBIC_REVISION={source_revision}")
+          print("ENCRYPTED_BACKUP_FULL_RESTORE_CHECK=PASS")
+          PY
+
+      - name: Upload encrypted backup only (2-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: scenthunter-encrypted-backup-${{ github.run_id }}
+          path: scenthunter.dump.gpg
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+
+      - name: Cleanup temporary database files and restore container
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$GITHUB_WORKSPACE/scenthunter.dump" "$GITHUB_WORKSPACE/scenthunter.dump.gpg" /tmp/scenthunter.verify.dump
+          docker rm -f scenthunter-restore-check >/dev/null 2>&1 || true
