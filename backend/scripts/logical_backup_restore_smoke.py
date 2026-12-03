@@ -57,7 +57,7 @@ def extensions(conn: psycopg.Connection) -> list[tuple[str, str]]:
 
 
 def main() -> int:
-    source_url = os.environ["RESTORE_EXPORT_DATABASE_URL"].strip().strip("\\\"").strip("\\'").strip()
+    source_url = os.environ["RESTORE_EXPORT_DATABASE_URL"].strip().strip('"').strip("'").strip()
     target_url = os.environ["RESTORE_TARGET_DATABASE_URL"]
     parsed = urlsplit(source_url)
     if parsed.scheme not in ("postgres", "postgresql"):
