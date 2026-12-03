@@ -3,10 +3,10 @@ from __future__ import annotations
 import unittest
 from uuid import uuid4
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from app.models import Base, Brand, Fragrance, Offer, PriceHistory, ProductVariant, Store, StoreProduct
+from app.models import Base, Brand, Fragrance, IngestionRaw, Offer, PriceHistory, ProductVariant, Store, StoreProduct
 from decimal import Decimal
 from app.offers.persistence import promote_offer, record_match, stage_raw_offer
 from app.matching.canonical_matching import _gtin, resolve_canonical_variant
@@ -141,7 +141,7 @@ class CanonicalMatchingTests(unittest.TestCase):
             external_product_id="STORE-SKU-1",
         )
         first_product = self.session.scalar(
-            __import__("sqlalchemy").select(StoreProduct).where(
+            select(StoreProduct).where(
                 StoreProduct.store_id == self.store.id,
                 StoreProduct.external_product_id == "STORE-SKU-1",
             )
@@ -174,7 +174,7 @@ class CanonicalMatchingTests(unittest.TestCase):
             },
             external_product_id="STORE-SKU-1",
         )
-        second_raw = self.session.get(__import__("app.models", fromlist=["IngestionRaw"]).IngestionRaw, second_raw_id)
+        second_raw = self.session.get(IngestionRaw, second_raw_id)
         self.assertEqual(second_raw.store_product_id, first_product.id)
         record_match(
             self.session, ingestion_raw_id=second_raw_id,
