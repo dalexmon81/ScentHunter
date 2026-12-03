@@ -67,36 +67,36 @@ def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
             StoreProduct.store_id == store_id,
             StoreProduct.external_product_id == external_id,
         ))
-            if store_product is None:
-                store_product = StoreProduct(
-                    store_id=store_id,
-                    external_product_id=external_id,
-                    canonical_url=(
-                        raw_payload.get("product_url")
-                        or raw_payload.get("url")
-                    ),
-                    raw_title=(
-                        raw_payload.get("title")
-                        or raw_payload.get("raw_name")
-                        or raw_payload.get("name")
-                    ),
-                    status="discovered",
-                )
-                session.add(store_product)
-                session.flush()
-            else:
-                store_product.last_seen_at = datetime.now(timezone.utc)
-                store_product.canonical_url = (
+        if store_product is None:
+            store_product = StoreProduct(
+                store_id=store_id,
+                external_product_id=external_id,
+                canonical_url=(
                     raw_payload.get("product_url")
                     or raw_payload.get("url")
-                    or store_product.canonical_url
-                )
-                store_product.raw_title = (
+                ),
+                raw_title=(
                     raw_payload.get("title")
                     or raw_payload.get("raw_name")
                     or raw_payload.get("name")
-                    or store_product.raw_title
-                )
+                ),
+                status="discovered",
+            )
+            session.add(store_product)
+            session.flush()
+        else:
+            store_product.last_seen_at = datetime.now(timezone.utc)
+            store_product.canonical_url = (
+                raw_payload.get("product_url")
+                or raw_payload.get("url")
+                or store_product.canonical_url
+            )
+            store_product.raw_title = (
+                raw_payload.get("title")
+                or raw_payload.get("raw_name")
+                or raw_payload.get("name")
+                or store_product.raw_title
+            )
 
     row = IngestionRaw(
         store_id=store_id,
