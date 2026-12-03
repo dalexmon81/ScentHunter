@@ -96,9 +96,10 @@ def upsert_store_product(
             row.raw_title = raw_title
         if product_variant_id is not None:
             row.product_variant_id = product_variant_id
-        # Do not downgrade an active/verified retailer item on a weaker
-        # discovery observation. Explicit lifecycle statuses may still update.
-        if status != "discovered" or row.status != "active":
+        # Discovery is an observation, not a lifecycle decision. Preserve
+        # every established lifecycle state (including quarantine) until an
+        # explicit lifecycle status is supplied.
+        if status != "discovered":
             row.status = status
         previous_seen = row.last_seen_at
         if previous_seen.tzinfo is None:
