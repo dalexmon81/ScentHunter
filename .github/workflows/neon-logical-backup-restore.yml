@@ -45,7 +45,6 @@ jobs:
       RESTORE_EXPORT_DATABASE_URL: ${{ secrets.RESTORE_DRILL_DATABASE_URL }}
       RESTORE_TARGET_DATABASE_URL: postgresql://restore_test:local_restore_only_password@127.0.0.1:5432/restore_validation
       RESTORE_EXPECTED_DATABASE: ${{ inputs.expected_database }}
-      PG_CONTAINER_ID: ${{ job.services.restore-postgres.id }}
       PGOPTIONS: "-c default_transaction_read_only=on"
 
     steps:
@@ -61,6 +60,8 @@ jobs:
         run: python -m pip install "psycopg[binary]>=3.2,<4"
 
       - name: Require isolated, read-only source credential
+        env:
+          PG_CONTAINER_ID: ${{ job.services.restore-postgres.id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -74,6 +75,8 @@ jobs:
           fi
 
       - name: Export disposable Neon database with pg_dump
+        env:
+          PG_CONTAINER_ID: ${{ job.services.restore-postgres.id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -84,6 +87,8 @@ jobs:
           echo "LOGICAL_DUMP_CREATED=PASS"
 
       - name: Restore dump into a clean PostgreSQL database
+        env:
+          PG_CONTAINER_ID: ${{ job.services.restore-postgres.id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -100,4 +105,6 @@ jobs:
 
       - name: Report dump size without publishing database contents
         if: always()
+        env:
+          PG_CONTAINER_ID: ${{ job.services.restore-postgres.id }}
         run: docker exec "${PG_CONTAINER_ID}" stat -c 'LOGICAL_DUMP_BYTES=%s' /tmp/scenthunter-logical.dump || true
