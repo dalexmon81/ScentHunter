@@ -135,12 +135,61 @@ def build_import_graph(root: Path) -> dict[str, Any]:
     }
 
 
+def find_circular_imports(graph: dict[str, list[dict[str, Any]]]) -> list[list[str]]:
+    """Return strongly connected components that form local import cycles."""
+    index = 0
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    indexes: dict[str, int] = {}
+    lowlinks: dict[str, int] = {}
+    cycles: list[list[str]] = []
+
+    def visit(module: str) -> None:
+        nonlocal index
+        indexes[module] = index
+        lowlinks[module] = index
+        index += 1
+        stack.append(module)
+        on_stack.add(module)
+
+        targets = sorted({
+            edge["module"] for edge in graph.get(module, [])
+            if edge.get("module") in graph
+        })
+        for target in targets:
+            if target not in indexes:
+                visit(target)
+                lowlinks[module] = min(lowlinks[module], lowlinks[target])
+            elif target in on_stack:
+                lowlinks[module] = min(lowlinks[module], indexes[target])
+
+        if lowlinks[module] == indexes[module]:
+            component: list[str] = []
+            while True:
+                member = stack.pop()
+                on_stack.remove(member)
+                component.append(member)
+                if member == module:
+                    break
+            component.sort()
+            self_loop = len(component) == 1 and any(
+                edge.get("module") == component[0]
+                for edge in graph.get(component[0], [])
+            )
+            if len(component) > 1 or self_loop:
+                cycles.append(component)
+
+    for module in sorted(graph):
+        if module not in indexes:
+            visit(module)
+    return sorted(cycles)
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
     result = build_import_graph(args.root)
-    print(json.dumps(result, indent=2, sort_keys=True))
+    result["circular_imports"] = find_circular_imports({\n        name: data["imports"] for name, data in result["modules"].items()\n    })\n    print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["syntax_errors"] else 0
 
 
