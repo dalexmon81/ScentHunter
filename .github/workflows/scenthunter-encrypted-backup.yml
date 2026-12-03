@@ -1,6 +1,8 @@
-name: ScentHunter - encrypted PostgreSQL backup (Phase 0 test)
+name: ScentHunter - nightly encrypted PostgreSQL backup
 
 on:
+  schedule:
+    - cron: '0 3 * * *'
   push:
     branches:
       - phase0-github-encrypted-backup
