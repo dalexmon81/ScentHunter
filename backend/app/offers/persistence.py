@@ -58,16 +58,15 @@ def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
         raise TypeError("raw_payload must be a dict")
     if session.get(Store, store_id) is None:
         raise ValueError("unknown store_id")
+    external_id = str(external_product_id).strip() if external_product_id is not None else None
+    if not external_id:
+        external_id = None
     store_product = None
-    if external_product_id:
-        external_id = str(external_product_id).strip()
-        if not external_id:
-            external_id = None
-        if external_id:
-            store_product = session.scalar(select(StoreProduct).where(
-                StoreProduct.store_id == store_id,
-                StoreProduct.external_product_id == external_id,
-            ))
+    if external_id:
+        store_product = session.scalar(select(StoreProduct).where(
+            StoreProduct.store_id == store_id,
+            StoreProduct.external_product_id == external_id,
+        ))
             if store_product is None:
                 store_product = StoreProduct(
                     store_id=store_id,
@@ -102,7 +101,7 @@ def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
     row = IngestionRaw(
         store_id=store_id,
         raw_payload=raw_payload,
-        external_product_id=external_product_id,
+        external_product_id=external_id,
         store_product_id=store_product.id if store_product is not None else None,
         status="pending",
     )
@@ -196,16 +195,20 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
     if variant is None:
         raise PromotionRejected("canonical product variant UUID does not exist")
 
+    external_id = str(row.external_product_id).strip() if row.external_product_id is not None else None
+    if not external_id:
+        external_id = None
+    row.external_product_id = external_id
     store_product = None
-    if row.external_product_id:
+    if external_id:
         store_product = session.scalar(select(StoreProduct).where(
             StoreProduct.store_id == row.store_id,
-            StoreProduct.external_product_id == row.external_product_id,
+            StoreProduct.external_product_id == external_id,
         ))
         if store_product is None:
             store_product = StoreProduct(
                 store_id=row.store_id,
-                external_product_id=row.external_product_id,
+                external_product_id=external_id,
                 canonical_url=row.raw_payload.get("product_url") or row.raw_payload.get("url"),
                 raw_title=(
                     row.raw_payload.get("title")
@@ -277,7 +280,7 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
             ingestion_raw_id=row.id, store_id=row.store_id,
             store_product_id=store_product.id if store_product is not None else None,
             product_variant_id=row.product_variant_id,
-            external_product_id=row.external_product_id, url=url, price=price,
+            external_product_id=external_id, url=url, price=price,
             currency=currency, availability=availability, source=source,
             confidence=confidence if confidence is not None else row.match_confidence,
             captured_at=captured_at,
@@ -292,7 +295,7 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
     else:
         existing.ingestion_raw_id = row.id
         existing.store_product_id = store_product.id if store_product is not None else existing.store_product_id
-        existing.external_product_id = row.external_product_id or existing.external_product_id
+        existing.external_product_id = external_id or existing.external_product_id
         existing.product_variant_id = row.product_variant_id
         existing.url = url
         existing.captured_at = captured_at
