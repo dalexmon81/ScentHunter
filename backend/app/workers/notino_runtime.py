@@ -147,13 +147,10 @@ def handle_notino_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
         run_id = start_ingestion_run(session, store_id=store_id)
 
     try:
-        extracted = asyncio.run(extract_product_record(_connector(), external_id))
-        raw_record = dict(extracted.raw_payload) if extracted is not None else None
-        if raw_record is not None:
-            raw_record["_connector_provenance"] = extracted.provenance.as_dict()
+        extracted_records = asyncio.run(extract_offer_records(_connector(), external_id))
         with _sessions()() as session, session.begin():
             record_connector_success(session, store_id=store_id)
-        if raw_record is None:
+        if not extracted_records:
             with _sessions()() as session, session.begin():
                 record_ingestion_progress(
                     session, run_id=run_id, products_discovered=1,
@@ -162,43 +159,69 @@ def handle_notino_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
                 finish_ingestion_run(session, run_id=run_id, status="partial")
             return {"status": "not_found", "run_id": str(run_id), "external_product_id": external_id}
 
+        results = []
         with _sessions()() as session, session.begin():
             store = _active_notino_store(session, store_id)
-            existing = session.scalar(
-                select(Offer.id).where(
-                    Offer.store_id == store.id,
-                    Offer.external_product_id == external_id,
-                ).limit(1)
-            )
-            result = persist_connector_record(
-                session,
-                connector=_connector(),
-                store_id=store.id,
-                raw_record=dict(raw_record),
-                matcher=_matcher(),
-            )
-            promoted = result.status == "promoted"
+            connector = _connector()
+            created = updated = rejected = 0
+            for extracted in extracted_records:
+                raw_record = dict(extracted.raw_payload)
+                raw_record["_connector_provenance"] = extracted.provenance.as_dict()
+                existing = session.scalar(
+                    select(Offer.id).where(
+                        Offer.store_id == store.id,
+                        Offer.external_product_id == extracted.external_product_id,
+                    ).limit(1)
+                )
+                result = persist_connector_record(
+                    session,
+                    connector=connector,
+                    store_id=store.id,
+                    raw_record=raw_record,
+                    matcher=_matcher(),
+                )
+                results.append(result)
+                promoted = result.status == "promoted"
+                if promoted and existing is None:
+                    created += 1
+                elif promoted:
+                    updated += 1
+                else:
+                    rejected += 1
             record_ingestion_progress(
-                session,
-                run_id=run_id,
-                products_discovered=1,
-                offers_created=1 if promoted and existing is None else 0,
-                offers_updated=1 if promoted and existing is not None else 0,
-                offers_rejected=0 if promoted else 1,
-                error=result.reason,
+                session, run_id=run_id, products_discovered=1,
+                offers_created=created, offers_updated=updated,
+                offers_rejected=rejected,
+                error=";".join(
+                    item.reason for item in results if item.reason
+                ) or None,
             )
+            all_promoted = created + updated == len(results)
             finish_ingestion_run(
-                session,
-                run_id=run_id,
-                status="completed" if promoted else "partial",
+                session, run_id=run_id,
+                status="completed" if all_promoted else "partial",
             )
+        first = results[0]
         return {
-            "status": result.status,
+            "status": first.status if len(results) == 1 else (
+                "completed" if all_promoted else "partial"
+            ),
             "run_id": str(run_id),
-            "ingestion_raw_id": str(result.ingestion_raw_id),
-            "offer_id": str(result.offer_id) if result.offer_id else None,
-            "product_variant_id": str(result.product_variant_id) if result.product_variant_id else None,
-            "reason": result.reason,
+            "ingestion_raw_id": str(first.ingestion_raw_id),
+            "offer_id": str(first.offer_id) if first.offer_id else None,
+            "product_variant_id": str(first.product_variant_id) if first.product_variant_id else None,
+            "reason": first.reason,
+            "offers_processed": len(results),
+            "results": [
+                {
+                    "ingestion_raw_id": str(result.ingestion_raw_id),
+                    "status": result.status,
+                    "offer_id": str(result.offer_id) if result.offer_id else None,
+                    "product_variant_id": str(result.product_variant_id) if result.product_variant_id else None,
+                    "reason": result.reason,
+                }
+                for result in results
+            ],
         }
     except Exception as exc:
         with _sessions()() as session, session.begin():
