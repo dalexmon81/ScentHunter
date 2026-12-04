@@ -5,6 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from app.connectors.base import ConnectorUnavailable
 from app.connectors.legacy_scrapers import (
     LegacyScraperConnector,
     build_legacy_connector,
@@ -98,6 +99,25 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(products), 1)  # duplicate product URLs across seed queries collapse
         self.assertEqual(products[0].external_product_id, "https://shop.example/product/123")
         self.assertEqual(products[0].product_url, products[0].external_product_id)
+
+    async def test_unverified_partial_discovery_is_not_recorded_as_success(self):
+        scraper = SimpleNamespace(
+            search_stream=lambda query: {
+                "status": "partial",
+                "verified": False,
+                "results": [],
+                "error": None,
+                "details": {"reason": "empty_search_not_authoritatively_verified"},
+            }
+        )
+        connector = LegacyScraperConnector("parfumzentrum", scraper)
+        with patch.dict(
+            os.environ,
+            {"SCENTHUNTER_DISCOVERY_QUERIES_PARFUMZENTRUM": "Dior Sauvage"},
+        ):
+            with self.assertRaisesRegex(ConnectorUnavailable, "not verified"):
+                await connector.discover_products()
+
 
     async def test_deloox_uses_one_deadline_for_all_seed_queries(self):
         calls = []
