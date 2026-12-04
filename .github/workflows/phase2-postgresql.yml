@@ -1,6 +1,8 @@
 name: Phase 2 PostgreSQL compatibility
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main, refactor/catalog-first-architecture, phase1-catalog-boundary-tests-2026-11-24]
     paths:
