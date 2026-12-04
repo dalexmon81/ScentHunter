@@ -30,6 +30,21 @@ class ExtractionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(result.provenance.retrieved_at)
         self.assertEqual(result.provenance.as_dict()["source_reference"], None)
 
+    async def test_provenance_captures_source_timestamp_and_canonical_product_url(self):
+        class SourcedConnector(FakeConnector):
+            async def fetch_product(self, external_product_id):
+                return {
+                    "external_product_id": external_product_id,
+                    "source_updated_at": "2026-12-04T10:00:00Z",
+                    "product_url": "https://shop.example/p/sku-3",
+                    "source": "retailer_jsonld",
+                }
+        result = await extract_product_record(SourcedConnector(), "SKU-3")
+        self.assertEqual(result.provenance.source_updated_at, "2026-12-04T10:00:00Z")
+        self.assertEqual(result.provenance.source_reference, "https://shop.example/p/sku-3")
+        self.assertEqual(result.raw_payload["source"], "retailer_jsonld")
+        self.assertNotIn("_connector_provenance", result.raw_payload)
+
     async def test_missing_product_remains_none(self):
         result = await extract_product_record(FakeConnector(), "missing")
         self.assertIsNone(result)
