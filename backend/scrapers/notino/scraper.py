@@ -646,17 +646,17 @@ def _candidate_from_evidence(
     }
 
 
-def _name_candidates_from_node(node: Any, query: str) -> List[str]:
+def _name_candidates_from_node(node: Any, query: str, evidence: Any = "") -> List[str]:
     candidates: List[str] = []
     text = _clean(node.get_text(" ", strip=True)) if node is not None else ""
     if text:
         cleaned = _clean_name(text)
-        if cleaned and _query_matches_name(cleaned, query):
+        if cleaned and _query_matches_name(cleaned, query, evidence=evidence):
             candidates.append(cleaned)
     if node is not None:
         for img in node.find_all("img", limit=8):
             alt = _clean_name(img.get("alt") or "")
-            if alt and _query_matches_name(alt, query):
+            if alt and _query_matches_name(alt, query, evidence=evidence):
                 candidates.append(alt)
     return candidates
 
@@ -686,14 +686,14 @@ def _html_candidates(html: str, query: str) -> List[Dict[str, Any]]:
         if not lookslikeproducturl(url):
             continue
         card = _focused_card_from_html_anchor(anchor)
-        names = _name_candidates_from_node(anchor, query)
+        names = _name_candidates_from_node(anchor, query, evidence=url)
         if not names:
             parent = anchor
             for _ in range(7):
                 parent = getattr(parent, "parent", None)
                 if parent is None:
                     break
-                for candidate_name in _name_candidates_from_node(parent, query):
+                for candidate_name in _name_candidates_from_node(parent, query, evidence=url):
                     names.append(candidate_name)
                 if names:
                     break
@@ -754,7 +754,7 @@ def _html_candidates(html: str, query: str) -> List[Dict[str, Any]]:
 
         local_matches = [
             name for name in dict.fromkeys(local_names)
-            if _query_matches_name(name, query)
+            if _query_matches_name(name, query, evidence=(url, around_no_urls))
         ]
 
         if local_matches:
@@ -768,7 +768,7 @@ def _html_candidates(html: str, query: str) -> List[Dict[str, Any]]:
                 url, name, around_no_urls, query, "embedded-url-context"
             )
         else:
-            if not slug or not _query_matches_name(slug, query):
+            if not slug or not _query_matches_name(slug, query, evidence=url):
                 continue
             candidate = _candidate_from_evidence(
                 url, slug, slug, query, "embedded-url-slug"
@@ -954,7 +954,7 @@ def _reader_candidates(text: str, query: str) -> List[Dict[str, Any]]:
     paired_urls = set()
     for label, url, label_raw in markdown_cards:
         paired_urls.add(url.rstrip("/"))
-        if not _query_matches_name(label, query):
+        if not _query_matches_name(label, query, evidence=(url, label_raw)):
             continue
         # Use only the atomic anchor label as evidence. It contains the product
         # title, size, price and stock text emitted by Notino/Jina, without
@@ -1020,7 +1020,7 @@ def _reader_candidates(text: str, query: str) -> List[Dict[str, Any]]:
 
         local_matches = [
             name for name in dict.fromkeys(local_names)
-            if _query_matches_name(name, query)
+            if _query_matches_name(name, query, evidence=(match.group(0), context_without_urls))
         ]
 
         if local_matches:
@@ -1036,7 +1036,7 @@ def _reader_candidates(text: str, query: str) -> List[Dict[str, Any]]:
         else:
             # Slug is only a discovery fallback. It cannot override a title
             # recovered from the local product context.
-            if not slug or not _query_matches_name(slug, query):
+            if not slug or not _query_matches_name(slug, query, evidence=url):
                 continue
             candidate = _candidate_from_evidence(
                 url, slug, slug, query, "reader-url-slug"
@@ -1174,7 +1174,7 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     structured_stock: Optional[bool] = None
     for record in records:
         rec_name, rec_brand, rec_url, rec_price, rec_size = _structured_record_to_evidence(record)
-        if rec_name and _query_matches_name(rec_name, query):
+        if rec_name and _query_matches_name(rec_name, query, evidence=rec_url or candidate["url"]):
             structured_name = rec_name
             structured_brand = rec_brand
             structured_price = rec_price or ""
@@ -1209,7 +1209,7 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     # A present H1 is the strongest identity signal and cannot be
     # overridden by a matching related-product JSON-LD item elsewhere on page.
     if primary_headings and not any(
-        _query_matches_name(title, query) and not _has_non_perfume_marker(title)
+        _query_matches_name(title, query, evidence=candidate["url"]) and not _has_non_perfume_marker(title)
         for title in primary_headings
     ):
         return None
@@ -1224,18 +1224,18 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     name_candidates: List[str] = []
     for tag in soup.find_all(["h1", "h2", "h3", "title", "strong"], limit=80):
         name = _clean_name(tag.get_text(" ", strip=True))
-        if name and _query_matches_name(name, query) and not _has_non_perfume_marker(name):
+        if name and _query_matches_name(name, query, evidence=candidate["url"]) and not _has_non_perfume_marker(name):
             name_candidates.append(name)
     for meta in soup.find_all("meta"):
         key = str(meta.get("property") or meta.get("name") or "").casefold()
         content = _clean_name(meta.get("content") or "")
-        if key in {"og:title", "twitter:title", "title"} and content and _query_matches_name(content, query):
+        if key in {"og:title", "twitter:title", "title"} and content and _query_matches_name(content, query, evidence=candidate["url"]):
             name_candidates.append(content)
 
     name = structured_name or (max(name_candidates, key=lambda item: _query_score(item, query)) if name_candidates else "")
     if not name:
         name = _clean_name(candidate.get("name") or "") or _clean_name(_slug_name(candidate["url"]))
-    if not name or not _query_matches_name(name, query) or _has_non_perfume_marker(name):
+    if not name or not _query_matches_name(name, query, evidence=candidate["url"]) or _has_non_perfume_marker(name):
         return None
 
     # If this page itself is an explicitly different size and no sibling page
@@ -1322,7 +1322,7 @@ _result = result
 def _card_result(candidate: Dict[str, Any], query: str) -> Optional[Dict[str, Any]]:
     name = _clean_name(candidate.get("name") or "")
     card = _clean(candidate.get("card_text") or "")
-    if not name or not _query_matches_name(name, query):
+    if not name or not _query_matches_name(name, query, evidence=(candidate.get("url"), card)):
         return None
     combined = f"{name} {card}".strip()
     if _requested_size_conflicts(combined, query):
@@ -1830,7 +1830,7 @@ def _search_apish(query: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
             brand = _clean(item.get("brand") or "")
             name = _clean(item.get("name") or "")
             annotation = _clean(item.get("annotation") or item.get("sub_name") or "")
-            if not name or not _query_matches_name(f"{brand} {name} {annotation}".strip(), query):
+            if not name or not _query_matches_name(f"{brand} {name} {annotation}".strip(), query, evidence=item.get("url")):
                 continue
             if _has_non_perfume_marker(f"{name} {annotation}"):
                 continue
@@ -1861,7 +1861,8 @@ def _search_apish(query: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
             brand = _clean(detail.get("brand") or item.get("brand") or "")
             annotation = _clean(detail.get("annotation") or item.get("annotation") or "")
             if not detail_name or not _query_matches_name(
-                f"{brand} {detail_name} {annotation}".strip(), query
+                f"{brand} {detail_name} {annotation}".strip(), query,
+                evidence=detail.get("url") or item.get("url"),
             ):
                 continue
             if _has_non_perfume_marker(f"{detail_name} {annotation}"):
