@@ -1214,7 +1214,7 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     ):
         return None
     if not primary_headings and authoritative_titles and not any(
-        _query_matches_name(title, query) and not _has_non_perfume_marker(title)
+        _query_matches_name(title, query, evidence=candidate["url"]) and not _has_non_perfume_marker(title)
         for title in authoritative_titles
     ):
         return None
@@ -1499,7 +1499,7 @@ def _discover(
                 if not lookslikeproducturl(url):
                     continue
                 slug = _clean_name(_slug_name(url))
-                if not slug or not _query_matches_name(slug, raw_query):
+                if not slug or not _query_matches_name(slug, raw_query, evidence=url):
                     continue
                 candidate = _candidate_from_evidence(url, slug, "", raw_query, "sitemap")
                 if candidate:
