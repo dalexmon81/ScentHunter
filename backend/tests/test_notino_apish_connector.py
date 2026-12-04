@@ -51,13 +51,15 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
         connector = NotinoApiShConnector(
             api_key="test-key", discovery_query="parfum", session=session
         )
-        rows = await connector.discover_products(cursor="2", limit=24)
-        self.assertEqual(len(rows), 25)
-        self.assertEqual(rows[0].external_product_id, "16000000")
-        self.assertEqual(rows[-1].external_product_id, "16000024")
+        rows = await connector.discover_page(cursor="2", limit=24)
+        self.assertEqual(len(rows.items), 25)
+        self.assertEqual(rows.items[0].external_product_id, "16000000")
+        self.assertEqual(rows.items[-1].external_product_id, "16000024")
         self.assertEqual(rows.next_cursor, "3")
+        self.assertTrue(rows.has_more)
         self.assertEqual(session.calls[0][1]["page"], 2)
         self.assertEqual(session.calls[0][1]["country"], "fr")
+        self.assertEqual(session.calls[0][1]["fresh"], 1)
         self.assertNotIn("images", rows[0].raw_payload["search_item"])
         self.assertNotIn("thumbnail_url", rows[0].raw_payload["search_item"])
         self.assertNotIn("product_images", rows[0].raw_payload["search_item"])
@@ -79,10 +81,10 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
         connector = NotinoApiShConnector(
             api_key="test-key", discovery_query="parfum", session=session
         )
-        rows = await connector.discover_products(limit=24)
-        self.assertEqual(len(rows), 1)
+        rows = await connector.discover_page(limit=24)
+        self.assertEqual(len(rows.items), 1)
         self.assertEqual(
-            rows[0].product_url,
+            rows.items[0].product_url,
             "https://www.notino.fr/dior/sauvage/p-12345/",
         )
 
@@ -92,16 +94,17 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
             api_key="test-key", discovery_query="parfum", session=session
         )
         with self.assertRaises(ConnectorUnavailable):
-            await connector.discover_products(cursor="2", limit=24)
+            await connector.discover_page(cursor="2", limit=24)
 
     async def test_discovery_page_without_provider_next_page_is_terminal(self):
         session = FakeSession([{"items": []}])
         connector = NotinoApiShConnector(
             api_key="test-key", discovery_query="parfum", session=session
         )
-        page = await connector.discover_products(limit=24)
-        self.assertEqual(len(page), 0)
+        page = await connector.discover_page(limit=24)
+        self.assertEqual(len(page.items), 0)
         self.assertIsNone(page.next_cursor)
+        self.assertFalse(page.has_more)
 
     async def test_fetch_product_maps_variant_price_gtin_and_stock(self):
         session = FakeSession([{
@@ -152,11 +155,11 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
             "https://www.notino.fr/dior/sauvage/p-12345/",
         )
 
-    def test_missing_credentials_or_query_fails_closed(self):
+    def test_missing_credentials_fail_closed_and_query_has_safe_default(self):
         with self.assertRaises(ValueError):
             NotinoApiShConnector(api_key="", discovery_query="parfum")
-        with self.assertRaises(ValueError):
-            NotinoApiShConnector(api_key="test-key", discovery_query="")
+        connector = NotinoApiShConnector(api_key="test-key", discovery_query="")
+        self.assertEqual(connector.discovery_query, "parfum")
 
     def test_unsupported_market_rejected(self):
         for country in ("lu", "at", "ch", "uk"):
