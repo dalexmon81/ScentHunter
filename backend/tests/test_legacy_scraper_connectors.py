@@ -391,7 +391,13 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
         parent = {
             "store": "Sabina",
             "source": {"url": product_url, "name": "Example Eau de Parfum"},
-            "identity": {"store_product_id": {"value": "123", "source": "product_url"}},
+            "identity": {
+                "store_product_id": {"value": "123", "source": "product_url"},
+                "sku": {"value": "PARENT-SKU", "source": "product_page"},
+                "gtin": {"value": "PARENT-GTIN", "source": "product_page"},
+            },
+            "sku": "PARENT-SKU",
+            "gtin": "PARENT-GTIN",
             "attributes": {
                 "size_ml": {"value": 100, "source": "page_title"},
                 "concentration": {"value": "Eau de Parfum", "source": "page_title"},
@@ -432,6 +438,8 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["size_ml"], 50)
         self.assertEqual(first["price"], "49.9")
         self.assertEqual(first["sku"], "SAB-50")
+        self.assertIsNone(first["gtin"])
+        self.assertNotIn("gtin", first["raw_payload"]["identity"])
         self.assertEqual(first["availability"], "in_stock")
         self.assertEqual(second["size_ml"], 100)
         self.assertEqual(second["price"], "79.9")
@@ -460,6 +468,24 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         with self.assertRaisesRegex(ValueError, "distinct retailer variant URLs"):
+            await connector.fetch_offers(product_url)
+
+    async def test_sabina_variants_reject_external_retailer_urls(self):
+        product_url = "https://www.sabina.com/en/perfume/123-example"
+        parent = {
+            "url": product_url,
+            "variants": [{
+                "size_ml": 50, "price_num": 49.90,
+                "url": "https://attacker.example/products/50ml",
+            }],
+        }
+        connector = LegacyScraperConnector(
+            "sabina",
+            SimpleNamespace(
+                extract_product_page=lambda session, url, query, authoritative_search: dict(parent)
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "HTTPS Sabina retailer host"):
             await connector.fetch_offers(product_url)
 
     async def test_bplatz_fetch_rejects_non_retailer_hosts_and_http(self):
