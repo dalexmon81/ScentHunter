@@ -153,34 +153,52 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     connector = _connector_for(store.slug)
     try:
-        extracted = asyncio.run(extract_product_record(connector, external_id))
-        record = dict(extracted.raw_payload) if extracted is not None else None
-        if record is not None:
-            record["_connector_provenance"] = extracted.provenance.as_dict()
-        if not isinstance(record, Mapping):
+        extracted_records = asyncio.run(extract_offer_records(connector, external_id))
+        if not extracted_records:
             raise LookupError(f"{store.slug}_product_not_found")
+        results = []
         with notino_runtime._sessions()() as session, session.begin():
             record_connector_success(session, store_id=store_id)
-            result = _persist_record_for_store(
-                session, store=store, connector=connector,
-                raw_record=dict(record), matcher=notino_runtime._matcher(),
-            )
+            matcher = notino_runtime._matcher()
+            for extracted in extracted_records:
+                record = dict(extracted.raw_payload)
+                record["_connector_provenance"] = extracted.provenance.as_dict()
+                results.append(_persist_record_for_store(
+                    session, store=store, connector=connector,
+                    raw_record=record, matcher=matcher,
+                ))
+            promoted = sum(result.status == "promoted" for result in results)
+            rejected = sum(result.status == "rejected" for result in results)
             record_ingestion_progress(
                 session, run_id=run_id, products_discovered=1,
-                offers_created=1 if result.status == "promoted" else 0,
-                offers_rejected=1 if result.status == "rejected" else 0,
+                offers_created=promoted, offers_rejected=rejected,
             )
+            all_promoted = promoted == len(results)
             finish_ingestion_run(
                 session, run_id=run_id,
-                status="completed" if result.status == "promoted" else "partial",
+                status="completed" if all_promoted else "partial",
             )
+        first = results[0]
         return {
-            "status": result.status,
+            "status": first.status if len(results) == 1 else (
+                "completed" if all_promoted else "partial"
+            ),
             "store": store.slug,
             "run_id": str(run_id),
-            "offer_id": str(result.offer_id) if result.offer_id else None,
-            "product_variant_id": str(result.product_variant_id) if result.product_variant_id else None,
-            "reason": result.reason,
+            "offer_id": str(first.offer_id) if first.offer_id else None,
+            "product_variant_id": str(first.product_variant_id) if first.product_variant_id else None,
+            "reason": first.reason,
+            "offers_processed": len(results),
+            "results": [
+                {
+                    "external_product_id": item.raw_payload.get("external_product_id"),
+                    "status": result.status,
+                    "offer_id": str(result.offer_id) if result.offer_id else None,
+                    "product_variant_id": str(result.product_variant_id) if result.product_variant_id else None,
+                    "reason": result.reason,
+                }
+                for item, result in zip(extracted_records, results)
+            ],
         }
     except Exception as exc:
         with notino_runtime._sessions()() as session, session.begin():
