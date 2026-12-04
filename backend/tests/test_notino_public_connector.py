@@ -10,6 +10,18 @@ from app.connectors.registry import PersistenceStrategy, build_store_connector, 
 from scrapers.notino import scraper
 
 
+def test_supported_fragrance_concentration_classes_are_distinguished():
+    cases = {
+        "Dior Sauvage Eau de Parfum": "Eau de Parfum",
+        "Dior Sauvage Eau de Toilette": "Eau de Toilette",
+        "4711 Original Eau de Cologne": "Eau de Cologne",
+        "Dior Homme Parfum": "Parfum",
+        "Maison Francis Kurkdjian Baccarat Rouge 540 Extrait de Parfum": "Extrait",
+    }
+    for source, expected in cases.items():
+        assert scraper._extract_concentration(source) == expected
+
+
 def test_notino_registry_uses_direct_connector_and_shared_persistence():
     registration = resolve_connector_registration("notino-fr")
     assert registration.persistence_strategy is PersistenceStrategy.SHARED
