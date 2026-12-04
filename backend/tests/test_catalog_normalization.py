@@ -123,6 +123,9 @@ class NormalizationTests(unittest.TestCase):
         self.assertIsNone(identity.size_ml)
         self.assertTrue(identity.is_multi_pack)
         self.assertIn("multi_pack", identity.canonical_key)
+        self.assertTrue(extract_format_flags("Dior Sauvage gift set of 2")["is_multi_pack"])
+        self.assertTrue(extract_format_flags("Dior Sauvage 2 pack")["is_multi_pack"])
+        self.assertIsNone(extract_size_from_text("Dior Sauvage pack of 2 50 ml"))
 
     def test_canonical_key_is_versioned_and_unknowns_remain_explicit(self):
         identity = build_identity(
