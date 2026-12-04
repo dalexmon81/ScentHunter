@@ -173,7 +173,13 @@ class NotinoPublicStorefrontConnector(StoreConnector):
         if not safe_url or safe_url.rstrip("/") != url.rstrip("/"):
             raise ValueError("Notino external_product_id must be a safe HTTPS Notino.fr product URL")
         parsed = urlparse(safe_url)
-        if parsed.scheme != "https" or parsed.hostname not in {"www.notino.fr", "notino.fr"}:
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname not in {"www.notino.fr", "notino.fr"}
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.port not in (None, 443)
+        ):
             raise ValueError("Notino external_product_id must be an HTTPS Notino.fr product URL")
         query = str(candidate.get("query") or candidate.get("name") or scraper._slug_name(url)).strip()
         if not query:
