@@ -648,6 +648,7 @@ def test_successful_bplatz_refresh_url_wires_into_phase2_after_legacy_hydration(
             "size_ml": record["size_ml"],
             "price_num": record["price"],
             "currency": record["currency"],
+            "currency_explicit": True,
             "url": record["product_url"],
             "availability": record["availability"],
             "sku": record["sku"],
