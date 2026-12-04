@@ -25,6 +25,10 @@ class FakeNotinoConnector:
             ),
         )
 
+    async def discover_page(self, *, cursor=None, limit=100):
+        items = await self.discover_products(cursor=cursor, limit=limit)
+        return DiscoveryPage(items=items)
+
     async def fetch_product(self, external_product_id):
         if external_product_id != "CJ-123":
             return None
