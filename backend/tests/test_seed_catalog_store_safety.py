@@ -193,6 +193,17 @@ class CanonicalGtinImportTests(unittest.TestCase):
             extract_variant_gtin({"gtin": "3348901368247", "gtins": ["3348901368247"]}),
             "3348901368247",
         )
+        for field in ("ean", "barcode", "barcode_number"):
+            self.assertEqual(extract_variant_gtin({field: "3348901368247"}), "3348901368247")
+        self.assertEqual(
+            extract_variant_gtin({
+                "gtin": "3348901368247", "ean": "3348901368247",
+                "barcode": "3348901368247", "barcode_number": "3348901368247",
+            }),
+            "3348901368247",
+        )
+        # Retailer SKU-like identifiers are not interpreted as GTINs.
+        self.assertIsNone(extract_variant_gtin({"external_product_id": "3348901368247"}))
 
     def test_extract_variant_gtin_rejects_invalid_and_ambiguous_codes(self):
         from scripts.seed_catalog import extract_variant_gtin
@@ -201,8 +212,10 @@ class CanonicalGtinImportTests(unittest.TestCase):
             extract_variant_gtin({"gtins": ["3348901368248"]})
         with self.assertRaisesRegex(ValueError, "multiple GTINs"):
             extract_variant_gtin({"gtins": ["3348901368247", "3348901368254"]})
+        with self.assertRaisesRegex(ValueError, "multiple GTINs"):
+            extract_variant_gtin({"ean": "3348901368247", "barcode": "3348901368254"})
 
-    def test_catalog_contains_verified_dior_sauvage_edp_100ml_variant(self):
+    def test_catalog_contains_dior_sauvage_edp_100ml_gtin_candidate(self):
         from scripts.seed_catalog import validate_catalog
 
         raw = json.loads(CATALOG.read_text(encoding="utf-8"))
