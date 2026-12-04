@@ -244,9 +244,21 @@ def _query_matches_name(name: str, query: str, evidence: Any = "") -> bool:
             evidence if isinstance(evidence, (list, tuple, set))
             else (evidence,)
         )
-        candidate_concentrations = _concentration_classes(name)
+        # A Notino product destination URL is the authoritative identity for
+        # the requested variant. Reader pages often contain recommendations
+        # for other concentrations; those page-wide labels must never override
+        # (or conflict with) the concentration encoded in the destination URL.
+        destination_url_concentrations = set()
         for evidence_value in evidence_values:
-            candidate_concentrations.update(_concentration_classes(evidence_value))
+            candidate_url = _clean(evidence_value)
+            if re.search(r"https?://", candidate_url, re.I) and PRODUCT_RE.search(urlparse(candidate_url).path or ""):
+                destination_url_concentrations.update(_concentration_classes(candidate_url))
+        candidate_concentrations = _concentration_classes(name)
+        if destination_url_concentrations:
+            candidate_concentrations = destination_url_concentrations
+        else:
+            for evidence_value in evidence_values:
+                candidate_concentrations.update(_concentration_classes(evidence_value))
         # An explicit concentration in the query must be evidenced by the
         # destination product itself. Missing or conflicting evidence fails closed.
         if len(requested_concentrations) != 1 or candidate_concentrations != requested_concentrations:
@@ -1871,9 +1883,10 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
     if _requested_size_conflicts(f"{name} {size_ml:g} ml", query):
         return None
 
-    concentration = (
-        _extract_concentration(item.get("concentration") or item.get("annotation") or name)
-        or _extract_concentration(raw_url)
+    # The product destination URL identifies the selected Notino variant.
+    # Ignore unrelated concentration labels elsewhere on a reader page.
+    concentration = _destination_concentration(
+        safe_url, item.get("concentration"), item.get("annotation"), name
     )
     return {
         **item,
