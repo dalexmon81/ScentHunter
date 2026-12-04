@@ -75,8 +75,8 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
     if limit < 1 or limit > 1000:
         raise ValueError("limit must be between 1 and 1000")
     cursor = payload.get("cursor")
-    if cursor is not None and not str(cursor).isdigit():
-        raise ValueError("cursor must be a non-negative integer")
+    if cursor is not None and not isinstance(cursor, str):
+        raise ValueError("cursor must be a string token")
 
     with _sessions()() as session, session.begin():
         _active_notino_store(session, store_id)
