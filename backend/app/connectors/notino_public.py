@@ -135,7 +135,7 @@ class NotinoPublicStorefrontConnector(StoreConnector):
         """Build one bounded search snapshot and reuse it across pagination pages."""
         with self._snapshot_lock:
             now = time.monotonic()
-            if self._snapshot and now - self._snapshot_at < self._snapshot_ttl_seconds:
+            if self._snapshot_at and now - self._snapshot_at < self._snapshot_ttl_seconds:
                 return self._snapshot
 
             candidates: dict[str, dict[str, Any]] = {}
