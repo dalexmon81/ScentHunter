@@ -89,8 +89,6 @@ def _gtin_metadata_conflicts(session: Session, variant: ProductVariant, record: 
         market=record.get("market") or record.get("country"),
     )
     conflicts: list[str] = []
-    if identity.is_multi_pack is True:
-        conflicts.append("multi_pack_requires_distinct_variant")
     if identity.brand and identity.brand != normalize_brand(brand.name):
         if _brand_ids_for_alias(session, str(brand_value)) != {brand.id}:
             conflicts.append("brand")
@@ -99,7 +97,7 @@ def _gtin_metadata_conflicts(session: Session, variant: ProductVariant, record: 
             session, brand_ids={brand.id}, fragrance_value=str(fragrance_value or ""),
         ) != {fragrance.id}:
             conflicts.append("fragrance")
-    canonical_concentration = extract_concentration(variant.concentration)
+    canonical_concentration = extract_concentration(variant.concentration, market=record.get("market") or record.get("country"))
     if identity.concentration and identity.concentration != canonical_concentration:
         conflicts.append("concentration")
     if identity.size_ml is not None and identity.size_ml != variant.size_ml:
@@ -292,7 +290,7 @@ def resolve_canonical_variant(
     # Derive it from that explicit source text before declaring the identity
     # incomplete; this keeps the deterministic database match strict.
     concentration = record.get("concentration") or (
-        extract_concentration(str(title)) if title else None
+        extract_concentration(str(title), market=record.get("market") or record.get("country")) if title else None
     )
     size_ml = record.get("size_ml")
     if not all((brand_value, fragrance_value, concentration, size_ml, title)):
