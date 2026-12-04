@@ -166,7 +166,8 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(run.offers_created, 1)
             self.assertEqual(run.offers_updated, 0)
             self.assertEqual(run.offers_rejected, 1)
-            self.assertEqual(len(run.errors), 3)
+            self.assertEqual(len(run.errors), 1)
+            self.assertIn("pending_reason;matched_reason;rejected_reason", run.errors[0])
 
     def test_unknown_store_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "active notino-fr"):

@@ -181,7 +181,8 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(run.offers_created, 1)
             self.assertEqual(run.offers_updated, 0)
             self.assertEqual(run.offers_rejected, 1)
-            self.assertEqual(len(run.errors), 3)
+            self.assertEqual(len(run.errors), 1)
+            self.assertIn("pending_reason;matched_reason;rejected_reason", run.errors[0])
 
     def test_bplatz_registration_uses_dedicated_persistence_and_never_shared_fallback(self):
         from types import SimpleNamespace
