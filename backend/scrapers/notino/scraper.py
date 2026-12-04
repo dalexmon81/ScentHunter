@@ -1792,10 +1792,10 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
 
 
 def _search_public(query: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Run a bounded, read-only search against Notino.fr when the feed has no match.
+    """Run a bounded, read-only search against the Notino.fr public storefront.
 
-    The normal search worker is already isolated in a subprocess. Tight request
-    limits here keep this fallback from occupying a search lane indefinitely.
+    Tight request limits keep discovery bounded. This function does not use
+    affiliate feeds, third-party APIs, proxies, or alternate reader services.
     """
     global TIMEOUT, READER_TIMEOUT, RETRY_COUNT
 
