@@ -258,14 +258,22 @@ class LegacyScraperConnector(StoreConnector):
         parsed = urlparse(url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValueError("external_product_id must be an absolute product URL")
+        allowed_hosts = {
+            "deloox": {"deloox.be", "www.deloox.be"},
+            "sabina": {"sabina.com", "www.sabina.com"},
+            "easycosmetic": {"easycosmetic.de", "www.easycosmetic.de"},
+            "parfumzentrum": {"parfum-zentrum.de", "www.parfum-zentrum.de"},
+        }
+        host = (parsed.hostname or "").lower().rstrip(".")
         if self.store_key == "bplatz":
-            host = (parsed.hostname or "").lower()
-            if (
-                parsed.scheme != "https"
-                or not (host == "bplatz.de" or host.endswith(".bplatz.de"))
-            ):
+            if parsed.scheme != "https" or not (host == "bplatz.de" or host.endswith(".bplatz.de")):
                 raise ValueError(
                     "bplatz external_product_id must use the canonical HTTPS retailer host"
+                )
+        elif self.store_key in allowed_hosts:
+            if parsed.scheme != "https" or host not in allowed_hosts[self.store_key]:
+                raise ValueError(
+                    f"{self.store_key} external_product_id must use the canonical HTTPS retailer host"
                 )
 
         session = requests.Session()
@@ -356,15 +364,28 @@ class LegacyScraperConnector(StoreConnector):
             raise
         if isinstance(record, Mapping):
             returned_url = self._product_url(record) or url
+            returned = urlparse(returned_url)
+            returned_host = (returned.hostname or "").lower().rstrip(".")
             if self.store_key == "bplatz":
-                returned = urlparse(returned_url)
-                host = (returned.hostname or "").lower()
                 if (
                     returned.scheme != "https"
-                    or not (host == "bplatz.de" or host.endswith(".bplatz.de"))
+                    or not (returned_host == "bplatz.de" or returned_host.endswith(".bplatz.de"))
                 ):
                     raise ValueError(
                         "bplatz product response must remain on the canonical HTTPS retailer host"
+                    )
+            elif self.store_key in {
+                "deloox", "sabina", "easycosmetic", "parfumzentrum"
+            }:
+                allowed = {
+                    "deloox": {"deloox.be", "www.deloox.be"},
+                    "sabina": {"sabina.com", "www.sabina.com"},
+                    "easycosmetic": {"easycosmetic.de", "www.easycosmetic.de"},
+                    "parfumzentrum": {"parfum-zentrum.de", "www.parfum-zentrum.de"},
+                }[self.store_key]
+                if returned.scheme != "https" or returned_host not in allowed:
+                    raise ValueError(
+                        f"{self.store_key} product response must remain on the canonical HTTPS retailer host"
                     )
             enriched = dict(record)
             enriched.setdefault("external_product_id", url)
