@@ -57,7 +57,8 @@ def extensions(conn: psycopg.Connection) -> list[tuple[str, str]]:
 
 
 def main() -> int:
-    source_url = os.environ["RESTORE_EXPORT_DATABASE_URL"]
+    # Normalize copy/pasted GitHub secrets that may include trailing newlines.
+    source_url = os.environ["RESTORE_EXPORT_DATABASE_URL"].strip()
     target_url = os.environ["RESTORE_TARGET_DATABASE_URL"]
     parsed = urlsplit(source_url)
     if parsed.scheme not in ("postgres", "postgresql"):
