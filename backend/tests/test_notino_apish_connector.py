@@ -62,12 +62,12 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.calls[0][1]["page"], 2)
         self.assertEqual(session.calls[0][1]["country"], "fr")
         self.assertEqual(session.calls[0][1]["fresh"], 1)
-        self.assertNotIn("images", rows[0].raw_payload["search_item"])
-        self.assertNotIn("thumbnail_url", rows[0].raw_payload["search_item"])
-        self.assertNotIn("product_images", rows[0].raw_payload["search_item"])
-        self.assertNotIn("description", rows[0].raw_payload["search_item"])
-        self.assertNotIn("images", rows[0].raw_payload["variant_hint"])
-        self.assertNotIn("mainImage", rows[0].raw_payload["variant_hint"])
+        self.assertNotIn("images", rows.items[0].raw_payload["search_item"])
+        self.assertNotIn("thumbnail_url", rows.items[0].raw_payload["search_item"])
+        self.assertNotIn("product_images", rows.items[0].raw_payload["search_item"])
+        self.assertNotIn("description", rows.items[0].raw_payload["search_item"])
+        self.assertNotIn("images", rows.items[0].raw_payload["variant_hint"])
+        self.assertNotIn("mainImage", rows.items[0].raw_payload["variant_hint"])
 
     async def test_discovery_uses_variant_url_when_parent_url_is_unusable(self):
         session = FakeSession([{
