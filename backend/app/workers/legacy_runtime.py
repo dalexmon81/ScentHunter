@@ -14,7 +14,7 @@ from sqlalchemy import or_, select
 
 from app.connectors.base import ConnectorUnavailable, DiscoveryPage
 from app.discovery.dispatch import dispatch_discovered_products
-from app.extraction.product import extract_product_record, extract_price_stock_observation
+from app.extraction.product import extract_offer_records, extract_price_stock_observation
 from app.connectors.registry import (
     PersistenceStrategy,
     build_store_connector,
