@@ -202,12 +202,12 @@ def _concentration_classes(value: Any) -> set[str]:
     low = _norm(value)
     classes: set[str] = set()
     patterns = (
-        (r"\\bextrait(?: de parfum)?\\b|\\bparfum extrait\\b", "extrait"),
-        (r"\\bparfum intense\\b", "parfum_intense"),
-        (r"\\beau de parfum\\b|\\bedp\\b", "edp"),
-        (r"\\beau de toilette\\b|\\bedt\\b", "edt"),
-        (r"\\beau de cologne\\b|\\bedc\\b", "edc"),
-        (r"\\beau fraiche\\b", "eau_fraiche"),
+        (r"\bextrait(?: de parfum)?\b|\bparfum extrait\b", "extrait"),
+        (r"\bparfum intense\b", "parfum_intense"),
+        (r"\beau de parfum\b|\bedp\b", "edp"),
+        (r"\beau de toilette\b|\bedt\b", "edt"),
+        (r"\beau de cologne\b|\bedc\b", "edc"),
+        (r"\beau fraiche\b", "eau_fraiche"),
     )
     residual = low
     for pattern, label in patterns:
@@ -216,7 +216,7 @@ def _concentration_classes(value: Any) -> set[str]:
         residual = re.sub(pattern, " ", residual)
     # A trailing generic "Parfum" is a distinct concentration. Do not treat
     # names such as "Parfum d'Empire" as a concentration marker.
-    if re.search(r"\\bparfum(?:\\s+\\d+(?:[.,]\\d+)?\\s*(?:ml|cl|l|oz))?$", residual.strip()):
+    if re.search(r"\bparfum(?:\s+\\d+(?:[.,]\\d+)?\s*(?:ml|cl|l|oz))?$", residual.strip()):
         classes.add("parfum")
     return classes
 
