@@ -154,5 +154,38 @@ class NormalizationTests(unittest.TestCase):
             normalize_gtin("00000000000123"),
         )
 
+
+    def test_concentration_and_volume_matrix_for_all_six_markets(self):
+        market_cases = {
+            "LU": ("Eau de Parfum", "edp"),
+            "BE": ("Eau de Toilette", "edt"),
+            "FR": ("Eau de Cologne", "edc"),
+            "DE": ("Parfum Extrakt", "extrait"),
+            "IT": ("Acqua di profumo", "edp"),
+            "NL": ("Parfum Extract", "extrait"),
+        }
+        for market, (source, expected) in market_cases.items():
+            with self.subTest(market=market, source=source):
+                self.assertEqual(extract_concentration(source, market=market), expected)
+
+        for source, expected in (
+            ("100 ml", 100), ("10 cl", 100), ("0.1 L", 100),
+            ("100 millilitres", 100), ("100 milliliters", 100),
+        ):
+            with self.subTest(volume=source):
+                self.assertEqual(extract_size_from_text(source), expected)
+        for source in ("3.4 fl oz", "3,4 fl oz", "3.4 oz"):
+            with self.subTest(volume=source):
+                self.assertIsNone(extract_size_from_text(source))
+
+    def test_original_source_title_is_not_replaced_by_normalized_identity(self):
+        source_title = "L’Eau d’Issey Eau de Toilette 100 ml — Édition"
+        identity = build_identity(
+            brand="Issey Miyake", fragrance_name=source_title,
+            title=source_title, market="FR",
+        )
+        self.assertEqual(identity.fragrance, "l eau d issey edition")
+        self.assertNotEqual(identity.fragrance, source_title)
+
 if __name__ == "__main__":
     unittest.main()
