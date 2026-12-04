@@ -561,3 +561,31 @@ def test_public_offer_rejects_explicit_size_conflict():
     assert scraper._normalise_public_offer(
         offer, "Dior Sauvage Eau de Parfum 50 ml"
     ) is None
+
+
+def test_reader_product_does_not_infer_size_from_multiple_variant_options(monkeypatch):
+    product = {
+        "@type": "Product",
+        "name": "Sauvage pour homme",
+        "brand": {"name": "Dior"},
+        "offers": {"price": "89.90", "priceCurrency": "EUR"},
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        "<h1>Sauvage pour homme</h1><div>50 ml 100 ml</div>"
+    )
+
+    class Response:
+        text = html
+
+    monkeypatch.setattr(scraper, "_request", lambda *args, **kwargs: Response())
+    url = "https://www.notino.fr/dior/sauvage-eau-de-parfum-pour-homme/p-15676582/"
+    candidate = {"url": url, "name": "Dior Sauvage", "source": "known-product-url"}
+    row = scraper._reader_product(
+        object(), candidate, "Dior Sauvage Eau de Parfum", _allow_variants=False
+    )
+    assert row is not None
+    assert row["size_ml"] is None
+    assert scraper._normalise_public_offer(
+        row, "Dior Sauvage Eau de Parfum"
+    ) is None
