@@ -47,6 +47,56 @@ def test_direct_fetch_rejects_credentialed_and_nonstandard_port_urls():
             connector._fetch_sync(url, {"query": "Dior Sauvage"})
 
 
+def test_discovery_pages_reuse_one_bounded_snapshot(monkeypatch):
+    connector = NotinoPublicStorefrontConnector()
+    monkeypatch.setattr(connector, "_queries", lambda: ("Dior parfum", "Chanel parfum"))
+    calls = []
+
+    def discover(query):
+        calls.append(query)
+        brand = query.split()[0]
+        rows = [
+            {
+                "url": f"https://www.notino.fr/{brand.lower()}/product-{index}/",
+                "name": f"{brand} Product {index}",
+                "brand": brand,
+            }
+            for index in range(3)
+        ]
+        return rows, {
+            "strategy": "direct-html+jsonld-only",
+            "direct": [{"status": 200}],
+            "reader": [],
+            "sitemap_used": False,
+        }
+
+    monkeypatch.setattr(connector, "_discover_query", discover)
+    first = asyncio.run(connector.discover_page(limit=2))
+    second = asyncio.run(connector.discover_page(cursor="2", limit=2))
+
+    assert len(first.items) == 2
+    assert len(second.items) == 2
+    assert first.items[0].external_product_id != second.items[0].external_product_id
+    assert calls == ["Dior parfum", "Chanel parfum"]
+
+
+def test_discovery_fails_closed_when_every_search_query_is_unavailable(monkeypatch):
+    connector = NotinoPublicStorefrontConnector()
+    monkeypatch.setattr(connector, "_queries", lambda: ("Dior parfum",))
+    monkeypatch.setattr(
+        connector,
+        "_discover_query",
+        lambda _query: ([], {
+            "strategy": "direct-html+jsonld-only",
+            "direct": [{"status": 403}],
+            "reader": [],
+            "sitemap_used": False,
+        }),
+    )
+    with __import__("pytest").raises(ConnectorUnavailable, match="no search query returned HTTP 200"):
+        asyncio.run(connector.discover_products())
+
+
 def test_direct_fetch_uses_product_page_parser_and_preserves_identity_fields(monkeypatch):
     connector = NotinoPublicStorefrontConnector()
     url = "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/"
