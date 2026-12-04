@@ -226,9 +226,13 @@ def _concentration_classes(value: Any) -> set[str]:
 def _query_matches_name(name: str, query: str, evidence: Any = "") -> bool:
     requested_concentrations = _concentration_classes(query)
     if requested_concentrations:
-        candidate_concentrations = _concentration_classes(
-            " ".join(filter(None, [str(name or ""), str(evidence or "")]))
+        evidence_values = (
+            evidence if isinstance(evidence, (list, tuple, set))
+            else (evidence,)
         )
+        candidate_concentrations = _concentration_classes(name)
+        for evidence_value in evidence_values:
+            candidate_concentrations.update(_concentration_classes(evidence_value))
         # An explicit concentration in the query must be evidenced by the
         # destination product itself. Missing or conflicting evidence fails closed.
         if len(requested_concentrations) != 1 or candidate_concentrations != requested_concentrations:
@@ -610,7 +614,7 @@ def _candidate_from_evidence(
         return None
     if not name:
         return None
-    if not _query_matches_name(name, query, evidence=f"{url} {card}"):
+    if not _query_matches_name(name, query, evidence=(url, card)):
         return None
     if _has_non_perfume_marker(name) or _has_non_perfume_marker(url):
         return None
@@ -1723,10 +1727,10 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
     brand = _clean(item.get("brand") or "")
     if not name or not _query_matches_name(
         f"{brand} {name}".strip(), query,
-        evidence=" ".join(filter(None, [
+        evidence=(
             raw_url, str(item.get("concentration") or ""),
             str(item.get("annotation") or ""),
-        ])),
+        ),
     ):
         return None
 
