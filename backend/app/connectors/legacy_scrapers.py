@@ -160,8 +160,15 @@ class LegacyScraperConnector(StoreConnector):
                         raise ConnectorUnavailable(f"{self.store_key} returned an invalid search report")
                     status = str(report.get("status") or "").lower()
                     details = report.get("details") if isinstance(report.get("details"), Mapping) else {}
-                    if status in {"timeout", "unavailable", "blocked", "error"} or details.get("technical_failure"):
-                        unavailable = ConnectorUnavailable(f"{self.store_key} discovery failed: {report.get('error') or status}")
+                    if (
+                        status in {"timeout", "unavailable", "blocked", "error"}
+                        or details.get("technical_failure")
+                        or (status == "partial" and report.get("verified") is not True)
+                    ):
+                        unavailable = ConnectorUnavailable(
+                            f"{self.store_key} discovery failed or was not verified: "
+                            f"{report.get('error') or status}"
+                        )
                         if self.store_key in {"parfumcity", "perfumemarket"}:
                             failures = list(details.get("discovery_errors") or []) + list(details.get("fetch_errors") or [])
                             retry_after = details.get("retry_after_seconds")
