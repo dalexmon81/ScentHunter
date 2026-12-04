@@ -194,7 +194,11 @@ def persist_connector_record(
 
     record_gtin_observation(
         session, product_variant_id=resolved.product_variant_id,
-        value=parsed.get("gtin") or parsed.get("ean"),
+        value=(
+            normalized.gtin_raw
+            if normalized.gtin_validation_reason == "valid_gs1_gtin"
+            else None
+        ),
         source=connector.store_key,
         market=source_store.country if source_store is not None else None,
         retailer_product_id=external_id,
