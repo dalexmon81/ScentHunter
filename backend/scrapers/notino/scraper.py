@@ -382,8 +382,9 @@ def displayname(name: str, url: str = "") -> str:
 
 
 def _extract_concentration(text: Any) -> str:
+    """Extract one explicit fragrance concentration from a title, annotation or URL slug."""
     low = _norm(text)
-    if "extrait de parfum" in low or "parfum extrait" in low:
+    if "extrait de parfum" in low or "parfum extrait" in low or re.search(r"\bextrait\b", low):
         return "Extrait"
     if "parfum intense" in low:
         return "Parfum Intense"
@@ -393,7 +394,11 @@ def _extract_concentration(text: Any) -> str:
         return "Eau de Toilette"
     if "eau de cologne" in low or re.search(r"\bedc\b", low):
         return "Eau de Cologne"
-    if re.search(r"\bparfum\b", low):
+    if "eau fraiche" in low:
+        return "Eau Fraiche"
+    # Do not infer the generic concentration from a brand/name such as
+    # "Parfum d'Empire"; the term must be the trailing product descriptor.
+    if re.search(r"\bparfum(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?(?:\s+p\s+\d+)?$", low):
         return "Parfum"
     return ""
 
@@ -1295,7 +1300,7 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     size = structured_size or page_size or candidate.get("size_ml")
     if not _price_is_plausible(price, size):
         return None
-    concentration = _extract_concentration(text) or _extract_concentration(name) or _extract_concentration(candidate.get("card_text"))
+    concentration = _extract_concentration(text) or _extract_concentration(name) or _extract_concentration(candidate.get("card_text")) or _extract_concentration(candidate.get("url"))
     gender = _gender_marker(text) or _gender_marker(name) or _gender_marker(candidate.get("card_text"))
     return result(name, price, stock, candidate["url"], size, concentration, gender, brand=structured_brand or candidate.get("brand", ""))
 
@@ -1679,7 +1684,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         selected.get("gtin13") or selected.get("gtin12")
         or selected.get("gtin14") or selected.get("gtin") or ""
     ).strip() if isinstance(selected, dict) else ""
-    concentration = _extract_concentration(display_name)
+    concentration = _extract_concentration(display_name) or _extract_concentration(name) or _extract_concentration(safe_url)
     return {
         "shop": "Notino",
         "store": "notino",
@@ -1805,6 +1810,10 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
     if _requested_size_conflicts(f"{name} {size_ml:g} ml", query):
         return None
 
+    concentration = (
+        _extract_concentration(item.get("concentration") or item.get("annotation") or name)
+        or _extract_concentration(raw_url)
+    )
     return {
         **item,
         "shop": STORE,
@@ -1817,6 +1826,7 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
         "price_num": price_num,
         "currency": "EUR",
         "size_ml": size_ml,
+        "concentration": concentration,
         "availability": availability,
         "available": True if availability == "in_stock" else False if availability == "out_of_stock" else None,
         "offer_source": "notino_public_storefront",
