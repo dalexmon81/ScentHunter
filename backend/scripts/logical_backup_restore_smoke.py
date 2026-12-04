@@ -13,6 +13,7 @@ import psycopg
 from psycopg import sql
 
 EXPECTED_DATABASE = os.environ.get("RESTORE_EXPECTED_DATABASE", "scenthunter_offerfirst")
+EXPECTED_NEON_BRANCH_ID = os.environ.get("RESTORE_EXPECTED_BRANCH_ID", "br-orange-unit-ba8jyfps")
 EXPECTED_BRANCH_ID = os.environ.get("RESTORE_EXPECTED_BRANCH_ID", "")
 
 
