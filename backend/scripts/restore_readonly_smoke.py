@@ -25,6 +25,7 @@ def fail(message: str) -> None:
 
 
 def main() -> int:
+    # Fail closed: never infer the clone from a database name shared with production.
     if not EXPECTED_BRANCH_ID:
         fail("RESTORE_EXPECTED_BRANCH_ID is required; refusing an unpinned Neon connection")
 
