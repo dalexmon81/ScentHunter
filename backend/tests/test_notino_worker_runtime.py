@@ -162,8 +162,8 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
         statuses = ("promoted", "promoted", "pending", "matched", "rejected")
         with self.sessions() as session, session.begin():
             session.add(Offer(
-                store_id=self.store_id, external_product_id="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-existing/",
-                url="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-existing/", price=20,
+                store_id=self.store_id, external_product_id="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-0/",
+                url="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-0/", price=20,
                 currency="EUR", availability="in_stock", source="fixture", status="active",
             ))
         extracted = tuple(
