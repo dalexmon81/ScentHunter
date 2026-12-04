@@ -115,17 +115,19 @@ Quindi la ricerca per nome canonico e le associazioni delle offerte sono state v
 
 Le interrogazioni SQL di questa verifica sono state eseguite direttamente sul branch clone, in transazioni read-only. Non sono state eseguite migrazioni, seed, worker, retry, deploy o scritture. Il branch risultava con written_data_bytes = 0 nell'inventario Neon.
 
-Il workflow GitHub .github/workflows/neon-restore-readonly-smoke.yml è stato aggiornato nella PR #1068. Nelle pull request esegue soltanto la validazione statica, senza esporre segreti. Dopo il merge su main, un push sulle relative path attiva lo smoke API con il secret RESTORE_DRILL_DATABASE_URL.
+Il workflow GitHub .github/workflows/neon-restore-readonly-smoke.yml è stato aggiornato e integrato in main con la PR #1070 (commit 8a5af6af3a96e47f0e791fa787560e7a20445151). Nelle pull request esegue soltanto la validazione statica, senza esporre segreti; dopo il merge, il push su main ha attivato il controllo API live.
 
-Il nuovo harness:
-- richiede la revisione 0007_catalog_identity;
-- verifica current_setting('neon.branch_id') contro l'ID esatto br-orange-unit-ba8jyfps;
-- verifica database scenthunter_offerfirst, transaction_read_only=on e un ruolo senza privilegi elevati;
-- verifica conteggi canonici e collegamenti StoreProduct, Offer, MatchAudit e PriceHistory;
-- invoca realmente GET /api/catalog/status e GET /api/catalog/search;
-- accetta una risposta di ricerca completata e vuota solo quando lo status API segnala zero offerte pubblicabili, come previsto per questo snapshot storico senza offerte fresche.
+**Run live:** [47301326375](https://github.com/dalexmon81/ScentHunter/actions/runs/47301326375) — conclusione **success**.
 
-La run storica 45463636458 del 24 novembre è verde, ma il relativo clone era alla revisione 0006 e non certifica il clone 0007 attuale. Il check API live sulla PR #1068 risulta skipped intenzionalmente, perché il secret non viene esposto al codice della PR. **La certificazione API live resta subordinata alla run automatica post-merge su main.** Se il secret manca o punta a un altro branch, il job fallirà esplicitamente prima di eseguire le API.
+Il job ha:
+- richiesto la connessione dedicata RESTORE_DRILL_DATABASE_URL;
+- verificato current_setting('neon.branch_id') = br-orange-unit-ba8jyfps;
+- verificato il database scenthunter_offerfirst, la revisione 0007_catalog_identity, transaction_read_only=on e un ruolo senza privilegi elevati;
+- verificato conteggi canonici e collegamenti StoreProduct, Offer, MatchAudit e PriceHistory;
+- invocato realmente GET /api/catalog/status e GET /api/catalog/search?q=Liquid%20Brun;
+- confermato lo stato catalogo ready, i conteggi canonici coerenti con il database e la ricerca completata con zero offerte pubblicabili, come previsto dallo snapshot senza prezzi freschi nelle ultime 24 ore.
+
+Il job API live non è stato saltato: entrambi i passaggi, validazione statica e test live, sono terminati con successo. Dopo il test, l'inventario Neon ha confermato ancora Written Data: 0 bytes. La run storica 45463636458 del 24 novembre riguardava invece il vecchio clone 0006 e non è stata usata come prova del clone 0007.
 
 ## 8. Conclusione
 
@@ -134,6 +136,6 @@ La run storica 45463636458 del 24 novembre è verde, ma il relativo clone era al
 - **PASS:** ricerca SQL di prodotti canonici e distinzione Liquid Brun / Liquid Brun Limited Edition.
 - **ATTENZIONE:** nessuna offerta è fresca entro 24 ore al timestamp corrente del clone; la ricerca pubblica deve quindi restituire zero risultati.
 - **ATTENZIONE:** alias vuoti e GTIN tutti legacy.
-- **IN PREPARAZIONE:** harness API aggiornato nella PR #1068; smoke API live previsto al push su main e non ancora eseguito. La run storica 0006 non sostituisce questa prova.
+- **PASS:** smoke API live sul clone 0007, run 47301326375; status e search completati, zero offerte pubblicabili coerenti con la freschezza dello snapshot.
 
 **Nessuna modifica è stata apportata al branch Neon operativo o al branch Neon predefinito production.**
