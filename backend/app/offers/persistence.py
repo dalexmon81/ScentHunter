@@ -272,7 +272,11 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         store.slug == "notino-fr"
         and row.raw_payload.get("source") == "notino_public_storefront"
     )
-    if direct_notino:
+    from app.connectors.notino_provider_freshness import apish_observed_at
+    apish_notino = store.slug == "notino-fr" and apish_observed_at(row.raw_payload) is not None
+    if apish_notino:
+        captured_at = apish_observed_at(row.raw_payload)
+    elif direct_notino:
         observed_at = row.raw_payload.get("captured_at")
         if not observed_at:
             raise PromotionRejected("notino_direct_missing_captured_at")

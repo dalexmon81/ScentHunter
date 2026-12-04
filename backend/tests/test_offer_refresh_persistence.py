@@ -132,6 +132,128 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
             self.assertEqual(raw.status, "promoted")
 
 
+    def test_apish_refresh_uses_uncached_provider_fetch_time(self):
+        from datetime import datetime, timezone
+        observed_at = datetime.now(timezone.utc).isoformat()
+        with self.sessions() as session, session.begin():
+            result = refresh_offer_observation(
+                session, offer_id=self.offer_id,
+                observation={
+                    "price": "77.50", "currency": "EUR",
+                    "availability": "in_stock",
+                    "product_url": "https://www.notino.fr/p/123",
+                    "provider_fetched_at": observed_at,
+                    "provider_cached": False,
+                },
+                source="api_sh_notino", currency_explicit=True,
+            )
+            self.assertEqual(result, self.offer_id)
+        with self.sessions() as session:
+            offer = session.get(Offer, self.offer_id)
+            raw = session.scalar(select(IngestionRaw).where(
+                IngestionRaw.id == offer.ingestion_raw_id
+            ))
+            self.assertEqual(offer.captured_at.isoformat(), observed_at.replace("+00:00", ""))
+            self.assertEqual(raw.raw_payload["source"], "api_sh_notino")
+            self.assertNotIn("source_updated_at", raw.raw_payload)
+
+    def test_apish_refresh_rejects_cached_or_stale_provider_observation(self):
+        from datetime import datetime, timedelta, timezone
+        stale_at = (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat()
+        with self.sessions() as session, session.begin():
+            with self.assertRaisesRegex(ValueError, "missing verified source timestamp"):
+                refresh_offer_observation(
+                    session, offer_id=self.offer_id,
+                    observation={
+                        "price": "77.50", "currency": "EUR",
+                        "availability": "in_stock",
+                        "provider_fetched_at": stale_at,
+                        "provider_cached": False,
+                    },
+                    source="api_sh_notino", currency_explicit=True,
+                )
+        with self.sessions() as session, session.begin():
+            with self.assertRaisesRegex(ValueError, "missing verified source timestamp"):
+                refresh_offer_observation(
+                    session, offer_id=self.offer_id,
+                    observation={
+                        "price": "77.50", "currency": "EUR",
+                        "availability": "in_stock",
+                        "provider_fetched_at": datetime.now(timezone.utc).isoformat(),
+                        "provider_cached": True,
+                    },
+                    source="api_sh_notino", currency_explicit=True,
+                )
+
+    def test_apish_offer_promotion_uses_provider_fetch_time_and_store_product(self):
+        from datetime import datetime, timezone
+        from app.offers.persistence import promote_offer
+        observed_at = datetime.now(timezone.utc).isoformat()
+        with self.sessions() as session, session.begin():
+            offer = session.get(Offer, self.offer_id)
+            raw = IngestionRaw(
+                store_id=offer.store_id,
+                external_product_id="987654",
+                raw_payload={
+                    "source": "api_sh_notino",
+                    "provider_fetched_at": observed_at,
+                    "provider_cached": False,
+                    "currency_explicit": True,
+                    "product_url": "https://www.notino.fr/dior/sauvage/p-987654/",
+                },
+                status="matched",
+                product_variant_id=offer.product_variant_id,
+                match_method="gtin_exact",
+                match_confidence=Decimal("1.0"),
+            )
+            session.add(raw)
+            session.flush()
+            promoted_id = promote_offer(
+                session, ingestion_raw_id=raw.id,
+                price=Decimal("75.00"), currency="EUR",
+                url="https://www.notino.fr/dior/sauvage/p-987654/",
+                availability="in_stock", source="api_sh_notino",
+                confidence=Decimal("1.0"),
+            )
+            self.assertNotEqual(promoted_id, self.offer_id)
+            self.assertIsNotNone(raw.store_product_id)
+        with self.sessions() as session:
+            promoted = session.get(Offer, promoted_id)
+            self.assertEqual(promoted.external_product_id, "987654")
+            self.assertEqual(promoted.captured_at.isoformat(), observed_at.replace("+00:00", ""))
+            self.assertIsNotNone(promoted.store_product_id)
+
+    def test_apish_offer_promotion_rejects_stale_or_cached_observation(self):
+        from datetime import datetime, timedelta, timezone
+        from app.offers.persistence import PromotionRejected, promote_offer
+        stale_at = (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat()
+        with self.sessions() as session, session.begin():
+            offer = session.get(Offer, self.offer_id)
+            raw = IngestionRaw(
+                store_id=offer.store_id,
+                external_product_id="987655",
+                raw_payload={
+                    "source": "api_sh_notino",
+                    "provider_fetched_at": stale_at,
+                    "provider_cached": False,
+                    "currency_explicit": True,
+                },
+                status="matched",
+                product_variant_id=offer.product_variant_id,
+                match_method="gtin_exact",
+                match_confidence=Decimal("1.0"),
+            )
+            session.add(raw)
+            session.flush()
+            with self.assertRaisesRegex(PromotionRejected, "missing_retailer_source_updated_at"):
+                promote_offer(
+                    session, ingestion_raw_id=raw.id,
+                    price=Decimal("75.00"), currency="EUR",
+                    url="https://www.notino.fr/dior/sauvage/p-987655/",
+                    availability="in_stock", source="api_sh_notino",
+                    confidence=Decimal("1.0"),
+                )
+
     def test_refresh_rejects_currency_not_explicit_in_source(self):
         with self.sessions() as session, session.begin():
             with self.assertRaisesRegex(ValueError, "currency must be explicit"):

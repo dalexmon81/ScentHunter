@@ -64,6 +64,61 @@ class CanonicalMatchingTests(unittest.TestCase):
         from app.matching.canonical_matching import resolve_canonical_variant as canonical_resolver
         self.assertIs(legacy_resolver, canonical_resolver)
 
+    def test_apish_record_persists_store_product_and_promotes_only_exact_canonical_variant(self):
+        from datetime import datetime, timezone
+        from app.connectors.notino_apish import NotinoApiShConnector
+        from app.offers.ingestion import persist_connector_record
+
+        gtin = "3348901486392"
+        self.session.add(ProductVariantGtin(
+            product_variant_id=self.variant.id, gtin=gtin,
+            normalized_gtin=gtin, source="manual_review",
+            verification_status="verified",
+        ))
+        self.session.commit()
+        connector = NotinoApiShConnector(
+            api_key="test-key", discovery_query="parfum", country="fr"
+        )
+        observed_at = datetime.now(timezone.utc).isoformat()
+        raw = connector._variant_record({
+            "id": "parent-123",
+            "is_perfume": True,
+            "name": "Sauvage",
+            "brand": "Dior",
+            "annotation": "Eau de Parfum",
+            "url": "https://www.notino.fr/dior/sauvage/p-12345/",
+            "fetched_at": observed_at,
+            "cached": False,
+            "credits_used": 1,
+            "variants": [{
+                "id": "12345",
+                "size": "100 ml",
+                "url": "https://www.notino.fr/dior/sauvage/p-12345/",
+                "price": {"value": 89.90, "currency": "EUR"},
+                "in_stock": True,
+                "ean": gtin,
+            }],
+        }, "12345")
+        result = persist_connector_record(
+            self.session, connector=connector, store_id=self.store.id,
+            raw_record=raw, matcher=Mock(),
+        )
+        self.session.commit()
+
+        self.assertEqual(result.status, "promoted")
+        self.assertEqual(result.product_variant_id, self.variant.id)
+        offer = self.session.get(Offer, result.offer_id)
+        self.assertEqual(offer.external_product_id, "12345")
+        self.assertEqual(offer.product_variant_id, self.variant.id)
+        self.assertEqual(offer.source, "api_sh_notino")
+        self.assertEqual(offer.captured_at.isoformat(), observed_at.replace("+00:00", ""))
+        store_product = self.session.get(StoreProduct, offer.store_product_id)
+        self.assertEqual(store_product.external_product_id, "12345")
+        self.assertEqual(store_product.product_variant_id, self.variant.id)
+        self.assertEqual(
+            self.session.query(PriceHistory).filter_by(offer_id=offer.id).count(), 1
+        )
+
     def test_exact_gtin_has_priority_and_does_not_need_legacy_ids(self):
         self.session.add(ProductVariantGtin(
             product_variant_id=self.variant.id, gtin="3348901486392",

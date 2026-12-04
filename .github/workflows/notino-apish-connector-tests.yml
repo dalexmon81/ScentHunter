@@ -1,0 +1,96 @@
+name: Notino API.SH connector offline tests
+
+on:
+  push:
+    branches:
+      - feat/notino-apish-catalog-first-integration
+      - feat/notino-apish-catalog-first-v2
+  pull_request:
+    paths:
+      - "backend/app/connectors/notino_apish.py"
+      - "backend/app/connectors/notino_provider_freshness.py"
+      - "backend/app/offers/ingestion.py"
+      - "backend/app/offers/persistence.py"
+      - "backend/app/pricing/offer_refresh.py"
+      - "backend/app/workers/notino_runtime.py"
+      - "backend/tests/test_notino_apish_connector.py"
+      - ".github/workflows/notino-apish-connector-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  notino-apish-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: backend
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r backend/requirements.txt pytest
+      - run: python -m compileall -q backend/app/connectors backend/app/offers backend/app/pricing backend/app/workers/notino_runtime.py
+      - run: python -m pytest -q backend/tests/test_notino_apish_connector.py backend/tests/test_notino_worker_runtime.py backend/tests/test_offer_refresh_persistence.py backend/tests/test_canonical_matching.py
+
+      - name: Bounded API.SH live credential and Notino FR probe
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[apish-live-probe]')
+        env:
+          APISH_API_KEY: ${{ secrets.APISH_API_KEY }}
+        run: |
+          if [ -z "$APISH_API_KEY" ]; then
+            echo "::notice::APISH_API_KEY is not available to this workflow run; live probe skipped."
+            exit 0
+          fi
+          python - <<'PY'
+          import os
+          import requests
+
+          response = requests.get(
+              "https://api.api.sh/notino/v1/search",
+              params={"q": "Dior Sauvage", "country": "fr", "fresh": 1},
+              headers={"x-api-key": os.environ["APISH_API_KEY"]},
+              timeout=120,
+          )
+          response.raise_for_status()
+          payload = response.json()
+          if payload.get("success") is False:
+              raise SystemExit("API.SH returned an unsuccessful response.")
+          if payload.get("cached") is True:
+              raise SystemExit("API.SH returned cached data despite fresh=1.")
+          if not payload.get("fetched_at"):
+              raise SystemExit("API.SH response is missing fetched_at.")
+          items = payload.get("items")
+          if not isinstance(items, list):
+              raise SystemExit("API.SH response is missing the items list.")
+          first = items[0] if items else None
+          product_id = str((first or {}).get("id") or (first or {}).get("product_id") or "")
+          if not product_id.isdigit():
+              raise SystemExit("Notino search returned no usable product ID.")
+          detail_response = requests.get(
+              "https://api.api.sh/notino/v1/product",
+              params={"id": product_id, "country": "fr", "fresh": 1},
+              headers={"x-api-key": os.environ["APISH_API_KEY"]},
+              timeout=120,
+          )
+          detail_response.raise_for_status()
+          detail = detail_response.json()
+          if not isinstance(detail, dict) or detail.get("success") is False:
+              raise SystemExit("API.SH returned an unsuccessful product detail response.")
+          if detail.get("cached") is not False or not detail.get("fetched_at"):
+              raise SystemExit("Notino product detail is cached or missing fetched_at.")
+          variants = detail.get("variants")
+          if detail.get("is_perfume") is not True or not isinstance(variants, list) or not variants:
+              raise SystemExit("Notino product detail is missing verified perfume variants.")
+          print("API.SH authentication: OK")
+          print("Notino FR live search: OK")
+          print("Notino FR product detail: OK")
+          print("Provider cache bypassed for both requests")
+          print("Search fetched_at:", payload["fetched_at"])
+          print("Detail fetched_at:", detail["fetched_at"])
+          print("Search products returned:", len(items))
+          print("Product variants returned:", len(variants))
+          print("Credits used: 2 (one search + one detail)")
+          PY

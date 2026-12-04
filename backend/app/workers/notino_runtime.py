@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from typing import Any, Mapping
 from uuid import UUID
@@ -20,6 +21,7 @@ from app.repositories.ingestion_runs import (
 from app.workers.queueing import enqueue_discovery, enqueue_offer_fetch
 from app.workers.runtime import register_handler
 from app.connectors.notino_public import NotinoPublicStorefrontConnector
+from app.connectors.notino_apish import NotinoApiShConnector
 from app.discovery.dispatch import dispatch_discovered_products
 from app.extraction.product import extract_offer_records, extract_price_stock_observation
 from app.offers.ingestion import persist_connector_record
@@ -28,7 +30,7 @@ from app.monitoring.connector_health import record_connector_failure, record_con
 from app.pricing.offer_refresh import refresh_offer_observation
 
 _SESSION_FACTORY = None
-_CONNECTOR: NotinoPublicStorefrontConnector | None = None
+_CONNECTOR: Any | None = None
 _MATCHER: LegacyOfferMatcher | None = None
 
 
@@ -39,10 +41,16 @@ def _sessions():
     return _SESSION_FACTORY
 
 
-def _connector() -> NotinoPublicStorefrontConnector:
+def _connector():
     global _CONNECTOR
     if _CONNECTOR is None:
-        _CONNECTOR = NotinoPublicStorefrontConnector()
+        provider = os.environ.get("SCENTHUNTER_NOTINO_PROVIDER", "direct").strip().lower()
+        if provider == "api_sh":
+            _CONNECTOR = NotinoApiShConnector(country="fr")
+        elif provider == "direct":
+            _CONNECTOR = NotinoPublicStorefrontConnector()
+        else:
+            raise ValueError("SCENTHUNTER_NOTINO_PROVIDER must be 'direct' or 'api_sh'")
     return _CONNECTOR
 
 
@@ -84,10 +92,15 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     try:
         connector = _connector()
+        # Providers with a fixed upstream page size must carry that exact size
+        # through dispatch and pagination; API.SH returns 24 items per page.
+        effective_limit = int(getattr(connector, "page_size", limit))
+        if effective_limit < 1 or effective_limit > 1000:
+            raise ValueError("connector page_size must be between 1 and 1000")
         page = asyncio.run(
             connector.discover_page(
                 cursor=str(cursor) if cursor is not None else None,
-                limit=limit,
+                limit=effective_limit,
             )
         )
         products = page.items
@@ -97,7 +110,7 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
         # reference reaches the shared fetch/offer gate for a consistent decision.
         dispatch = dispatch_discovered_products(
             store_id, page, cursor=str(cursor) if cursor is not None else None,
-            limit=limit, enqueue_fetch=enqueue_offer_fetch,
+            limit=effective_limit, enqueue_fetch=enqueue_offer_fetch,
             enqueue_next_page=enqueue_discovery,
         )
         queued = dispatch.fetch_jobs_queued
@@ -278,6 +291,9 @@ def handle_notino_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
                     "url": parsed.get("url"),
                     "captured_at": observation.get("captured_at"),
                     "source_updated_at": observation.get("source_updated_at"),
+                    "provider_fetched_at": observation.get("provider_fetched_at"),
+                    "provider_cached": observation.get("provider_cached"),
+                    "source": parsed.get("source"),
                     "raw_xml": observation.get("raw_xml"),
                 }, source=str(parsed.get("source") or "notino_public_storefront"),
                 currency_explicit=parsed.get("currency_explicit") is True,

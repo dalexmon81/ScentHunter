@@ -90,6 +90,36 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(run.status, "completed")
             self.assertEqual(run.products_discovered, 1)
 
+    def test_fixed_provider_page_size_overrides_generic_worker_limit(self):
+        class FixedPageConnector(FakeNotinoConnector):
+            page_size = 24
+
+            async def discover_page(self, *, cursor=None, limit=100):
+                self.received_limit = limit
+                return DiscoveryPage(
+                    items=(DiscoveredProduct(
+                        external_product_id="987654",
+                        product_url="https://www.notino.fr/dior/sauvage/p-987654/",
+                    ),),
+                    next_cursor="2",
+                    has_more=True,
+                )
+
+        connector = FixedPageConnector()
+        with patch.object(notino_runtime, "_connector", return_value=connector), patch.object(
+            notino_runtime, "enqueue_offer_fetch"
+        ), patch.object(notino_runtime, "enqueue_discovery") as enqueue_next:
+            result = notino_runtime.handle_notino_discovery({
+                "store_id": str(self.store_id),
+                "limit": 500,
+            })
+
+        self.assertEqual(connector.received_limit, 24)
+        self.assertEqual(result["next_cursor"], "2")
+        enqueue_next.assert_called_once_with(
+            self.store_id, cursor="2", limit=24
+        )
+
     def test_discovery_passes_opaque_page_cursor_through_shared_dispatch(self):
         class OpaqueCursorConnector(FakeNotinoConnector):
             async def discover_products(self, *, cursor=None, limit=100):
