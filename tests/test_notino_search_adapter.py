@@ -805,3 +805,34 @@ def test_apish_smoke_call_cap_limits_provider_to_one_search_and_one_detail(monke
     assert diagnostics["search_calls"] == 1
     assert diagnostics["product_calls"] == 1
     assert len(rows) == 1
+
+
+def test_destination_url_concentration_overrides_unrelated_reader_page_labels():
+    url = "https://www.notino.fr/dior/sauvage-eau-de-parfum-pour-homme/p-15676582/"
+    assert scraper._query_matches_name(
+        "Dior Sauvage pour homme",
+        "Dior Sauvage Eau de Parfum",
+        evidence=(url, "Découvrez aussi Eau de Cologne et Eau de Toilette."),
+    )
+    assert not scraper._query_matches_name(
+        "Dior Sauvage pour homme",
+        "Dior Sauvage Eau de Toilette",
+        evidence=(url, "Découvrez aussi Eau de Toilette."),
+    )
+
+
+def test_normalised_offer_concentration_comes_from_destination_url_not_page_annotation():
+    item = {
+        "name": "Dior Sauvage pour homme",
+        "brand": "Dior",
+        "price_num": 89.90,
+        "size_ml": 100,
+        "concentration": "Eau de Cologne",
+        "annotation": "Découvrez aussi Eau de Toilette",
+        "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/",
+    }
+    normalized = scraper._normalise_public_offer(
+        item, "Dior Sauvage Eau de Parfum 100 ml"
+    )
+    assert normalized is not None
+    assert normalized["concentration"] == "Eau de Parfum"
