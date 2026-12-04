@@ -466,7 +466,7 @@ def test_product_parser_rejects_concentration_mismatch_from_page_slug():
 def test_product_parser_accepts_matching_concentration_from_page_slug():
     product = {
         "@type": "Product",
-        "name": "Sauvage pour homme",
+        "name": "Sauvage pour homme 100 ml",
         "brand": {"name": "Dior"},
         "offers": {"price": "89.90", "priceCurrency": "EUR"},
     }
@@ -532,9 +532,12 @@ def test_reader_product_uses_destination_url_when_heading_omits_concentration(mo
     )
     assert row is not None
     assert row["url"] == url
-    assert scraper._normalise_public_offer(
-        row, "Dior Sauvage Eau de Parfum"
-    ) is not None
+    normalized = scraper._normalise_public_offer(
+        row, "Dior Sauvage Eau de Parfum 100 ml"
+    )
+    assert normalized is not None
+    assert normalized["size_ml"] == 100
+    assert normalized["concentration"] == "Eau de Parfum"
 
 
 def test_public_offer_rejects_price_without_specific_bottle_size():
@@ -589,3 +592,79 @@ def test_reader_product_does_not_infer_size_from_multiple_variant_options(monkey
     assert scraper._normalise_public_offer(
         row, "Dior Sauvage Eau de Parfum"
     ) is None
+
+
+def test_destination_url_identifies_all_supported_concentration_classes():
+    cases = [
+        ("Eau de Parfum", "eau-de-parfum", "Eau de Parfum"),
+        ("Eau de Toilette", "eau-de-toilette", "Eau de Toilette"),
+        ("Eau de Cologne", "eau-de-cologne", "Eau de Cologne"),
+        ("Parfum", "parfum", "Parfum"),
+        ("Extrait", "extrait-de-parfum", "Extrait"),
+    ]
+    for requested, slug, expected in cases:
+        url = f"https://www.notino.fr/dior/sauvage-{slug}/p-123456/"
+        assert scraper._query_matches_name(
+            "Dior Sauvage pour homme", f"Dior Sauvage {requested}", evidence=url
+        )
+        assert scraper._extract_concentration(url) == expected
+
+
+def test_destination_url_rejects_each_conflicting_concentration_class():
+    cases = [
+        ("Eau de Parfum", "eau-de-toilette"),
+        ("Eau de Toilette", "eau-de-cologne"),
+        ("Eau de Cologne", "eau-de-parfum"),
+        ("Parfum", "eau-de-parfum"),
+        ("Extrait", "parfum"),
+    ]
+    for requested, actual_slug in cases:
+        url = f"https://www.notino.fr/dior/sauvage-{actual_slug}/p-123456/"
+        assert not scraper._query_matches_name(
+            "Dior Sauvage pour homme", f"Dior Sauvage {requested}", evidence=url
+        )
+
+
+def test_public_offer_uses_url_concentration_and_keeps_exact_size_variant():
+    item = {
+        "name": "Dior Sauvage pour homme",
+        "brand": "Dior",
+        "price_num": 89.90,
+        "size_ml": 100,
+        "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/",
+    }
+    normalized = scraper._normalise_public_offer(
+        item, "Dior Sauvage Eau de Parfum 100 ml"
+    )
+    assert normalized is not None
+    assert normalized["size_ml"] == 100
+    assert normalized["concentration"] == "Eau de Parfum"
+    assert scraper._normalise_public_offer(
+        {**item, "size_ml": 50}, "Dior Sauvage Eau de Parfum 100 ml"
+    ) is None
+
+
+def test_public_offer_rejects_missing_concentration_evidence():
+    item = {
+        "name": "Dior Sauvage pour homme",
+        "brand": "Dior",
+        "price_num": 89.90,
+        "size_ml": 100,
+        "url": "https://www.notino.fr/dior/sauvage/p-123456/",
+    }
+    assert scraper._normalise_public_offer(
+        item, "Dior Sauvage Eau de Parfum 100 ml"
+    ) is None
+
+
+def test_incomplete_page_title_can_use_url_concentration_but_not_missing_size():
+    html = (
+        '<h1>Sauvage pour homme</h1>'
+        '<meta property="product:price:amount" content="89.90">'
+        '<meta property="product:price:currency" content="EUR">'
+    )
+    url = "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/"
+    row = scraper._parse_product(url, html, "Dior Sauvage Eau de Parfum")
+    # Identity can be verified, but a page-wide price without a bottle size
+    # must not become a variant-level offer.
+    assert row is None
