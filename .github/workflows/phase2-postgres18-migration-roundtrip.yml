@@ -1,6 +1,8 @@
 name: Phase 2 PostgreSQL 18 migration round-trip
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
     paths:
