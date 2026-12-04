@@ -15,9 +15,11 @@ from sqlalchemy import or_, select
 from app.connectors.base import ConnectorUnavailable
 from app.discovery.dispatch import dispatch_discovered_products
 from app.extraction.product import extract_product_record, extract_price_stock_observation
-from app.connectors.legacy_scrapers import (
-    build_legacy_connector,
-    connector_key_for_store_slug,
+from app.connectors.legacy_scrapers import build_legacy_connector
+from app.connectors.registry import (
+    PersistenceStrategy,
+    build_store_connector,
+    resolve_connector_registration,
 )
 from app.models import Offer, Store
 from app.monitoring.connector_health import record_connector_failure, record_connector_success
@@ -45,17 +47,35 @@ def _active_store(store_id: UUID) -> tuple[Store, str]:
         store = session.get(Store, store_id)
         if store is None or store.status != "active":
             raise ValueError("store_id must identify an active catalog store")
-        connector_key = connector_key_for_store_slug(store.slug)
-        if connector_key is None:
-            raise ValueError(f"no legacy scraper connector is registered for store {store.slug}")
-        return store, connector_key
+        registration = resolve_connector_registration(store.slug)
+        if registration.persistence_strategy is PersistenceStrategy.NOTINO_FEED:
+            raise ValueError("Notino must use its dedicated feed worker runtime")
+        return store, registration.connector_key
 
 
 def _connector_for(store_slug: str):
-    connector_key = connector_key_for_store_slug(store_slug)
-    if connector_key is None:
-        raise ValueError(f"unsupported legacy store slug: {store_slug}")
-    return build_legacy_connector(connector_key)
+    return build_store_connector(store_slug)
+
+
+
+def _persist_record_for_store(session, *, store: Store, connector, raw_record: dict, matcher):
+    """Select persistence by exact store registration; Bplatz cannot fall through."""
+    registration = resolve_connector_registration(store.slug)
+    if registration.persistence_strategy is PersistenceStrategy.BPLATZ_PHASE2:
+        from app.offers.bplatz_adapter import persist_bplatz_record
+
+        return persist_bplatz_record(
+            session, store_id=store.id, raw_record=raw_record, matcher=matcher,
+        )
+    if registration.persistence_strategy is not PersistenceStrategy.SHARED:
+        raise ValueError(
+            f"persistence strategy {registration.persistence_strategy.value} "
+            f"is not valid for the legacy worker"
+        )
+    return persist_connector_record(
+        session, connector=connector, store_id=store.id,
+        raw_record=raw_record, matcher=matcher,
+    )
 
 
 def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -71,7 +91,7 @@ def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
     with notino_runtime._sessions()() as session, session.begin():
         run_id = start_ingestion_run(session, store_id=store_id)
 
-    connector = build_legacy_connector(connector_key)
+    connector = _connector_for(store.slug)
     try:
         products = asyncio.run(connector.discover_products(
             cursor=str(cursor) if cursor is not None else None,
@@ -137,8 +157,8 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
             raise LookupError(f"{store.slug}_product_not_found")
         with notino_runtime._sessions()() as session, session.begin():
             record_connector_success(session, store_id=store_id)
-            result = persist_connector_record(
-                session, connector=connector, store_id=store_id,
+            result = _persist_record_for_store(
+                session, store=store, connector=connector,
                 raw_record=dict(record), matcher=notino_runtime._matcher(),
             )
             record_ingestion_progress(
