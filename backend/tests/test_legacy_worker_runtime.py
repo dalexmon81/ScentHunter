@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.connectors.base import DiscoveredProduct
+from app.connectors.base import DiscoveredProduct, DiscoveryPage
 from app.models import Base, IngestionRun, Store
 from app.offers.ingestion import ConnectorIngestionResult
 from app.workers import legacy_runtime, notino_runtime
@@ -23,6 +23,12 @@ class FakeLegacyConnector:
                 product_url="https://www.deloox.be/product/123",
                 raw_payload={"url": "https://www.deloox.be/product/123"},
             ),
+        )
+
+    async def discover_page(self, *, cursor=None, limit=100):
+        return DiscoveryPage(
+            items=await self.discover_products(cursor=cursor, limit=limit),
+            has_more=False,
         )
 
     async def fetch_product(self, external_product_id):
