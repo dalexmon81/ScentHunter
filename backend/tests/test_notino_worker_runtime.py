@@ -19,9 +19,9 @@ class FakeNotinoConnector:
     async def discover_products(self, *, cursor=None, limit=100):
         return (
             DiscoveredProduct(
-                external_product_id="CJ-123",
-                product_url="https://www.notino.fr/product/cj-123",
-                raw_payload={"external_product_id": "CJ-123"},
+                external_product_id="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/",
+                product_url="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123",
+                raw_payload={"external_product_id": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/"},
             ),
         )
 
@@ -30,17 +30,17 @@ class FakeNotinoConnector:
         return DiscoveryPage(items=items)
 
     async def fetch_product(self, external_product_id):
-        if external_product_id != "CJ-123":
+        if external_product_id != "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/":
             return None
         return {
-            "external_product_id": "CJ-123",
+            "external_product_id": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/",
             "title": "Dior Sauvage Eau de Parfum 100 ml",
             "price": "89.90",
             "currency": "EUR",
             "currency_explicit": True,
             "availability": "in_stock",
-            "product_url": "https://www.notino.fr/product/cj-123",
-            "url": "https://www.notino.fr/product/cj-123",
+            "product_url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123",
+            "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123",
         }
 
 
@@ -84,7 +84,7 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
         self.assertEqual(result["products_discovered"], 1)
         self.assertEqual(result["fetch_jobs_queued"], 1)
         self.assertEqual(result["products_not_queued"], 0)
-        enqueue_fetch.assert_called_once_with(self.store_id, "CJ-123")
+        enqueue_fetch.assert_called_once_with(self.store_id, "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/")
         with self.sessions() as session:
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
             self.assertEqual(run.status, "completed")
@@ -99,8 +99,8 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
                 self.received_cursor = cursor
                 return DiscoveryPage(
                     items=(DiscoveredProduct(
-                        external_product_id="CJ-opaque",
-                        product_url="https://www.notino.fr/product/cj-opaque",
+                        external_product_id="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-opaque/",
+                        product_url="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-opaque",
                     ),),
                     next_cursor="opaque-next-token",
                     has_more=True,
@@ -116,7 +116,7 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
 
         self.assertEqual(connector.received_cursor, "opaque-start-token")
         self.assertEqual(result["next_cursor"], "opaque-next-token")
-        enqueue_fetch.assert_called_once_with(self.store_id, "CJ-opaque")
+        enqueue_fetch.assert_called_once_with(self.store_id, "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-opaque/")
         enqueue_next.assert_called_once_with(
             self.store_id, cursor="opaque-next-token", limit=10
         )
@@ -142,12 +142,12 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
         with patch.object(notino_runtime, "persist_connector_record", return_value=fake_result) as persist:
             result = notino_runtime.handle_notino_fetch({
                 "store_id": str(self.store_id),
-                "external_product_id": "CJ-123",
+                "external_product_id": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/",
             })
         self.assertEqual(result["status"], "promoted")
         persisted_record = persist.call_args.kwargs["raw_record"]
         self.assertEqual(persisted_record["_connector_provenance"]["connector_key"], "notino")
-        self.assertEqual(persisted_record["_connector_provenance"]["external_product_id"], "CJ-123")
+        self.assertEqual(persisted_record["_connector_provenance"]["external_product_id"], "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/")
         self.assertTrue(persisted_record["_connector_provenance"]["retrieved_at"])
         with self.sessions() as session:
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
