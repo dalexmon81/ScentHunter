@@ -1766,9 +1766,34 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
     else:
         availability = "unknown"
 
-    size_ml = item.get("size_ml")
+    raw_size = item.get("size_ml")
+    if raw_size is None:
+        raw_size = item.get("sizeml") or item.get("size")
+    size_ml: Optional[float] = None
+    if isinstance(raw_size, (int, float)) and not isinstance(raw_size, bool):
+        size_ml = float(raw_size)
+    elif isinstance(raw_size, str):
+        metric_match = re.search(
+            r"\\b(\\d{1,4}(?:[.,]\\d{1,2})?)\\s*ml\\b",
+            raw_size,
+            re.I,
+        )
+        if metric_match:
+            size_ml = float(metric_match.group(1).replace(",", "."))
     if size_ml is None:
-        size_ml = item.get("sizeml") or item.get("size")
+        metric_match = re.search(
+            r"\\b(\\d{1,4}(?:[.,]\\d{1,2})?)\\s*ml\\b",
+            name,
+            re.I,
+        )
+        if metric_match:
+            size_ml = float(metric_match.group(1).replace(",", "."))
+    # Catalog-first offers need a specific bottle size. A product-page price
+    # spanning several variants is not a verified variant-level offer.
+    if size_ml is None or size_ml <= 0 or not size_ml.is_integer():
+        return None
+    if _requested_size_conflicts(f"{name} {size_ml:g} ml", query):
+        return None
 
     return {
         **item,
