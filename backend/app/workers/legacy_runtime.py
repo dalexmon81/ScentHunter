@@ -47,8 +47,8 @@ def _active_store(store_id: UUID) -> tuple[Store, str]:
         if store is None or store.status != "active":
             raise ValueError("store_id must identify an active catalog store")
         registration = resolve_connector_registration(store.slug)
-        if registration.persistence_strategy is PersistenceStrategy.NOTINO_FEED:
-            raise ValueError("Notino must use its dedicated feed worker runtime")
+        if store.slug == "notino-fr":
+            raise ValueError("Notino must use its dedicated direct storefront worker runtime")
         return store, registration.connector_key
 
 
