@@ -1754,6 +1754,8 @@ def extract_product_page(session, url, query=None, html=None):
         if response.status_code >= 400:
             response.raise_for_status()
         final_url = clean(getattr(response, "url", "") or target)
+        if not _is_deloox_url(final_url):
+            return None
         html = getattr(response, "text", "") or ""
 
         # Deloox may answer HTTP 200 with an interstitial instead of product HTML.
