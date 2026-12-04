@@ -137,8 +137,8 @@ jobs:
         # Current Notino identity is sourced by the direct public-storefront connector.
         working-directory: backend
         run: pytest -q tests/test_notino_verified_gtin_backfill.py
-      - name: Verify resumed Notino discovery batch
-        # Reuse discovery pages from the last two hours and never restart the full first page on deploy.
+      - name: Verify retired Notino bootstrap cannot be run
+        # The direct public-storefront worker owns discovery; the old CJ bootstrap is disabled.
         working-directory: backend
         run: pytest -q tests/test_notino_bootstrap_batch.py
       - name: Verify Dior Sauvage Notino formats and concentration titles
