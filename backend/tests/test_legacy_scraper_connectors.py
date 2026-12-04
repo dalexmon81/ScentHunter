@@ -477,6 +477,20 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
                     await connector.fetch_product(url)
         parser.assert_not_called()
 
+    async def test_bplatz_fetch_rejects_off_domain_redirect_result(self):
+        parser = Mock(return_value={
+            "name": "Liquid Brun",
+            "url": "https://attacker.example/products/liquid-brun",
+        })
+        connector = LegacyScraperConnector(
+            "bplatz",
+            SimpleNamespace(extract_product_page=parser),
+        )
+        with self.assertRaisesRegex(ValueError, "product response must remain"):
+            await connector.fetch_product(
+                "https://bplatz.de/products/liquid-brun"
+            )
+
     async def test_bplatz_fetch_accepts_retailer_subdomain(self):
         url = "https://en.bplatz.de/products/liquid-brun"
         expected = {"name": "Liquid Brun", "url": url}
