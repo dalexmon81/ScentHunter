@@ -354,12 +354,96 @@ class LegacyScraperConnector(StoreConnector):
 
     async def fetch_offers(self, product_key: str) -> Sequence[Mapping[str, Any]]:
         record = await self.fetch_product(product_key)
-        return (record,) if isinstance(record, Mapping) else ()
+        if not isinstance(record, Mapping):
+            return ()
+
+        # Sabina's existing parser exposes independently priced size
+        # combinations inside one parent product record. Expand only those
+        # explicit variants; never copy the parent-page price to a sibling.
+        variants = record.get("variants")
+        if self.store_key == "sabina" and isinstance(variants, Sequence) and not isinstance(variants, (str, bytes)):
+            variant_rows = [item for item in variants if isinstance(item, Mapping)]
+            if not variant_rows:
+                return (record,)
+
+            offers: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            parent_offer = record.get("offer") if isinstance(record.get("offer"), Mapping) else {}
+            parent_attributes = record.get("attributes") if isinstance(record.get("attributes"), Mapping) else {}
+            parent_identity = record.get("identity") if isinstance(record.get("identity"), Mapping) else {}
+            for variant in variant_rows:
+                variant_url = str(variant.get("url") or "").strip()
+                external_id = variant_url or str(product_key or "").strip()
+                if not external_id or external_id in seen_ids:
+                    raise ValueError(
+                        "Sabina variants require distinct retailer variant URLs; "
+                        "ambiguous variants are not published"
+                    )
+                parsed_url = urlparse(external_id)
+                if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+                    raise ValueError("Sabina variant URL must be an absolute HTTP(S) URL")
+                seen_ids.add(external_id)
+
+                currency = str(variant.get("currency") or record.get("currency") or "EUR").strip().upper()
+                availability = str(variant.get("availability") or "unknown").strip().lower()
+                child = dict(record)
+                child["external_product_id"] = external_id
+                child["product_url"] = external_id
+                child["url"] = external_id
+                child["price_num"] = variant.get("price_num")
+                child["price"] = variant.get("price_num")
+                child["currency"] = currency
+                child["availability"] = availability
+                child["available"] = (
+                    True if availability == "in_stock"
+                    else False if availability == "out_of_stock"
+                    else None
+                )
+                child["size_ml"] = variant.get("size_ml")
+                child["sku"] = variant.get("sku") or record.get("sku")
+                child["gtin"] = variant.get("gtin") or record.get("gtin")
+                child["mpn"] = variant.get("mpn") or record.get("mpn")
+
+                child_offer = dict(parent_offer)
+                child_offer.update({
+                    "price": variant.get("price_num"),
+                    "currency": currency,
+                    "availability": availability,
+                })
+                child["offer"] = child_offer
+
+                child_attributes = dict(parent_attributes)
+                child_attributes["size_ml"] = {
+                    "value": variant.get("size_ml"),
+                    "source": "sabina_explicit_variant",
+                }
+                child["attributes"] = child_attributes
+
+                child_identity = dict(parent_identity)
+                for field in ("sku", "gtin", "mpn"):
+                    value = child.get(field)
+                    if value:
+                        child_identity[field] = {
+                            "value": value,
+                            "source": "sabina_explicit_variant",
+                        }
+                child["identity"] = child_identity
+                offers.append(child)
+            return tuple(offers)
+
+        return (record,)
 
     async def fetch_price_and_stock(self, offer_id: str) -> Mapping[str, Any]:
-        record = await self.fetch_product(offer_id)
+        records = await self.fetch_offers(offer_id)
+        record = next(
+            (
+                item for item in records
+                if str(item.get("external_product_id") or "") == str(offer_id)
+            ),
+            None,
+        )
         if not isinstance(record, Mapping):
-            raise LookupError(f"{self.store_key}_product_not_found")
+            raise LookupError(f"{self.store_key}_offer_not_found")
         parsed = self.parse_raw(record)
         return {
             "external_product_id": str(offer_id),

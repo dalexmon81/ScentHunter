@@ -386,6 +386,82 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(parsed["currency_explicit"])
         self.assertEqual(parsed["availability"], "out_of_stock")
 
+    async def test_sabina_fetch_offers_expands_explicit_size_variants(self):
+        product_url = "https://www.sabina.com/en/perfume/123-example"
+        parent = {
+            "store": "Sabina",
+            "source": {"url": product_url, "name": "Example Eau de Parfum"},
+            "identity": {"store_product_id": {"value": "123", "source": "product_url"}},
+            "attributes": {
+                "size_ml": {"value": 100, "source": "page_title"},
+                "concentration": {"value": "Eau de Parfum", "source": "page_title"},
+            },
+            "offer": {"price": 79.90, "currency": "EUR", "availability": "in_stock"},
+            "raw_data": {"jsonld": {"offers": {"priceCurrency": "EUR"}}},
+            "variants": [
+                {
+                    "size_ml": 50, "price_num": 49.90, "currency": "EUR",
+                    "availability": "in_stock", "sku": "SAB-50",
+                    "url": product_url + "#/25-tama_o-50_ml",
+                },
+                {
+                    "size_ml": 100, "price_num": 79.90, "currency": "EUR",
+                    "availability": "out_of_stock", "sku": "SAB-100",
+                    "url": product_url + "#/26-tama_o-100_ml",
+                },
+            ],
+            "name": "Example Eau de Parfum",
+            "brand": "Example",
+            "url": product_url,
+        }
+        connector = LegacyScraperConnector(
+            "sabina",
+            SimpleNamespace(
+                extract_product_page=lambda session, url, query, authoritative_search: dict(parent)
+            ),
+        )
+
+        offers = await connector.fetch_offers(product_url)
+        self.assertEqual(len(offers), 2)
+        self.assertEqual(
+            [item["external_product_id"] for item in offers],
+            [item["url"] for item in parent["variants"]],
+        )
+        first = connector.parse_raw(offers[0])
+        second = connector.parse_raw(offers[1])
+        self.assertEqual(first["size_ml"], 50)
+        self.assertEqual(first["price"], "49.9")
+        self.assertEqual(first["sku"], "SAB-50")
+        self.assertEqual(first["availability"], "in_stock")
+        self.assertEqual(second["size_ml"], 100)
+        self.assertEqual(second["price"], "79.9")
+        self.assertEqual(second["sku"], "SAB-100")
+        self.assertEqual(second["availability"], "out_of_stock")
+
+        refreshed = await connector.fetch_price_and_stock(offers[0]["external_product_id"])
+        self.assertEqual(refreshed["external_product_id"], offers[0]["external_product_id"])
+        self.assertEqual(refreshed["price"], "49.9")
+        self.assertEqual(refreshed["availability"], "in_stock")
+
+    async def test_sabina_multiple_variants_without_distinct_urls_fail_closed(self):
+        product_url = "https://www.sabina.com/en/perfume/123-example"
+        parent = {
+            "url": product_url,
+            "offer": {"price": 79.90, "currency": "EUR", "availability": "in_stock"},
+            "variants": [
+                {"size_ml": 50, "price_num": 49.90, "url": product_url},
+                {"size_ml": 100, "price_num": 79.90, "url": product_url},
+            ],
+        }
+        connector = LegacyScraperConnector(
+            "sabina",
+            SimpleNamespace(
+                extract_product_page=lambda session, url, query, authoritative_search: dict(parent)
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "distinct retailer variant URLs"):
+            await connector.fetch_offers(product_url)
+
     async def test_parfumcity_fetch_rejects_non_retailer_hosts(self):
         connector = LegacyScraperConnector(
             "parfumcity",
