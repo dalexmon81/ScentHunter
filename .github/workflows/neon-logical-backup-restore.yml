@@ -110,6 +110,48 @@ jobs:
           print("DISPOSABLE_SOURCE_PREFLIGHT=PASS")
           PY
 
+      - name: Verify exact disposable Neon branch before export
+        env:
+          RESTORE_EXPECTED_DATABASE: scenthunter_offerfirst
+          RESTORE_EXPECTED_BRANCH_ID: br-orange-unit-ba8jyfps
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+          import psycopg
+
+          source_url = os.environ["RESTORE_EXPORT_DATABASE_URL"].strip()
+          parsed = urlsplit(source_url)
+          if parsed.scheme not in ("postgres", "postgresql"):
+              raise SystemExit("Source must be a PostgreSQL URL")
+          if (parsed.path or "").lstrip("/") != os.environ["RESTORE_EXPECTED_DATABASE"]:
+              raise SystemExit("Source database does not match the approved disposable database")
+
+          with psycopg.connect(source_url, options="-c default_transaction_read_only=on") as conn:
+              identity = conn.execute("""
+                  SELECT current_database(), current_setting('neon.branch_id', true),
+                         current_user, r.rolsuper, r.rolcreatedb, r.rolcreaterole,
+                         r.rolreplication, r.rolbypassrls,
+                         has_database_privilege(current_user, current_database(), 'CREATE'),
+                         pg_has_role(current_user, 'pg_read_all_data', 'member')
+                  FROM pg_roles r WHERE r.rolname = current_user
+              """).fetchone()
+              read_only = conn.execute("SHOW transaction_read_only").fetchone()[0]
+              print("BACKUP_SOURCE_IDENTITY", {
+                  "database": identity[0], "branch_id": identity[1],
+                  "role": identity[2], "transaction_read_only": read_only
+              })
+              if identity[0] != os.environ["RESTORE_EXPECTED_DATABASE"]:
+                  raise SystemExit("Connected database mismatch")
+              if identity[1] != os.environ["RESTORE_EXPECTED_BRANCH_ID"]:
+                  raise SystemExit("Connected Neon branch is not the approved disposable clone")
+              if any(identity[3:8]) or identity[8] or not identity[9]:
+                  raise SystemExit("Source role is not restricted to read-only catalog access")
+              if read_only != "on":
+                  raise SystemExit("Source connection is not read-only")
+          print("BACKUP_SOURCE_PREFLIGHT=PASS")
+          PY
+
       - name: Export disposable Neon database with pg_dump
         shell: bash
         env:
@@ -146,6 +188,7 @@ jobs:
         env:
           RESTORE_TARGET_DATABASE_URL: postgresql://restore_test:local_restore_only_password@127.0.0.1:5432/scenthunter_restore_check
           RESTORE_EXPECTED_DATABASE: ${{ inputs.expected_database || 'scenthunter_offerfirst' }}
+          RESTORE_EXPECTED_BRANCH_ID: br-orange-unit-ba8jyfps
         run: python backend/scripts/logical_backup_restore_smoke.py
 
       - name: Report dump size without publishing database contents
