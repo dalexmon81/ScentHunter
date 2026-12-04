@@ -726,3 +726,38 @@ def test_missing_notino_brand_is_recovered_from_product_url_path():
     )
     assert normalized is not None
     assert normalized["brand"] == "Yves Saint Laurent"
+
+def test_reader_product_prefers_destination_url_over_unrelated_page_concentration(monkeypatch):
+    product = {
+        "@type": "Product",
+        "name": "Sauvage pour homme 100 ml",
+        "brand": {"name": "Dior"},
+        "offers": {"price": "89.90", "priceCurrency": "EUR"},
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        "<h1>Sauvage pour homme 100 ml</h1>"
+        "<section>Découvrez aussi Eau de Cologne dans nos recommandations.</section>"
+    )
+
+    class Response:
+        text = html
+
+    monkeypatch.setattr(scraper, "_request", lambda *args, **kwargs: Response())
+    url = "https://www.notino.fr/dior/sauvage-eau-de-parfum-pour-homme/p-15676582/"
+    candidate = {
+        "url": url,
+        "name": "Dior Sauvage",
+        "card_text": "Dior Sauvage",
+        "source": "known-product-url",
+    }
+    row = scraper._reader_product(
+        object(), candidate, "Dior Sauvage Eau de Parfum", _allow_variants=False
+    )
+    assert row is not None
+    assert row["concentration"] == "Eau de Parfum"
+    normalized = scraper._normalise_public_offer(
+        row, "Dior Sauvage Eau de Parfum 100 ml"
+    )
+    assert normalized is not None
+    assert normalized["concentration"] == "Eau de Parfum"
