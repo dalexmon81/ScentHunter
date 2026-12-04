@@ -528,6 +528,21 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
                 parser.assert_not_called()
 
 
+    async def test_required_retailers_reject_credentials_and_nonstandard_ports(self):
+        parser = Mock(return_value={"url": "https://www.deloox.be/product/123", "name": "Example"})
+        connector = LegacyScraperConnector(
+            "deloox", SimpleNamespace(extract_product_page=parser)
+        )
+        for invalid_url in (
+            "https://user@www.deloox.be/product/123",
+            "https://www.deloox.be:444/product/123",
+        ):
+            with self.subTest(url=invalid_url):
+                with self.assertRaisesRegex(ValueError, "canonical HTTPS retailer host"):
+                    await connector.fetch_product(invalid_url)
+        parser.assert_not_called()
+
+
     async def test_required_retailers_reject_off_domain_parser_destinations(self):
         cases = {
             "deloox": "https://www.deloox.be/products/example",
