@@ -118,9 +118,10 @@ class NotinoApiShConnector(StoreConnector):
         if self.country not in COUNTRIES:
             raise ValueError("unsupported Notino/API.SH country")
         self.api_key = (api_key if api_key is not None else os.environ.get("APISH_API_KEY", "")).strip()
-        self.discovery_query = (
-            discovery_query if discovery_query is not None
-            else os.environ.get(f"SCENTHUNTER_NOTINO_APISH_QUERY_{self.country.upper()}", "parfum")
+        self.discovery_query = str(
+            discovery_query
+            or os.environ.get(f"SCENTHUNTER_NOTINO_APISH_QUERY_{self.country.upper()}", "")
+            or "parfum"
         ).strip()
         if not self.api_key:
             raise ValueError("APISH_API_KEY is required; connector remains disabled without it")
