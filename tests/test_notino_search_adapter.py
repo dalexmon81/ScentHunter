@@ -513,7 +513,7 @@ def test_reader_product_uses_destination_url_when_heading_omits_concentration(mo
     }
     html = (
         f'<script type="application/ld+json">{json.dumps(product)}</script>'
-        "<h1>Sauvage pour homme</h1>"
+        "<h1>Sauvage pour homme 100 ml</h1>"
     )
 
     class Response:
