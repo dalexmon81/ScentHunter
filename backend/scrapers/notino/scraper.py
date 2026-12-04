@@ -1883,9 +1883,10 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
     if _requested_size_conflicts(f"{name} {size_ml:g} ml", query):
         return None
 
-    concentration = (
-        _extract_concentration(item.get("concentration") or item.get("annotation") or name)
-        or _extract_concentration(raw_url)
+    # The product destination URL identifies the selected Notino variant.
+    # Ignore unrelated concentration labels elsewhere on a reader page.
+    concentration = _destination_concentration(
+        safe_url, item.get("concentration"), item.get("annotation"), name
     )
     return {
         **item,
