@@ -4,7 +4,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from app.connectors.base import DiscoveryPage
+from app.connectors.base import ConnectorUnavailable, DiscoveryPage
 from app.connectors.notino_public import NotinoPublicStorefrontConnector
 from app.connectors.registry import PersistenceStrategy, build_store_connector, resolve_connector_registration
 from scrapers.notino import scraper
