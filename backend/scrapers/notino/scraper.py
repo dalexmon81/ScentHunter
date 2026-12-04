@@ -402,6 +402,24 @@ def displayname(name: str, url: str = "") -> str:
     return _display_name(name, url)
 
 
+def _destination_concentration(url: Any, *page_evidence: Any) -> str:
+    """Prefer the destination product URL over unrelated page-wide text.
+
+    Notino pages can contain recommendations for other concentrations. The
+    product URL identifies the destination variant and must win when it has
+    an explicit concentration slug. Page evidence is only a fallback when
+    the URL itself is generic.
+    """
+    from_url = _extract_concentration(url)
+    if from_url:
+        return from_url
+    for evidence in page_evidence:
+        concentration = _extract_concentration(evidence)
+        if concentration:
+            return concentration
+    return ""
+
+
 def _extract_concentration(text: Any) -> str:
     """Extract one explicit fragrance concentration from a title, annotation or URL slug."""
     low = re.sub(r"\bp\s+\d+\b", " ", _norm(text)).strip()
@@ -1303,7 +1321,7 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
                 continue
             output.append(result(
                 name, variant_price, structured_stock if structured_stock is not None else _stock(text),
-                candidate["url"], variant_size, _extract_concentration(text) or _extract_concentration(name),
+                candidate["url"], variant_size, _destination_concentration(candidate.get("url"), name, text),
                 _gender_marker(text) or _gender_marker(name), brand=structured_brand or candidate.get("brand", "")
             ))
         if output:
@@ -1321,7 +1339,7 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     size = structured_size or page_size or candidate.get("size_ml")
     if not _price_is_plausible(price, size):
         return None
-    concentration = _extract_concentration(text) or _extract_concentration(name) or _extract_concentration(candidate.get("card_text")) or _extract_concentration(candidate.get("url"))
+    concentration = _destination_concentration(candidate.get("url"), name, candidate.get("card_text"), text)
     gender = _gender_marker(text) or _gender_marker(name) or _gender_marker(candidate.get("card_text"))
     return result(
         name, price, stock, candidate["url"], size, concentration, gender,
