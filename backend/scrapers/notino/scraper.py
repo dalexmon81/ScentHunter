@@ -365,6 +365,13 @@ def _clean_name(text: Any) -> str:
     value = re.sub(r"(?<=\d)(?=[A-Za-z])|(?<=[A-Za-z])(?=\d)", " ", value)
     value = RATING_RE.sub(" ", value)
     value = re.sub(r"\b(?:avec le code|with code)\b.*$", " ", value, flags=re.I)
+    # Search-reader titles sometimes append a variant count and a campaign
+    # paragraph to the product name. Keep the actual product title only.
+    value = re.sub(r"\b\d+\s+variantes?\b.*$", " ", value, flags=re.I)
+    value = re.sub(
+        r"\b(?:la reduction s applique|code de reduction|code promo|reduction cyber)\b.*$",
+        " ", value, flags=re.I,
+    )
     value = re.sub(r"\b(?:shoppingdays|cadeaux? offerts?|livraison offerte)\b.*$", " ", value, flags=re.I)
     value = re.sub(
         r"\b(?:en stock|in stock|ajouter au panier|add to cart|disponible|available|"
