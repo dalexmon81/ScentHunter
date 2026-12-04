@@ -42,10 +42,6 @@ jobs:
           --health-retries 20
     env:
       RESTORE_EXPORT_DATABASE_URL: ${{ secrets.RESTORE_DRILL_DATABASE_URL }}
-      RESTORE_TARGET_DATABASE_URL: postgresql://restore_test:local_restore_only_password@127.0.0.1:5432/restore_validation
-      RESTORE_EXPECTED_DATABASE: ${{ inputs.expected_database }}
-      PG_CONTAINER_ID: ${{ job.services.restore-postgres.id }}
-      PGOPTIONS: "-c default_transaction_read_only=on"
 
     steps:
       - name: Checkout tested branch
@@ -61,6 +57,8 @@ jobs:
 
       - name: Require isolated, read-only source credential
         shell: bash
+        env:
+          PG_CONTAINER_ID: ${{ job.services.restore-postgres.id }}
         run: |
           set -euo pipefail
           if [[ -z "${RESTORE_EXPORT_DATABASE_URL:-}" ]]; then
@@ -74,9 +72,14 @@ jobs:
 
       - name: Export disposable Neon database with pg_dump
         shell: bash
+        env:
+          PG_CONTAINER_ID: ${{ job.services.restore-postgres.id }}
         run: |
           set -euo pipefail
-          docker exec -e RESTORE_EXPORT_DATABASE_URL="${RESTORE_EXPORT_DATABASE_URL}" "${PG_CONTAINER_ID}" \
+          docker exec \
+            -e RESTORE_EXPORT_DATABASE_URL="${RESTORE_EXPORT_DATABASE_URL}" \
+            -e PGOPTIONS="-c default_transaction_read_only=on" \
+            "${PG_CONTAINER_ID}" \
             bash -ceu 'pg_dump --format=custom --no-owner --no-acl --verbose --file=/tmp/scenthunter-logical.dump "$RESTORE_EXPORT_DATABASE_URL"'
           docker exec "${PG_CONTAINER_ID}" pg_restore --list /tmp/scenthunter-logical.dump >/tmp/scenthunter-dump-toc.txt
           test -s /tmp/scenthunter-dump-toc.txt
@@ -84,6 +87,8 @@ jobs:
 
       - name: Restore dump into a clean PostgreSQL database
         shell: bash
+        env:
+          PG_CONTAINER_ID: ${{ job.services.restore-postgres.id }}
         run: |
           set -euo pipefail
           docker exec "${PG_CONTAINER_ID}" createdb -U restore_test scenthunter_restore_check
@@ -95,8 +100,11 @@ jobs:
       - name: Compare restored schema and every table row count
         env:
           RESTORE_TARGET_DATABASE_URL: postgresql://restore_test:local_restore_only_password@127.0.0.1:5432/scenthunter_restore_check
+          RESTORE_EXPECTED_DATABASE: ${{ inputs.expected_database || 'scenthunter_offerfirst' }}
         run: python backend/scripts/logical_backup_restore_smoke.py
 
       - name: Report dump size without publishing database contents
         if: always()
+        env:
+          PG_CONTAINER_ID: ${{ job.services.restore-postgres.id }}
         run: docker exec "${PG_CONTAINER_ID}" stat -c 'LOGICAL_DUMP_BYTES=%s' /tmp/scenthunter-logical.dump || true
