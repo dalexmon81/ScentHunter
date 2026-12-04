@@ -484,6 +484,7 @@ def parse_product_html(html, final_url, query):
     if requested_variant_ids and (
         selected_variant is None
         or str(selected_variant.get("id") or "") != str(requested_variant_ids[0])
+        or selected_variant.get("price") in (None, "")
     ):
         # Never attach the first/default product offer to a different variant URL.
         return None
@@ -520,14 +521,15 @@ def parse_product_html(html, final_url, query):
             except (TypeError, ValueError):
                 selected_price = None
         selected_price = parse_price(selected_price)
-        if selected_price is not None:
-            price = selected_price
+        if selected_price is None:
+            return None
+        price = selected_price
         selected_currency = clean(selected_variant.get("currency"))
         if selected_currency:
             explicit_currency = selected_currency
         selected_sku = clean(selected_variant.get("sku"))
         if selected_sku:
-            if sku and sku != selected_sku:
+            if sku != selected_sku:
                 # Product-level GTIN cannot safely identify a sibling variant.
                 gtin = None
             sku = selected_sku
