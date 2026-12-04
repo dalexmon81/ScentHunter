@@ -1,7 +1,7 @@
 """Persist a verified refresh observation without changing canonical identity."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import urlparse
 from uuid import UUID
@@ -51,6 +51,19 @@ def refresh_offer_observation(
     if store.slug == "notino-fr" and not direct_notino and not source_updated_at:
         raise ValueError("Notino refresh missing retailer source_updated_at")
     captured_at = datetime.now(timezone.utc)
+    observed_at = observation.get("captured_at")
+    if direct_notino:
+        if not observed_at:
+            raise ValueError("Notino direct refresh missing captured_at")
+        try:
+            parsed_capture_time = datetime.fromisoformat(str(observed_at).replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("Notino direct refresh captured_at is invalid") from None
+        if parsed_capture_time.tzinfo is None:
+            raise ValueError("Notino direct refresh captured_at must include a timezone")
+        captured_at = parsed_capture_time.astimezone(timezone.utc)
+        if captured_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+            raise ValueError("Notino direct refresh captured_at cannot be in the future")
     if source_updated_at:
         try:
             parsed_source_time = datetime.fromisoformat(str(source_updated_at).replace("Z", "+00:00"))
