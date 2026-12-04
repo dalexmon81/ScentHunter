@@ -74,12 +74,17 @@ def refresh_offer_observation(
         captured_at = parsed_source_time.astimezone(timezone.utc)
         if captured_at > datetime.now(timezone.utc):
             raise ValueError("retailer source_updated_at cannot be in the future")
+    raw_payload = {
+        "refresh_observation": observation,
+        "source": source,
+        "currency_explicit": True,
+    }
+    if source_updated_at:
+        raw_payload["source_updated_at"] = source_updated_at
     raw = IngestionRaw(
         store_id=offer.store_id,
         external_product_id=offer.external_product_id,
-        raw_payload={"refresh_observation": observation, "source": source,
-                     "source_updated_at": source_updated_at,
-                     "currency_explicit": True},
+        raw_payload=raw_payload,
         status="promoted",
         product_variant_id=offer.product_variant_id,
         match_method="existing_offer_identity_refresh",
