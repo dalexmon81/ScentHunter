@@ -197,13 +197,23 @@ class TestPhase3PostgreSQLPersistenceContract(unittest.TestCase):
                 self.assertNotEqual(first_offer, distinct_offer)
 
                 self.assertEqual(
-                    session.scalar(select(func.count()).select_from(Offer)), 2,
+                    session.scalar(
+                        select(func.count()).select_from(Offer).where(Offer.store_id == store.id)
+                    ), 2,
                 )
                 self.assertEqual(
-                    session.scalar(select(func.count()).select_from(PriceHistory)), 3,
+                    session.scalar(
+                        select(func.count()).select_from(PriceHistory).join(
+                            Offer, PriceHistory.offer_id == Offer.id
+                        ).where(Offer.store_id == store.id)
+                    ), 3,
                 )
                 self.assertEqual(
-                    session.scalar(select(func.count()).select_from(MatchAudit)), 3,
+                    session.scalar(
+                        select(func.count()).select_from(MatchAudit).join(
+                            Offer, MatchAudit.offer_id == Offer.id
+                        ).where(Offer.store_id == store.id)
+                    ), 3,
                 )
                 first = session.get(Offer, first_offer)
                 repeated_observation = session.get(IngestionRaw, repeated_raw)
