@@ -201,22 +201,24 @@ def _concentration_classes(value: Any) -> set[str]:
     """Return explicit concentration classes present in source text or URL slugs."""
     low = _norm(value)
     classes: set[str] = set()
-    if re.search(r"\bextrait(?: de parfum)?\b|\bparfum extrait\b", low):
-        classes.add("extrait")
-    if re.search(r"\bparfum intense\b", low):
-        classes.add("parfum_intense")
-    if re.search(r"\beau de parfum\b|\bedp\b", low):
-        classes.add("edp")
-    if re.search(r"\beau de toilette\b|\bedt\b", low):
-        classes.add("edt")
-    if re.search(r"\beau de cologne\b|\bedc\b", low):
-        classes.add("edc")
-    if re.search(r"\beau fraiche\b", low):
-        classes.add("eau_fraiche")
-    if not classes and re.search(r"\bparfum\b", low):
+    patterns = (
+        (r"\\bextrait(?: de parfum)?\\b|\\bparfum extrait\\b", "extrait"),
+        (r"\\bparfum intense\\b", "parfum_intense"),
+        (r"\\beau de parfum\\b|\\bedp\\b", "edp"),
+        (r"\\beau de toilette\\b|\\bedt\\b", "edt"),
+        (r"\\beau de cologne\\b|\\bedc\\b", "edc"),
+        (r"\\beau fraiche\\b", "eau_fraiche"),
+    )
+    residual = low
+    for pattern, label in patterns:
+        if re.search(pattern, low):
+            classes.add(label)
+        residual = re.sub(pattern, " ", residual)
+    # A trailing generic "Parfum" is a distinct concentration. Do not treat
+    # names such as "Parfum d'Empire" as a concentration marker.
+    if re.search(r"\\bparfum(?:\\s+\\d+(?:[.,]\\d+)?\\s*(?:ml|cl|l|oz))?$", residual.strip()):
         classes.add("parfum")
     return classes
-
 
 def _query_matches_name(name: str, query: str, evidence: Any = "") -> bool:
     requested_concentrations = _concentration_classes(query)
