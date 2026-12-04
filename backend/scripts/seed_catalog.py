@@ -109,15 +109,16 @@ def _normalize_gtin(value: object) -> str:
 
 
 def extract_variant_gtin(variant: dict) -> str | None:
-    """Read the catalog's plural GTIN field without silently losing identities.
+    """Extract GTIN/EAN/barcode fields while rejecting conflicting identities.
 
-    ProductVariant currently stores one GTIN. Multiple distinct codes require
-    a dedicated variant-GTIN table and therefore block this import explicitly.
+    Retailer-specific product IDs are deliberately not inspected here. The
+    original field names and values remain available in the evidence payload.
     """
     values: list[object] = []
-    singular = variant.get("gtin")
-    if singular not in (None, ""):
-        values.append(singular)
+    for field in ("gtin", "ean", "barcode", "barcode_number"):
+        value = variant.get(field)
+        if value not in (None, ""):
+            values.append(value)
     plural = variant.get("gtins", [])
     if plural in (None, ""):
         plural = []
