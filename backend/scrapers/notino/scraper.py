@@ -1174,7 +1174,10 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     structured_stock: Optional[bool] = None
     for record in records:
         rec_name, rec_brand, rec_url, rec_price, rec_size = _structured_record_to_evidence(record)
-        if rec_name and _query_matches_name(rec_name, query, evidence=rec_url or candidate["url"]):
+        if rec_name and _query_matches_name(
+            f"{rec_brand} {rec_name}".strip(), query,
+            evidence=rec_url or candidate["url"],
+        ):
             structured_name = rec_name
             structured_brand = rec_brand
             structured_price = rec_price or ""
@@ -1202,14 +1205,17 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
         if key in {"og:title", "twitter:title", "title"} and content:
             authoritative_titles.append(content)
     for record in records:
-        rec_name, _rec_brand, _rec_url, _rec_price, _rec_size = _structured_record_to_evidence(record)
+        rec_name, rec_brand, _rec_url, _rec_price, _rec_size = _structured_record_to_evidence(record)
         if rec_name:
-            authoritative_titles.append(rec_name)
+            authoritative_titles.append(f"{rec_brand} {rec_name}".strip())
 
     # A present H1 is the strongest identity signal and cannot be
     # overridden by a matching related-product JSON-LD item elsewhere on page.
     if primary_headings and not any(
-        _query_matches_name(title, query, evidence=candidate["url"]) and not _has_non_perfume_marker(title)
+        _query_matches_name(
+            f"{structured_brand or candidate.get('brand', '')} {title}".strip(),
+            query, evidence=candidate["url"],
+        ) and not _has_non_perfume_marker(title)
         for title in primary_headings
     ):
         return None
@@ -1224,18 +1230,27 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     name_candidates: List[str] = []
     for tag in soup.find_all(["h1", "h2", "h3", "title", "strong"], limit=80):
         name = _clean_name(tag.get_text(" ", strip=True))
-        if name and _query_matches_name(name, query, evidence=candidate["url"]) and not _has_non_perfume_marker(name):
+        if name and _query_matches_name(
+            f"{structured_brand or candidate.get('brand', '')} {name}".strip(),
+            query, evidence=candidate["url"],
+        ) and not _has_non_perfume_marker(name):
             name_candidates.append(name)
     for meta in soup.find_all("meta"):
         key = str(meta.get("property") or meta.get("name") or "").casefold()
         content = _clean_name(meta.get("content") or "")
-        if key in {"og:title", "twitter:title", "title"} and content and _query_matches_name(content, query, evidence=candidate["url"]):
+        if key in {"og:title", "twitter:title", "title"} and content and _query_matches_name(
+            f"{structured_brand or candidate.get('brand', '')} {content}".strip(),
+            query, evidence=candidate["url"],
+        ):
             name_candidates.append(content)
 
     name = structured_name or (max(name_candidates, key=lambda item: _query_score(item, query)) if name_candidates else "")
     if not name:
         name = _clean_name(candidate.get("name") or "") or _clean_name(_slug_name(candidate["url"]))
-    if not name or not _query_matches_name(name, query, evidence=candidate["url"]) or _has_non_perfume_marker(name):
+    if not name or not _query_matches_name(
+        f"{structured_brand or candidate.get('brand', '')} {name}".strip(),
+        query, evidence=candidate["url"],
+    ) or _has_non_perfume_marker(name):
         return None
 
     # If this page itself is an explicitly different size and no sibling page
