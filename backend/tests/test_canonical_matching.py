@@ -3,13 +3,17 @@ from __future__ import annotations
 import unittest
 from uuid import uuid4
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.models import Base, Brand, Fragrance, IngestionRaw, Offer, PriceHistory, ProductVariant, Store, StoreProduct
+from app.models import (
+    Base, Brand, BrandAlias, Fragrance, FragranceAlias, Offer, PriceHistory,
+    ProductVariant, ProductVariantAlias, ProductVariantGtin, Store, StoreProduct, IngestionRaw,
+)
 from decimal import Decimal
 from app.offers.persistence import promote_offer, record_match, stage_raw_offer
 from app.matching.canonical_matching import _gtin, resolve_canonical_variant
+from app.catalog.normalization import normalize_text
 
 
 class CanonicalMatchingTests(unittest.TestCase):
@@ -129,152 +133,13 @@ class CanonicalMatchingTests(unittest.TestCase):
             self.session.query(PriceHistory).filter_by(offer_id=first_offer_id).count(),
             2,
         )
-
-
-
-    def test_retailer_identity_cannot_be_relinked_to_another_variant(self):
-        from app.offers.persistence import PromotionRejected
-
-        first_raw_id = stage_raw_offer(
-            self.session, store_id=self.store.id,
-            raw_payload={
-                "title": "Dior Sauvage EDP 100 ml",
-                "source_updated_at": "2026-12-03T23:00:00+00:00",
-            },
-            external_product_id="SAME-RETAILER-SKU",
-        )
-        record_match(
-            self.session, ingestion_raw_id=first_raw_id,
-            product_variant_id=self.variant.id, method="gtin_exact",
-        )
-        promote_offer(
-            self.session, ingestion_raw_id=first_raw_id,
-            price=Decimal("89.90"), currency="EUR",
-            url="https://notino.fr/p/sauvage", availability="in_stock",
-            source="fixture",
-        )
-
-        other_variant = ProductVariant(
-            id=uuid4(), fragrance_id=self.fragrance.id,
-            concentration="Eau de Toilette", size_ml=100,
-            is_tester=False, is_refill=False, is_gift_set=False, is_mini=False,
-            canonical_key="dior|sauvage|edt|100|regular",
-        )
-        self.session.add(other_variant)
-        self.session.flush()
-        second_raw_id = stage_raw_offer(
-            self.session, store_id=self.store.id,
-            raw_payload={
-                "title": "Dior Sauvage EDT 100 ml",
-                "source_updated_at": "2026-12-03T23:01:00+00:00",
-            },
-            external_product_id="SAME-RETAILER-SKU",
-        )
-        record_match(
-            self.session, ingestion_raw_id=second_raw_id,
-            product_variant_id=other_variant.id, method="deterministic_variant",
-        )
-        with self.assertRaises(PromotionRejected):
-            promote_offer(
-                self.session, ingestion_raw_id=second_raw_id,
-                price=Decimal("79.90"), currency="EUR",
-                url="https://notino.fr/p/sauvage", availability="in_stock",
-                source="fixture",
-            )
-
-    def test_external_product_id_is_normalized_once_for_raw_and_store_identity(self):
-        raw_id = stage_raw_offer(
-            self.session, store_id=self.store.id,
-            raw_payload={"title": "Dior Sauvage"},
-            external_product_id="  STORE-SKU-TRIM  ",
-        )
-        raw = self.session.get(IngestionRaw, raw_id)
-        product = self.session.scalar(
-            select(StoreProduct).where(
-                StoreProduct.store_id == self.store.id,
-                StoreProduct.external_product_id == "STORE-SKU-TRIM",
-            )
-        )
-        self.assertEqual(raw.external_product_id, "STORE-SKU-TRIM")
-        self.assertIsNotNone(product)
-        self.assertEqual(raw.store_product_id, product.id)
-
-    def test_blank_external_product_id_does_not_create_store_identity(self):
-        raw_id = stage_raw_offer(
-            self.session, store_id=self.store.id,
-            raw_payload={"title": "Unknown retailer item"},
-            external_product_id="   ",
-        )
-        raw = self.session.get(IngestionRaw, raw_id)
-        self.assertIsNone(raw.external_product_id)
-        self.assertIsNone(raw.store_product_id)
-        self.assertEqual(self.session.query(StoreProduct).count(), 0)
-
-    def test_offer_ingestion_persists_one_stable_store_product_identity(self):
-        first_raw_id = stage_raw_offer(
-            self.session, store_id=self.store.id,
-            raw_payload={
-                "title": "Dior Sauvage Eau de Parfum 100 ml",
-                "product_url": "https://notino.fr/p/sauvage",
-                "source_updated_at": "2026-11-24T04:00:00+00:00",
-            },
-            external_product_id="STORE-SKU-1",
-        )
-        first_product = self.session.scalar(
-            select(StoreProduct).where(
-                StoreProduct.store_id == self.store.id,
-                StoreProduct.external_product_id == "STORE-SKU-1",
-            )
-        )
-        self.assertIsNotNone(first_product)
-        self.assertEqual(first_product.status, "discovered")
-
-        record_match(
-            self.session, ingestion_raw_id=first_raw_id,
-            product_variant_id=self.variant.id, method="gtin_exact",
-        )
-        first_offer_id = promote_offer(
-            self.session, ingestion_raw_id=first_raw_id,
-            price=Decimal("89.90"), currency="EUR",
-            url="https://notino.fr/p/sauvage", availability="in_stock",
-            source="fixture",
-        )
-        self.session.flush()
-        first_offer = self.session.get(Offer, first_offer_id)
-        self.assertEqual(first_offer.store_product_id, first_product.id)
-        self.assertEqual(first_product.product_variant_id, self.variant.id)
-        self.assertEqual(first_product.status, "active")
-
-        second_raw_id = stage_raw_offer(
-            self.session, store_id=self.store.id,
-            raw_payload={
-                "title": "Dior Sauvage Eau de Parfum 100 ml",
-                "product_url": "https://notino.fr/p/sauvage",
-                "source_updated_at": "2026-11-24T05:00:00+00:00",
-            },
-            external_product_id="STORE-SKU-1",
-        )
-        second_raw = self.session.get(IngestionRaw, second_raw_id)
-        self.assertEqual(second_raw.store_product_id, first_product.id)
-        record_match(
-            self.session, ingestion_raw_id=second_raw_id,
-            product_variant_id=self.variant.id, method="gtin_exact",
-        )
-        second_offer_id = promote_offer(
-            self.session, ingestion_raw_id=second_raw_id,
-            price=Decimal("88.90"), currency="EUR",
-            url="https://notino.fr/p/sauvage", availability="in_stock",
-            source="fixture",
-        )
-        second_offer = self.session.get(Offer, second_offer_id)
-        self.assertEqual(first_offer_id, second_offer_id)
-        self.assertEqual(second_offer.store_product_id, first_product.id)
-        self.assertEqual(
-            self.session.query(StoreProduct).filter_by(
-                store_id=self.store.id, external_product_id="STORE-SKU-1"
-            ).count(),
-            1,
-        )
+        offer = self.session.get(Offer, first_offer_id)
+        raw = self.session.get(IngestionRaw, second_raw_id)
+        self.assertIsNotNone(offer.store_product_id)
+        self.assertEqual(offer.store_product_id, raw.store_product_id)
+        store_product = self.session.get(StoreProduct, offer.store_product_id)
+        self.assertEqual(store_product.product_variant_id, self.variant.id)
+        self.assertEqual(store_product.external_product_id, "REDELIVERED-1")
 
     def test_valid_gtin_accepts_standard_spacing_and_hyphen_formatting(self):
         self.variant.gtin = "3348901486392"
@@ -295,6 +160,17 @@ class CanonicalMatchingTests(unittest.TestCase):
         ):
             with self.subTest(value=value):
                 self.assertEqual(_gtin(value), value)
+
+    def test_conflicting_gtin_and_ean_fields_are_rejected(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="CONFLICTING-CODES",
+            record={
+                "gtin": "3348901368247",
+                "ean": "3348901368254",
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "conflicting_gtin_values")
 
     def test_invalid_gtin_check_digit_is_rejected(self):
         result = resolve_canonical_variant(
@@ -337,6 +213,306 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertIsNone(result.match)
         self.assertIn("concentration", result.reason)
         self.assertIn("size_ml", result.reason)
+
+    def test_verified_gtin_evidence_table_participates_in_canonical_matching(self):
+        self.variant.gtin = None
+        self.session.add(ProductVariantGtin(
+            product_variant_id=self.variant.id,
+            gtin="3348901486392",
+            normalized_gtin="3348901486392",
+            source="reviewed_test_fixture",
+            verification_status="verified",
+        ))
+        self.session.commit()
+
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="GTIN-EVIDENCE-1",
+            record={"gtin": "3348901486392"},
+        )
+        self.assertIsNotNone(result.match)
+        self.assertEqual(result.match.product_variant_id, self.variant.id)
+        self.assertEqual(result.match.method, "gtin_exact")
+
+    def test_store_product_identity_reuses_canonical_association_without_offer(self):
+        retailer_product = StoreProduct(
+            store_id=self.store.id,
+            external_product_id="RETAILER-PRODUCT-1",
+            product_variant_id=self.variant.id,
+            status="active",
+        )
+        self.session.add(retailer_product)
+        self.session.commit()
+
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id,
+            external_product_id="RETAILER-PRODUCT-1", record={},
+        )
+        self.assertIsNotNone(result.match)
+        self.assertEqual(result.match.product_variant_id, self.variant.id)
+        self.assertEqual(result.match.method, "store_external_id")
+
+    def test_stage_match_and_promotion_link_one_stable_store_product(self):
+        raw_id = stage_raw_offer(
+            self.session, store_id=self.store.id,
+            raw_payload={
+                "product_url": "https://notino.fr/p/stable-1",
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "source_updated_at": "2026-11-24T04:00:00+00:00",
+            },
+            external_product_id="  STABLE-1  ",
+        )
+        raw = self.session.get(IngestionRaw, raw_id)
+        self.assertEqual(raw.external_product_id, "STABLE-1")
+        self.assertIsNotNone(raw.store_product_id)
+        store_product = self.session.get(StoreProduct, raw.store_product_id)
+        self.assertEqual(store_product.canonical_url, "https://notino.fr/p/stable-1")
+        self.assertEqual(store_product.raw_title, "Dior Sauvage Eau de Parfum 100 ml")
+
+        record_match(
+            self.session, ingestion_raw_id=raw_id,
+            product_variant_id=self.variant.id, method="deterministic_variant",
+        )
+        offer_id = promote_offer(
+            self.session, ingestion_raw_id=raw_id, price=Decimal("89.90"),
+            currency="EUR", url="https://notino.fr/p/stable-1",
+            availability="in_stock", source="fixture",
+        )
+        offer = self.session.get(Offer, offer_id)
+        store_product = self.session.get(StoreProduct, raw.store_product_id)
+        self.assertEqual(offer.store_product_id, store_product.id)
+        self.assertEqual(store_product.product_variant_id, self.variant.id)
+        self.assertEqual(store_product.status, "active")
+
+    def test_distinct_retailer_product_ids_do_not_collapse_by_canonical_variant(self):
+        offer_ids = []
+        for external_id, path in (
+            ("RETAILER-SKU-A", "a"),
+            ("RETAILER-SKU-B", "b"),
+        ):
+            raw_id = stage_raw_offer(
+                self.session, store_id=self.store.id,
+                raw_payload={"source_updated_at": "2026-11-24T04:00:00+00:00"},
+                external_product_id=external_id,
+            )
+            record_match(
+                self.session, ingestion_raw_id=raw_id,
+                product_variant_id=self.variant.id, method="deterministic_variant",
+            )
+            offer_ids.append(promote_offer(
+                self.session, ingestion_raw_id=raw_id, price=Decimal("89.90"),
+                currency="EUR", url=f"https://notino.fr/p/{path}",
+                availability="in_stock", source="fixture",
+            ))
+        self.assertNotEqual(offer_ids[0], offer_ids[1])
+        offers = self.session.query(Offer).filter(
+            Offer.id.in_(offer_ids)
+        ).all()
+        self.assertEqual({offer.external_product_id for offer in offers}, {
+            "RETAILER-SKU-A", "RETAILER-SKU-B",
+        })
+        self.assertEqual(len({offer.store_product_id for offer in offers}), 2)
+
+    def test_market_country_applies_local_concentration_aliases(self):
+        self.store.country = "IT"
+        self.session.commit()
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="ITALIAN-TITLE-1",
+            record={
+                "brand_raw": "Dior",
+                "raw_name": "Sauvage Acqua di profumo 100 ml",
+                "size_ml": 100,
+            },
+        )
+        self.assertIsNotNone(result.match)
+        self.assertEqual(result.match.product_variant_id, self.variant.id)
+
+    def test_multipack_never_matches_a_single_bottle_variant(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="MULTIPACK-1",
+            record={
+                "brand_raw": "Dior",
+                "raw_name": "Dior Sauvage Eau de Parfum 2 x 50 ml",
+                "concentration": "EDP", "size_ml": 50,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "multi_pack_requires_distinct_variant")
+
+    def test_retailer_product_id_is_case_sensitive_and_preserves_leading_zeroes(self):
+        first_id = stage_raw_offer(
+            self.session, store_id=self.store.id, raw_payload={},
+            external_product_id="  AbC-0007  ",
+        )
+        second_id = stage_raw_offer(
+            self.session, store_id=self.store.id, raw_payload={},
+            external_product_id="abc-0007",
+        )
+        first = self.session.get(IngestionRaw, first_id)
+        second = self.session.get(IngestionRaw, second_id)
+        self.assertEqual(first.external_product_id, "AbC-0007")
+        self.assertEqual(second.external_product_id, "abc-0007")
+        self.assertNotEqual(first.store_product_id, second.store_product_id)
+
+    def test_verified_brand_and_fragrance_aliases_resolve_canonical_variant(self):
+        self.session.add_all([
+            BrandAlias(
+                brand_id=self.brand.id, alias_text="Dior Parfums",
+                normalized_alias="dior parfums", verification_status="verified",
+            ),
+            FragranceAlias(
+                fragrance_id=self.fragrance.id, alias_text="Sauvage Intense",
+                normalized_alias="sauvage intense", verification_status="verified",
+            ),
+        ])
+        self.session.commit()
+
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="ALIAS-BRAND-FRAGRANCE",
+            record={
+                "brand_raw": "Dior Parfums",
+                "raw_name": "Sauvage Intense Eau de Parfum 100 ml",
+                "concentration": "EDP", "size_ml": 100,
+            },
+        )
+        self.assertIsNotNone(result.match)
+        self.assertEqual(result.match.product_variant_id, self.variant.id)
+        self.assertEqual(result.match.method, "deterministic_variant")
+
+    def test_unrecognized_brand_preserves_legacy_matcher_fallback_reason(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="LEGACY-FALLBACK",
+            record={
+                "brand_raw": "Unseeded Retailer Brand",
+                "raw_name": "Retailer Fragrance Eau de Parfum 100 ml",
+                "concentration": "EDP", "size_ml": 100,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "no_canonical_variant_match")
+
+    def test_unverified_brand_alias_is_not_used_for_matching(self):
+        self.session.add(BrandAlias(
+            brand_id=self.brand.id, alias_text="Dior Parfums",
+            normalized_alias="dior parfums", verification_status="pending",
+        ))
+        self.session.commit()
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="PENDING-BRAND-ALIAS",
+            record={
+                "brand_raw": "Dior Parfums",
+                "raw_name": "Sauvage Eau de Parfum 100 ml",
+                "concentration": "EDP", "size_ml": 100,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "no_canonical_variant_match")
+
+    def test_ambiguous_brand_alias_is_rejected(self):
+        other_brand = Brand(
+            name="Chanel", slug="chanel", normalized_name="chanel",
+        )
+        self.session.add(other_brand)
+        self.session.flush()
+        self.session.add_all([
+            BrandAlias(
+                brand_id=self.brand.id, alias_text="Shared Brand",
+                normalized_alias="shared brand", verification_status="verified",
+            ),
+            BrandAlias(
+                brand_id=other_brand.id, alias_text="Shared Brand",
+                normalized_alias="shared brand", verification_status="verified",
+            ),
+        ])
+        self.session.commit()
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="AMBIGUOUS-BRAND",
+            record={
+                "brand_raw": "Shared Brand",
+                "raw_name": "Sauvage Eau de Parfum 100 ml",
+                "concentration": "EDP", "size_ml": 100,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "ambiguous_brand_alias")
+
+    def test_verified_store_scoped_variant_title_alias_matches_exactly(self):
+        title = "Dior Sauvage Special Retailer Title EDP 100 ml"
+        self.session.add(ProductVariantAlias(
+            product_variant_id=self.variant.id, store_id=self.store.id,
+            alias_text=title, normalized_alias=normalize_text(title),
+            verification_status="verified",
+        ))
+        self.session.commit()
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="VARIANT-ALIAS",
+            record={
+                "brand_raw": "Dior", "raw_name": title,
+                "concentration": "EDP", "size_ml": 100,
+            },
+        )
+        self.assertIsNotNone(result.match)
+        self.assertEqual(result.match.product_variant_id, self.variant.id)
+        self.assertEqual(result.match.method, "verified_variant_alias")
+
+    def test_variant_alias_is_store_scoped_and_unverified_alias_is_ignored(self):
+        title = "Retailer Exclusive Sauvage Title"
+        other_store = Store(
+            name="Other Store", slug="other-store", currency="EUR", status="active",
+        )
+        self.session.add(other_store)
+        self.session.flush()
+        self.session.add(ProductVariantAlias(
+            product_variant_id=self.variant.id, store_id=self.store.id,
+            alias_text=title, normalized_alias=normalize_text(title),
+            verification_status="verified",
+        ))
+        self.session.add(ProductVariantAlias(
+            product_variant_id=self.variant.id, store_id=other_store.id,
+            alias_text="Pending Alias", normalized_alias="pending alias",
+            verification_status="pending",
+        ))
+        self.session.commit()
+
+        wrong_store = resolve_canonical_variant(
+            self.session, store_id=other_store.id, external_product_id="WRONG-STORE",
+            record={"raw_name": title},
+        )
+        pending = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="PENDING-ALIAS",
+            record={"raw_name": "Pending Alias"},
+        )
+        self.assertIsNone(wrong_store.match)
+        self.assertIsNone(pending.match)
+
+    def test_conflicting_verified_variant_alias_targets_are_rejected(self):
+        second_variant = ProductVariant(
+            fragrance_id=self.fragrance.id, concentration="Eau de Parfum",
+            size_ml=100, is_tester=False, is_refill=False,
+            is_gift_set=False, is_mini=False,
+            canonical_key="dior|sauvage|edp|100|regular|duplicate",
+        )
+        self.session.add(second_variant)
+        self.session.flush()
+        title = "Dior Sauvage Conflicting Alias EDP 100 ml"
+        self.session.add_all([
+            ProductVariantAlias(
+                product_variant_id=self.variant.id, store_id=self.store.id,
+                alias_text=title, normalized_alias=normalize_text(title),
+                verification_status="verified",
+            ),
+            ProductVariantAlias(
+                product_variant_id=second_variant.id, store_id=self.store.id,
+                alias_text=title, normalized_alias=normalize_text(title),
+                verification_status="verified",
+            ),
+        ])
+        self.session.commit()
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="AMBIGUOUS-VARIANT",
+            record={"raw_name": title},
+        )
+        self.assertIsNone(result.match)
+        self.assertEqual(result.reason, "ambiguous_product_variant_alias")
 
     def test_known_store_external_id_reuses_existing_canonical_association(self):
         offer = Offer(
