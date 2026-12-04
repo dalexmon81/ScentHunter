@@ -1,24 +1,29 @@
-# Notino API.SH provider — legacy, inactive
+# Notino API.SH provider — Catalog-First
 
-API.SH is an independent third-party data provider, not a Notino-owned API.
-It is **not used** by the Catalog-First Notino worker or by the Notino
-scraper's search entrypoint. It is not approved as a production source.
+API.SH is an independent third-party provider for public Notino shop data. It is not an official Notino API and this integration does not imply commercial authorization from Notino.
 
-The current worker uses the direct Notino.fr public-storefront connector in
-`backend/app/connectors/notino_public.py`. That connector makes bounded
-requests to the retailer storefront, does not use login credentials or
-proxies, and fails closed when the retailer blocks a request or the product
-page lacks explicit evidence.
+## Runtime selection
 
-The old helper `_search_apish` and its smoke script remain only as isolated
-legacy code pending a separate cleanup. The manual API.SH live-probe workflow
-has been removed from the active PR branch. Do not configure or dispatch API.SH
-for production ingestion.
+The Catalog-First Notino worker supports an opt-in provider selector:
 
-Any future use of API.SH would require a separate provider review, written
-commercial permission for the intended data use, explicit freshness semantics,
-pagination/identity handling, and independent end-to-end tests. Provider
-retrieval time must never be represented as a Notino source-update timestamp.
+- `SCENTHUNTER_NOTINO_PROVIDER=api_sh` selects API.SH.
+- `APISH_API_KEY` is read only from the runtime environment; never commit it.
+- `SCENTHUNTER_NOTINO_APISH_QUERY_FR` is optional; the default discovery query is `parfum`.
+- If the selector is absent, the existing direct Notino connector remains selected.
+- This change does not set secrets, activate workers, or deploy anything.
 
-No API.SH live request, PostgreSQL write, worker activation, migration, or
-production deployment is part of this PR change.
+## Freshness and publication
+
+Every API.SH request uses `fresh=1` to bypass the provider's documented 24-hour cache. The connector records API.SH's `fetched_at` and `cached` metadata. An offer can pass the Notino freshness gate only when the response is explicitly uncached and the provider's source-fetch timestamp is timezone-aware, not in the future, and no older than 15 minutes.
+
+This timestamp is stored as a provider observation time. It is not described as a Notino retailer-update timestamp. Missing, cached, malformed, or stale timestamps fail closed.
+
+Offers still pass through StoreProduct persistence, canonical variant matching, explicit currency/price/availability checks and the shared Offer publication gate. User-facing searches remain catalog-only.
+
+## Cost guard
+
+API.SH documents 1,000 free credits per month and one credit per Notino search or product request. The integration does not buy credits or configure automatic top-ups. Before adding the key to a runtime, set the API.SH key's monthly credit cap to 1,000 and a daily spend limit in the provider dashboard. This repository change makes no provider account or billing changes.
+
+## Current activation status
+
+The connector and tests are added behind an opt-in runtime setting. No API key is present in source control, no live API request has been made, no production secret has been changed, and no worker/deploy/database operation has been run. Activation and live acceptance require the operator's API key and a separate production configuration approval.
