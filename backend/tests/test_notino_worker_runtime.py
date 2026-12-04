@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import Base, IngestionRun, Offer, Store
-from app.connectors.base import ConnectorUnavailable, DiscoveredProduct
+from app.connectors.base import ConnectorUnavailable, DiscoveredProduct, DiscoveryPage
 from app.offers.ingestion import ConnectorIngestionResult
 from app.workers import notino_runtime
 from app.workers.runtime import clear_handlers, get_handler
@@ -85,6 +85,39 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
             self.assertEqual(run.status, "completed")
             self.assertEqual(run.products_discovered, 1)
+
+    def test_discovery_passes_opaque_page_cursor_through_shared_dispatch(self):
+        class OpaqueCursorConnector(FakeNotinoConnector):
+            async def discover_products(self, *, cursor=None, limit=100):
+                raise AssertionError("worker must consume discover_page, not discover_products")
+
+            async def discover_page(self, *, cursor=None, limit=100):
+                self.received_cursor = cursor
+                return DiscoveryPage(
+                    items=(DiscoveredProduct(
+                        external_product_id="CJ-opaque",
+                        product_url="https://www.notino.fr/product/cj-opaque",
+                    ),),
+                    next_cursor="opaque-next-token",
+                    has_more=True,
+                )
+
+        connector = OpaqueCursorConnector()
+        with patch.object(notino_runtime, "_connector", return_value=connector), \\
+             patch.object(notino_runtime, "enqueue_offer_fetch") as enqueue_fetch, \\
+             patch.object(notino_runtime, "enqueue_discovery") as enqueue_next:
+            result = notino_runtime.handle_notino_discovery({
+                "store_id": str(self.store_id),
+                "cursor": "opaque-start-token",
+                "limit": 10,
+            })
+
+        self.assertEqual(connector.received_cursor, "opaque-start-token")
+        self.assertEqual(result["next_cursor"], "opaque-next-token")
+        enqueue_fetch.assert_called_once_with(self.store_id, "CJ-opaque")
+        enqueue_next.assert_called_once_with(
+            self.store_id, cursor="opaque-next-token", limit=10
+        )
 
     def test_discovery_reports_products_that_failed_to_queue(self):
         with patch.object(notino_runtime, "enqueue_offer_fetch", side_effect=RuntimeError("queue unavailable")):
