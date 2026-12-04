@@ -49,6 +49,23 @@ def test_discover_page_returns_continuation_only_when_more_products_exist(monkey
     assert all(item.product_url.startswith("https://www.notino.fr/") for item in page.items)
 
 
+def test_discovery_fails_closed_when_successful_search_pages_return_no_candidates(monkeypatch):
+    connector = NotinoPublicStorefrontConnector()
+    monkeypatch.setattr(connector, "_queries", lambda: ("Dior parfum",))
+    monkeypatch.setattr(
+        connector,
+        "_discover_query",
+        lambda _query: ([], {
+            "strategy": "direct-html+jsonld-only",
+            "direct": [{"status": 200}],
+            "reader": [],
+            "sitemap_used": False,
+        }),
+    )
+    with __import__("pytest").raises(ConnectorUnavailable, match="no product candidates"):
+        asyncio.run(connector.discover_products())
+
+
 def test_direct_fetch_rejects_credentialed_and_nonstandard_port_urls():
     connector = NotinoPublicStorefrontConnector()
     for url in (
