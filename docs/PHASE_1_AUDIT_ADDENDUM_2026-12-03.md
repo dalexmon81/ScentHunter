@@ -1,3 +1,21 @@
+# Follow-up — 4 December 2026
+
+The Notino findings below describe the state observed on 3 December 2026.
+PR #1082 subsequently replaces the Catalog-First worker's CJ/VIV connector
+with `app.connectors.notino_public.NotinoPublicStorefrontConnector`. The
+registry, worker, canonical ingestion/promotion, refresh, and catalog-search
+paths now use direct public-page observations. The old feed parser and
+bootstrap scripts remain legacy-only; the scheduled/manual CJ import workflow
+has been removed from this PR branch.
+
+This is a code-path migration, not proof of permission from Notino. Public
+storefront access remains subject to the retailer's terms, robots rules, and
+any technical restrictions. The direct connector does not use login, proxies,
+or anti-bot workarounds and fails closed on blocked requests. Written
+commercial/technical approval and live end-to-end acceptance remain open.
+
+---
+
 # Phase 1 — repository audit addendum (2026-12-03)
 
 **Audited base:** `main` at `888d0dbae80a12ea80647796c92a4f3a236807a9`  
