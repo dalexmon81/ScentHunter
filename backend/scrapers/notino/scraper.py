@@ -1139,7 +1139,17 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     # A discovered product page can be a sibling size rather than the exact
     # requested variant. Do NOT reject it yet: its page can contain links to
     # the exact sibling variant that the search engine failed to discover.
-    page_size = _extract_size(text)
+    metric_page_sizes = {
+        _size_to_ml(number, unit)
+        for number, unit in _requested_sizes(text)
+        if unit in {"ml", "cl", "dl", "l"}
+        and _size_to_ml(number, unit) > 0
+        and float(_size_to_ml(number, unit)).is_integer()
+    }
+    # A page-level size is usable only when the whole page contains one
+    # unambiguous metric size. Variant pages with several sizes must provide
+    # explicit size/price pairs or remain unresolved.
+    page_size = next(iter(metric_page_sizes)) if len(metric_page_sizes) == 1 else None
     page_size_conflicts = page_size is not None and _requested_size_conflicts(text, query)
 
     # Notino often links all bottle-size variants from the page of whichever
