@@ -33,7 +33,7 @@ SAMPLE = b"""<?xml version="1.0" encoding="UTF-8"?>
 
 
 class NotinoAffiliateFeedTests(unittest.TestCase):
-    def test_notino_discovery_does_not_race_the_dedicated_production_import(self):
+    def test_legacy_sqlite_discovery_defers_to_direct_catalog_first_worker(self):
         import catalog_engine
 
         class Cursor:
@@ -51,8 +51,9 @@ class NotinoAffiliateFeedTests(unittest.TestCase):
              patch.object(catalog_engine.importlib, "import_module") as import_module:
             result = catalog_engine.discover_store("notino")
 
-        self.assertEqual(result["status"], "FEED_IMPORT_MANAGED_EXTERNALLY")
-        self.assertEqual(result["reason"], "dedicated_notino_cj_feed_workflow")
+        self.assertEqual(result["status"], "DIRECT_WORKER_MANAGED_EXTERNALLY")
+        self.assertEqual(result["source"], "notino_public_storefront")
+        self.assertEqual(result["reason"], "dedicated_notino_catalog_first_worker")
         import_module.assert_not_called()
 
     def test_staged_slug_matches_catalog_slug_for_normalized_paths(self):
@@ -308,149 +309,22 @@ class NotinoAffiliateFeedTests(unittest.TestCase):
             "?url=https%3A%2F%2Fwww.notino.de%2Frasasi%2Fhawas%2F"
         ))
 
-    def test_search_validates_cj_urls_without_changing_other_retailers(self):
+    def test_notino_variant_url_never_returns_affiliate_click_urls(self):
         import catalog_engine
-
-        product = "https://www.notino.fr/dior/sauvage-eau-de-parfum/"
-        click = "https://www.anrdoezrs.net/click-101918103-13485502?url="
-
-        def link(destination):
-            return click + quote(destination, safe="")
-
-        valid = link(product)
-        tracking = link(product + "?utm_source=cj&utm_campaign=parfum%20homme")
-        cases = [
-            (valid, valid),
-            (tracking, tracking),
-            (link(product.replace("sauvage", "miss-dior")), product),
-            (valid.replace("www.anrdoezrs.net", "anrdoezrs.net.evil.example"), product),
-            (valid.replace("https://www.anrdoezrs.net", "http://www.anrdoezrs.net"), product),
-            (valid + "&url=", product),
-            (valid + "&%75rl=" + quote(product, safe=""), product),
-            (valid + "&%2575rl=" + quote(product, safe=""), product),
-            (valid + ";url=" + quote(product, safe=""), product),
-            (valid + "&sid=unobserved", product),
-            (link(product.replace("notino.fr", "notino.de")), product),
-            (valid.replace("click-101918103-13485502", "redirect"), product),
-            (valid + "#fragment", product),
-            (link(product + "?redirect=https%3A%2F%2Fevil.example"), product),
-            (link(product + "../other/"), product),
-            (link(product.replace("/dior/", "/dior%2Fother/")), product),
-            (link(product.replace("/dior/", "/dior%252Fother/")), product),
-            (link(product.replace("/dior/", "/dior%5Cother/")), product),
-            (valid + "&sid=%ZZ", product),
-            ("https://[invalid", product),
-            (product + "?variant=100", product + "?variant=100"),
-        ]
-        for raw, expected in cases:
-            with self.subTest(raw=raw):
-                self.assertEqual(catalog_engine._notino_variant_url(raw, product), expected)
-        encoded_product = "https://www.notino.fr/dior/parfum-%C3%A9dition/"
-        self.assertEqual(feed.validated_cj_offer_url(link(encoded_product), encoded_product), link(encoded_product))
-        for unsafe_path in (
-            "/dior/%2e%2e/other/",
-            "/dior%2Fother/",
-            "/dior%252Fother/",
-            "/dior%5Cother/",
-            "/dior;parameter/other/",
-            "/dior%3Bparameter/other/",
-        ):
-            unsafe_product = "https://www.notino.fr" + unsafe_path
-            with self.subTest(unsafe_path=unsafe_path):
-                self.assertIsNone(feed.validated_cj_offer_url(link(unsafe_product), unsafe_product))
-        self.assertIsNone(catalog_engine._store_allowed_variant_url("sabina", valid, product))
-        self.assertIsNone(catalog_engine._store_allowed_url("notino", valid, product))
-        self.assertIsNone(catalog_engine._notino_variant_url(valid, "https://evil.example/item"))
-
-    def test_cj_offer_survives_import_database_search_and_publication(self):
-        import catalog_engine
-        import main
-        from fastapi.testclient import TestClient
 
         product = "https://www.notino.fr/dior/sauvage-eau-de-parfum/"
         click = (
             "https://www.anrdoezrs.net/click-101918103-13485502?url="
             + quote(product, safe="")
         )
-        xml = f"""<rss xmlns:g="http://base.google.com/ns/1.0"><channel>
-          <item><g:id>SAUVAGE100</g:id><g:title>Dior Sauvage Eau de Parfum 100 ml</g:title>
-          <g:brand>Dior</g:brand><g:price>89.90 EUR</g:price>
-          <g:availability>in stock</g:availability><g:link>{html.escape(click)}</g:link>
-          <g:size>100 ml</g:size></item></channel></rss>""".encode()
+        self.assertEqual(catalog_engine._notino_variant_url(click, product), product)
+        self.assertEqual(catalog_engine._notino_variant_url(product, product), product)
+        self.assertIsNone(
+            catalog_engine._notino_variant_url(click, "https://evil.example/item")
+        )
+        self.assertIsNone(catalog_engine._store_allowed_variant_url("sabina", click, product))
 
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "catalog.sqlite"
-            with patch.object(catalog_engine, "DB_PATH", path), \
-                 patch.object(catalog_engine, "_SCHEMA_READY", False), \
-                 patch.object(catalog_engine, "ACTIVE_STORES", ("notino",)), \
-                 patch.object(catalog_engine, "_schedule_easycosmetic_missing_size_repairs"), \
-                 patch.object(catalog_engine, "_schedule_stale_price_repairs"), \
-                 patch.object(main, "_catalog_search_terms", return_value=["Dior Sauvage"]), \
-                 patch.object(main, "catalog_refresh_candidates", None), \
-                 patch.object(main, "STORES", ["notino"]):
-                catalog_engine.db().close()
-                self.assertEqual(feed.import_feed_bytes(xml)["imported_offers"], 1)
-                conn = catalog_engine.db()
-                row = conn.execute(
-                    "SELECT url, variant_url FROM store_product_variants WHERE store='notino'"
-                ).fetchone()
-                self.assertEqual((row["url"], row["variant_url"]), (product, click))
-                conn.close()
 
-                rows = catalog_engine.search_local("Dior Sauvage")
-                self.assertEqual([(r["product_url"], r["url"]) for r in rows], [(product, click)])
-                feed_rows = feed.search_feed("Dior Sauvage")["results"]
-                self.assertEqual([(r["product_url"], r["url"]) for r in feed_rows], [(product, click)])
-
-                # The legacy SQLite catalog remains available for internal diagnostics,
-                # but public search must fail closed rather than publish its contents.
-                from fastapi import HTTPException
-                from app.api import catalog_search
-                with patch.object(
-                    catalog_search, "_engine",
-                    side_effect=HTTPException(
-                        status_code=503,
-                        detail="Canonical public search requires the PostgreSQL catalog",
-                    ),
-                ):
-                    response = TestClient(main.app).get(
-                        "/search", params={"q": "Dior Sauvage"}
-                    )
-                self.assertEqual(response.status_code, 503)
-
-                conn = catalog_engine.db()
-                conn.execute(
-                    "UPDATE store_product_variants SET variant_url=? WHERE store='notino'",
-                    (click + "&url=",),
-                )
-                conn.commit()
-                conn.close()
-                self.assertEqual(catalog_engine.search_local("Dior Sauvage")[0]["url"], product)
-                self.assertEqual(feed.search_feed("Dior Sauvage")["results"][0]["url"], product)
-                with patch.object(
-                    catalog_search, "_engine",
-                    side_effect=HTTPException(
-                        status_code=503,
-                        detail="Canonical public search requires the PostgreSQL catalog",
-                    ),
-                ):
-                    response = TestClient(main.app).get(
-                        "/search", params={"q": "Dior Sauvage"}
-                    )
-                self.assertEqual(response.status_code, 503)
-                conn = catalog_engine.db()
-                conn.execute("DROP TABLE catalog_search_fts")
-                conn.commit()
-                conn.close()
-                self.assertEqual(catalog_engine.search_local("Dior Sauvage")[0]["url"], product)
-                conn = catalog_engine.db()
-                conn.execute(
-                    "UPDATE store_product_variants SET variant_url=? WHERE store='notino'", (click,)
-                )
-                conn.commit()
-                conn.close()
-                legacy_rows = catalog_engine.search_local("Dior Sauvage")
-                self.assertEqual([(r["product_url"], r["url"]) for r in legacy_rows], [(product, click)])
 
     def test_missing_credentials_are_reported_without_secrets(self):
         values = {

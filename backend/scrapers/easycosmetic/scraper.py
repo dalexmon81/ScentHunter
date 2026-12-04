@@ -858,7 +858,10 @@ def search(query: str) -> List[Dict[str, Any]]:
             if variant_url and variant_url not in seen_urls:
                 seen_urls.add(variant_url)
                 product_urls.append(variant_url)
-        if url not in seen_urls:
+        # Explicit variant URLs are the sellable identities. Avoid also
+        # enqueueing the unqualified parent URL, which can duplicate the
+        # default variant under a second StoreProduct identity.
+        if not discovered and url not in seen_urls:
             seen_urls.add(url)
             product_urls.append(url)
 

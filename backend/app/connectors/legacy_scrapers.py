@@ -160,8 +160,15 @@ class LegacyScraperConnector(StoreConnector):
                         raise ConnectorUnavailable(f"{self.store_key} returned an invalid search report")
                     status = str(report.get("status") or "").lower()
                     details = report.get("details") if isinstance(report.get("details"), Mapping) else {}
-                    if status in {"timeout", "unavailable", "blocked", "error"} or details.get("technical_failure"):
-                        unavailable = ConnectorUnavailable(f"{self.store_key} discovery failed: {report.get('error') or status}")
+                    if (
+                        status in {"timeout", "unavailable", "blocked", "error"}
+                        or details.get("technical_failure")
+                        or (status == "partial" and report.get("verified") is not True)
+                    ):
+                        unavailable = ConnectorUnavailable(
+                            f"{self.store_key} discovery failed or was not verified: "
+                            f"{report.get('error') or status}"
+                        )
                         if self.store_key in {"parfumcity", "perfumemarket"}:
                             failures = list(details.get("discovery_errors") or []) + list(details.get("fetch_errors") or [])
                             retry_after = details.get("retry_after_seconds")
@@ -258,6 +265,35 @@ class LegacyScraperConnector(StoreConnector):
         parsed = urlparse(url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValueError("external_product_id must be an absolute product URL")
+        allowed_hosts = {
+            "deloox": {"deloox.be", "www.deloox.be"},
+            "sabina": {"sabina.com", "www.sabina.com"},
+            "easycosmetic": {"easycosmetic.de", "www.easycosmetic.de"},
+            "parfumzentrum": {"parfum-zentrum.de", "www.parfum-zentrum.de"},
+        }
+        host = (parsed.hostname or "").lower().rstrip(".")
+        safe_authority = (
+            parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
+        )
+        if self.store_key == "bplatz":
+            if (
+                parsed.scheme != "https" or not safe_authority
+                or not (host == "bplatz.de" or host.endswith(".bplatz.de"))
+            ):
+                raise ValueError(
+                    "bplatz external_product_id must use the canonical HTTPS retailer host"
+                )
+        elif self.store_key in allowed_hosts:
+            if (
+                parsed.scheme != "https" or not safe_authority
+                or host not in allowed_hosts[self.store_key]
+            ):
+                raise ValueError(
+                    f"{self.store_key} external_product_id must use the canonical HTTPS retailer host"
+                )
+
         session = requests.Session()
         try:
             if self.store_key == "perfumemarket":
@@ -345,21 +381,159 @@ class LegacyScraperConnector(StoreConnector):
                 raise unavailable from exc
             raise
         if isinstance(record, Mapping):
+            validated_urls: dict[str, str] = {}
+            allowed_hosts = {
+                "deloox": {"deloox.be", "www.deloox.be"},
+                "sabina": {"sabina.com", "www.sabina.com"},
+                "easycosmetic": {"easycosmetic.de", "www.easycosmetic.de"},
+                "parfumzentrum": {"parfum-zentrum.de", "www.parfum-zentrum.de"},
+            }
+            for field in ("url", "product_url"):
+                raw_returned_url = str(record.get(field) or "").strip()
+                if not raw_returned_url:
+                    continue
+                returned_url = self._product_url({"url": raw_returned_url})
+                if not returned_url:
+                    raise ValueError(
+                        f"{self.store_key} product parser returned an invalid URL"
+                    )
+                returned = urlparse(returned_url)
+                returned_host = (returned.hostname or "").lower().rstrip(".")
+                safe_authority = (
+                    returned.username is None
+                    and returned.password is None
+                    and returned.port in (None, 443)
+                )
+                if self.store_key == "bplatz":
+                    valid_host = (
+                        returned.scheme == "https" and safe_authority
+                        and (returned_host == "bplatz.de" or returned_host.endswith(".bplatz.de"))
+                    )
+                elif self.store_key in allowed_hosts:
+                    valid_host = (
+                        returned.scheme == "https" and safe_authority
+                        and returned_host in allowed_hosts[self.store_key]
+                    )
+                else:
+                    valid_host = True
+                if not valid_host:
+                    raise ValueError(
+                        f"{self.store_key} product response must remain on the canonical HTTPS retailer host"
+                    )
+                validated_urls[field] = returned_url
+
+            returned_url = (
+                validated_urls.get("product_url")
+                or validated_urls.get("url")
+                or url
+            )
             enriched = dict(record)
             enriched.setdefault("external_product_id", url)
-            enriched.setdefault("product_url", self._product_url(record) or url)
-            enriched.setdefault("url", self._product_url(record) or url)
+            enriched.setdefault("product_url", returned_url)
+            enriched.setdefault("url", returned_url)
             return enriched
         return record
 
     async def fetch_offers(self, product_key: str) -> Sequence[Mapping[str, Any]]:
         record = await self.fetch_product(product_key)
-        return (record,) if isinstance(record, Mapping) else ()
+        if not isinstance(record, Mapping):
+            return ()
+
+        # Sabina's existing parser exposes independently priced size
+        # combinations inside one parent product record. Expand only those
+        # explicit variants; never copy the parent-page price to a sibling.
+        variants = record.get("variants")
+        if self.store_key == "sabina" and isinstance(variants, Sequence) and not isinstance(variants, (str, bytes)):
+            variant_rows = [item for item in variants if isinstance(item, Mapping)]
+            if not variant_rows:
+                return (record,)
+
+            offers: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            parent_offer = record.get("offer") if isinstance(record.get("offer"), Mapping) else {}
+            parent_attributes = record.get("attributes") if isinstance(record.get("attributes"), Mapping) else {}
+            parent_identity = record.get("identity") if isinstance(record.get("identity"), Mapping) else {}
+            for variant in variant_rows:
+                variant_url = str(variant.get("url") or "").strip()
+                external_id = variant_url or str(product_key or "").strip()
+                if not external_id or external_id in seen_ids:
+                    raise ValueError(
+                        "Sabina variants require distinct retailer variant URLs; "
+                        "ambiguous variants are not published"
+                    )
+                parsed_url = urlparse(external_id)
+                if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+                    raise ValueError("Sabina variant URL must be an absolute HTTP(S) URL")
+                if self.store_key == "sabina":
+                    host = (parsed_url.hostname or "").lower().rstrip(".")
+                    if parsed_url.scheme != "https" or host not in {"sabina.com", "www.sabina.com"}:
+                        raise ValueError("Sabina variant URL must remain on the HTTPS Sabina retailer host")
+                seen_ids.add(external_id)
+
+                currency = str(variant.get("currency") or record.get("currency") or "EUR").strip().upper()
+                availability = str(variant.get("availability") or "unknown").strip().lower()
+                child = dict(record)
+                child["external_product_id"] = external_id
+                child["product_url"] = external_id
+                child["url"] = external_id
+                child["price_num"] = variant.get("price_num")
+                child["price"] = variant.get("price_num")
+                child["currency"] = currency
+                child["availability"] = availability
+                child["available"] = (
+                    True if availability == "in_stock"
+                    else False if availability == "out_of_stock"
+                    else None
+                )
+                child["size_ml"] = variant.get("size_ml")
+                # Parent-page identifiers may describe only the default size.
+                # Never copy them to sibling size offers without variant evidence.
+                for field in ("sku", "gtin", "mpn"):
+                    value = variant.get(field)
+                    child[field] = value if value not in (None, "") else None
+
+                child_offer = dict(parent_offer)
+                child_offer.update({
+                    "price": variant.get("price_num"),
+                    "currency": currency,
+                    "availability": availability,
+                })
+                child["offer"] = child_offer
+
+                child_attributes = dict(parent_attributes)
+                child_attributes["size_ml"] = {
+                    "value": variant.get("size_ml"),
+                    "source": "sabina_explicit_variant",
+                }
+                child["attributes"] = child_attributes
+
+                child_identity = dict(parent_identity)
+                for field in ("sku", "gtin", "mpn"):
+                    value = child.get(field)
+                    if value:
+                        child_identity[field] = {
+                            "value": value,
+                            "source": "sabina_explicit_variant",
+                        }
+                    else:
+                        child_identity.pop(field, None)
+                child["identity"] = child_identity
+                offers.append(child)
+            return tuple(offers)
+
+        return (record,)
 
     async def fetch_price_and_stock(self, offer_id: str) -> Mapping[str, Any]:
-        record = await self.fetch_product(offer_id)
+        records = await self.fetch_offers(offer_id)
+        record = next(
+            (
+                item for item in records
+                if str(item.get("external_product_id") or "") == str(offer_id)
+            ),
+            None,
+        )
         if not isinstance(record, Mapping):
-            raise LookupError(f"{self.store_key}_product_not_found")
+            raise LookupError(f"{self.store_key}_offer_not_found")
         parsed = self.parse_raw(record)
         return {
             "external_product_id": str(offer_id),

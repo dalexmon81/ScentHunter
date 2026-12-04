@@ -12,12 +12,13 @@ from uuid import UUID
 
 from sqlalchemy import or_, select
 
-from app.connectors.base import ConnectorUnavailable
+from app.connectors.base import ConnectorUnavailable, DiscoveryPage
 from app.discovery.dispatch import dispatch_discovered_products
-from app.extraction.product import extract_product_record, extract_price_stock_observation
-from app.connectors.legacy_scrapers import (
-    build_legacy_connector,
-    connector_key_for_store_slug,
+from app.extraction.product import extract_offer_records, extract_price_stock_observation
+from app.connectors.registry import (
+    PersistenceStrategy,
+    build_store_connector,
+    resolve_connector_registration,
 )
 from app.models import Offer, Store
 from app.monitoring.connector_health import record_connector_failure, record_connector_success
@@ -45,45 +46,66 @@ def _active_store(store_id: UUID) -> tuple[Store, str]:
         store = session.get(Store, store_id)
         if store is None or store.status != "active":
             raise ValueError("store_id must identify an active catalog store")
-        connector_key = connector_key_for_store_slug(store.slug)
-        if connector_key is None:
-            raise ValueError(f"no legacy scraper connector is registered for store {store.slug}")
-        return store, connector_key
+        registration = resolve_connector_registration(store.slug)
+        if store.slug == "notino-fr":
+            raise ValueError("Notino must use its dedicated direct storefront worker runtime")
+        return store, registration.connector_key
 
 
 def _connector_for(store_slug: str):
-    connector_key = connector_key_for_store_slug(store_slug)
-    if connector_key is None:
-        raise ValueError(f"unsupported legacy store slug: {store_slug}")
-    return build_legacy_connector(connector_key)
+    return build_store_connector(store_slug)
+
+
+
+def _persist_record_for_store(session, *, store: Store, connector, raw_record: dict, matcher):
+    """Select persistence by exact store registration; Bplatz cannot fall through."""
+    registration = resolve_connector_registration(store.slug)
+    if registration.persistence_strategy is PersistenceStrategy.BPLATZ_PHASE2:
+        from app.offers.bplatz_adapter import persist_bplatz_record
+
+        parsed_record = connector.parse_raw(raw_record)
+        if not isinstance(parsed_record, Mapping):
+            raise TypeError("Bplatz parser must return a mapping")
+        return persist_bplatz_record(
+            session, store_id=store.id, raw_record=dict(parsed_record), matcher=matcher,
+        )
+    if registration.persistence_strategy is not PersistenceStrategy.SHARED:
+        raise ValueError(
+            f"persistence strategy {registration.persistence_strategy.value} "
+            f"is not valid for the legacy worker"
+        )
+    return persist_connector_record(
+        session, connector=connector, store_id=store.id,
+        raw_record=raw_record, matcher=matcher,
+    )
 
 
 def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
     store_id = _store_id(payload)
-    store, connector_key = _active_store(store_id)
+    store, _ = _active_store(store_id)
     limit = int(payload.get("limit", 100))
     if limit < 1 or limit > 1000:
         raise ValueError("limit must be between 1 and 1000")
     cursor = payload.get("cursor")
-    if cursor is not None and not str(cursor).isdigit():
-        raise ValueError("cursor must be a non-negative integer")
-
     with notino_runtime._sessions()() as session, session.begin():
         run_id = start_ingestion_run(session, store_id=store_id)
 
-    connector = build_legacy_connector(connector_key)
+    connector = _connector_for(store.slug)
     try:
-        products = asyncio.run(connector.discover_products(
+        page = asyncio.run(connector.discover_page(
             cursor=str(cursor) if cursor is not None else None,
             limit=limit,
         ))
+        if not isinstance(page, DiscoveryPage):
+            raise TypeError("connector.discover_page must return DiscoveryPage")
+        products = page.items
         with notino_runtime._sessions()() as session, session.begin():
             record_connector_success(session, store_id=store_id)
 
         # Do not pre-filter discoveries with a retailer-specific matcher.
         # All references proceed to the shared canonical matching/publication gate.
         dispatch = dispatch_discovered_products(
-            store_id, products, cursor=str(cursor) if cursor is not None else None,
+            store_id, page, cursor=str(cursor) if cursor is not None else None,
             limit=limit, enqueue_fetch=enqueue_offer_fetch,
             enqueue_next_page=enqueue_discovery,
         )
@@ -121,7 +143,7 @@ def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
     store_id = _store_id(payload)
-    store, connector_key = _active_store(store_id)
+    store, _ = _active_store(store_id)
     external_id = str(payload.get("external_product_id") or "").strip()
     if not external_id:
         raise ValueError("external_product_id is required")
@@ -129,34 +151,68 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
     with notino_runtime._sessions()() as session, session.begin():
         run_id = start_ingestion_run(session, store_id=store_id)
 
-    connector = build_legacy_connector(connector_key)
+    connector = _connector_for(store.slug)
     try:
-        extracted = asyncio.run(extract_product_record(connector, external_id))
-        record = extracted.raw_payload if extracted is not None else None
-        if not isinstance(record, Mapping):
+        extracted_records = asyncio.run(extract_offer_records(connector, external_id))
+        if not extracted_records:
             raise LookupError(f"{store.slug}_product_not_found")
+        results = []
         with notino_runtime._sessions()() as session, session.begin():
             record_connector_success(session, store_id=store_id)
-            result = persist_connector_record(
-                session, connector=connector, store_id=store_id,
-                raw_record=dict(record), matcher=notino_runtime._matcher(),
-            )
+            matcher = notino_runtime._matcher()
+            created = updated = rejected = 0
+            for extracted in extracted_records:
+                record = dict(extracted.raw_payload)
+                record["_connector_provenance"] = extracted.provenance.as_dict()
+                existing = session.scalar(
+                    select(Offer.id).where(
+                        Offer.store_id == store.id,
+                        Offer.external_product_id == extracted.external_product_id,
+                    ).limit(1)
+                )
+                result = _persist_record_for_store(
+                    session, store=store, connector=connector,
+                    raw_record=record, matcher=matcher,
+                )
+                results.append(result)
+                if result.status == "promoted" and existing is None:
+                    created += 1
+                elif result.status == "promoted":
+                    updated += 1
+                elif result.status == "rejected":
+                    rejected += 1
             record_ingestion_progress(
                 session, run_id=run_id, products_discovered=1,
-                offers_created=1 if result.status == "promoted" else 0,
-                offers_rejected=1 if result.status == "rejected" else 0,
+                offers_created=created, offers_updated=updated,
+                offers_rejected=rejected,
+                error=";".join(item.reason for item in results if item.reason) or None,
             )
+            all_promoted = created + updated == len(results)
             finish_ingestion_run(
                 session, run_id=run_id,
-                status="completed" if result.status == "promoted" else "partial",
+                status="completed" if all_promoted else "partial",
             )
+        first = results[0]
         return {
-            "status": result.status,
+            "status": first.status if len(results) == 1 else (
+                "completed" if all_promoted else "partial"
+            ),
             "store": store.slug,
             "run_id": str(run_id),
-            "offer_id": str(result.offer_id) if result.offer_id else None,
-            "product_variant_id": str(result.product_variant_id) if result.product_variant_id else None,
-            "reason": result.reason,
+            "offer_id": str(first.offer_id) if first.offer_id else None,
+            "product_variant_id": str(first.product_variant_id) if first.product_variant_id else None,
+            "reason": first.reason,
+            "offers_processed": len(results),
+            "results": [
+                {
+                    "external_product_id": item.raw_payload.get("external_product_id"),
+                    "status": result.status,
+                    "offer_id": str(result.offer_id) if result.offer_id else None,
+                    "product_variant_id": str(result.product_variant_id) if result.product_variant_id else None,
+                    "reason": result.reason,
+                }
+                for item, result in zip(extracted_records, results)
+            ],
         }
     except Exception as exc:
         with notino_runtime._sessions()() as session, session.begin():
@@ -172,7 +228,7 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def handle_legacy_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
     store_id = _store_id(payload)
-    store, connector_key = _active_store(store_id)
+    store, _ = _active_store(store_id)
     external_id = str(payload.get("external_product_id") or "").strip()
     if not external_id:
         raise ValueError("external_product_id is required")
@@ -180,7 +236,7 @@ def handle_legacy_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
     with notino_runtime._sessions()() as session, session.begin():
         run_id = start_ingestion_run(session, store_id=store_id)
 
-    connector = build_legacy_connector(connector_key)
+    connector = _connector_for(store.slug)
     try:
         observation = asyncio.run(extract_price_stock_observation(connector, external_id))
         raw_record = observation.get("raw_record")

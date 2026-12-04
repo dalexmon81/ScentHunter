@@ -3,8 +3,9 @@ from __future__ import annotations
 import os
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from app.connectors.base import ConnectorUnavailable
 from app.connectors.legacy_scrapers import (
     LegacyScraperConnector,
     build_legacy_connector,
@@ -98,6 +99,25 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(products), 1)  # duplicate product URLs across seed queries collapse
         self.assertEqual(products[0].external_product_id, "https://shop.example/product/123")
         self.assertEqual(products[0].product_url, products[0].external_product_id)
+
+    async def test_unverified_partial_discovery_is_not_recorded_as_success(self):
+        scraper = SimpleNamespace(
+            search_stream=lambda query: {
+                "status": "partial",
+                "verified": False,
+                "results": [],
+                "error": None,
+                "details": {"reason": "empty_search_not_authoritatively_verified"},
+            }
+        )
+        connector = LegacyScraperConnector("parfumzentrum", scraper)
+        with patch.dict(
+            os.environ,
+            {"SCENTHUNTER_DISCOVERY_QUERIES_PARFUMZENTRUM": "Dior Sauvage"},
+        ):
+            with self.assertRaisesRegex(ConnectorUnavailable, "not verified"):
+                await connector.discover_products()
+
 
     async def test_deloox_uses_one_deadline_for_all_seed_queries(self):
         calls = []
@@ -385,6 +405,206 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parsed["currency"], "EUR")
         self.assertTrue(parsed["currency_explicit"])
         self.assertEqual(parsed["availability"], "out_of_stock")
+
+    async def test_sabina_fetch_offers_expands_explicit_size_variants(self):
+        product_url = "https://www.sabina.com/en/perfume/123-example"
+        parent = {
+            "store": "Sabina",
+            "source": {"url": product_url, "name": "Example Eau de Parfum"},
+            "identity": {
+                "store_product_id": {"value": "123", "source": "product_url"},
+                "sku": {"value": "PARENT-SKU", "source": "product_page"},
+                "gtin": {"value": "PARENT-GTIN", "source": "product_page"},
+            },
+            "sku": "PARENT-SKU",
+            "gtin": "PARENT-GTIN",
+            "attributes": {
+                "size_ml": {"value": 100, "source": "page_title"},
+                "concentration": {"value": "Eau de Parfum", "source": "page_title"},
+            },
+            "offer": {"price": 79.90, "currency": "EUR", "availability": "in_stock"},
+            "raw_data": {"jsonld": {"offers": {"priceCurrency": "EUR"}}},
+            "variants": [
+                {
+                    "size_ml": 50, "price_num": 49.90, "currency": "EUR",
+                    "availability": "in_stock", "sku": "SAB-50",
+                    "url": product_url + "#/25-tama_o-50_ml",
+                },
+                {
+                    "size_ml": 100, "price_num": 79.90, "currency": "EUR",
+                    "availability": "out_of_stock", "sku": "SAB-100",
+                    "url": product_url + "#/26-tama_o-100_ml",
+                },
+            ],
+            "name": "Example Eau de Parfum",
+            "brand": "Example",
+            "url": product_url,
+        }
+        connector = LegacyScraperConnector(
+            "sabina",
+            SimpleNamespace(
+                extract_product_page=lambda session, url, query, authoritative_search: dict(parent)
+            ),
+        )
+
+        offers = await connector.fetch_offers(product_url)
+        self.assertEqual(len(offers), 2)
+        self.assertEqual(
+            [item["external_product_id"] for item in offers],
+            [item["url"] for item in parent["variants"]],
+        )
+        first = connector.parse_raw(offers[0])
+        second = connector.parse_raw(offers[1])
+        self.assertEqual(first["size_ml"], 50)
+        self.assertEqual(first["price"], "49.9")
+        self.assertEqual(first["sku"], "SAB-50")
+        self.assertIsNone(first["gtin"])
+        self.assertNotIn("gtin", first["raw_payload"]["identity"])
+        self.assertEqual(first["availability"], "in_stock")
+        self.assertEqual(second["size_ml"], 100)
+        self.assertEqual(second["price"], "79.9")
+        self.assertEqual(second["sku"], "SAB-100")
+        self.assertEqual(second["availability"], "out_of_stock")
+
+        refreshed = await connector.fetch_price_and_stock(offers[0]["external_product_id"])
+        self.assertEqual(refreshed["external_product_id"], offers[0]["external_product_id"])
+        self.assertEqual(refreshed["price"], "49.9")
+        self.assertEqual(refreshed["availability"], "in_stock")
+
+    async def test_sabina_multiple_variants_without_distinct_urls_fail_closed(self):
+        product_url = "https://www.sabina.com/en/perfume/123-example"
+        parent = {
+            "url": product_url,
+            "offer": {"price": 79.90, "currency": "EUR", "availability": "in_stock"},
+            "variants": [
+                {"size_ml": 50, "price_num": 49.90, "url": product_url},
+                {"size_ml": 100, "price_num": 79.90, "url": product_url},
+            ],
+        }
+        connector = LegacyScraperConnector(
+            "sabina",
+            SimpleNamespace(
+                extract_product_page=lambda session, url, query, authoritative_search: dict(parent)
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "distinct retailer variant URLs"):
+            await connector.fetch_offers(product_url)
+
+    async def test_sabina_variants_reject_external_retailer_urls(self):
+        product_url = "https://www.sabina.com/en/perfume/123-example"
+        parent = {
+            "url": product_url,
+            "variants": [{
+                "size_ml": 50, "price_num": 49.90,
+                "url": "https://attacker.example/products/50ml",
+            }],
+        }
+        connector = LegacyScraperConnector(
+            "sabina",
+            SimpleNamespace(
+                extract_product_page=lambda session, url, query, authoritative_search: dict(parent)
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "HTTPS Sabina retailer host"):
+            await connector.fetch_offers(product_url)
+
+    async def test_required_retailers_reject_foreign_hosts_before_product_parser(self):
+        cases = {
+            "deloox": "https://www.deloox.be/products/example",
+            "sabina": "https://www.sabina.com/en/perfume/example",
+            "easycosmetic": "https://www.easycosmetic.de/p/example",
+            "parfumzentrum": "https://www.parfum-zentrum.de/p/example",
+        }
+        for store_key, valid_url in cases.items():
+            parser = Mock(return_value={"url": valid_url, "name": "Example"})
+            connector = LegacyScraperConnector(
+                store_key, SimpleNamespace(extract_product_page=parser)
+            )
+            with self.subTest(store=store_key):
+                with self.assertRaisesRegex(ValueError, "canonical HTTPS retailer host"):
+                    await connector.fetch_product(
+                        "https://attacker.example/products/example"
+                    )
+                parser.assert_not_called()
+
+
+    async def test_required_retailers_reject_credentials_and_nonstandard_ports(self):
+        parser = Mock(return_value={"url": "https://www.deloox.be/product/123", "name": "Example"})
+        connector = LegacyScraperConnector(
+            "deloox", SimpleNamespace(extract_product_page=parser)
+        )
+        for invalid_url in (
+            "https://user@www.deloox.be/product/123",
+            "https://www.deloox.be:444/product/123",
+        ):
+            with self.subTest(url=invalid_url):
+                with self.assertRaisesRegex(ValueError, "canonical HTTPS retailer host"):
+                    await connector.fetch_product(invalid_url)
+        parser.assert_not_called()
+
+
+    async def test_required_retailers_reject_off_domain_parser_destinations(self):
+        cases = {
+            "deloox": "https://www.deloox.be/products/example",
+            "sabina": "https://www.sabina.com/en/perfume/example",
+            "easycosmetic": "https://www.easycosmetic.de/p/example",
+            "parfumzentrum": "https://www.parfum-zentrum.de/p/example",
+        }
+        for store_key, valid_url in cases.items():
+            parser = Mock(return_value={
+                "url": valid_url,
+                "product_url": "https://attacker.example/products/redirected",
+                "name": "Example",
+            })
+            connector = LegacyScraperConnector(
+                store_key, SimpleNamespace(extract_product_page=parser)
+            )
+            with self.subTest(store=store_key):
+                with self.assertRaisesRegex(ValueError, "product response must remain"):
+                    await connector.fetch_product(valid_url)
+                parser.assert_called_once()
+
+
+    async def test_bplatz_fetch_rejects_non_retailer_hosts_and_http(self):
+        parser = Mock()
+        connector = LegacyScraperConnector(
+            "bplatz",
+            SimpleNamespace(extract_product_page=parser),
+        )
+        for url in (
+            "https://example.com/products/liquid-brun",
+            "http://bplatz.de/products/liquid-brun",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaisesRegex(ValueError, "canonical HTTPS retailer host"):
+                    await connector.fetch_product(url)
+        parser.assert_not_called()
+
+    async def test_bplatz_fetch_rejects_off_domain_redirect_result(self):
+        parser = Mock(return_value={
+            "name": "Liquid Brun",
+            "url": "https://attacker.example/products/liquid-brun",
+        })
+        connector = LegacyScraperConnector(
+            "bplatz",
+            SimpleNamespace(extract_product_page=parser),
+        )
+        with self.assertRaisesRegex(ValueError, "product response must remain"):
+            await connector.fetch_product(
+                "https://bplatz.de/products/liquid-brun"
+            )
+
+    async def test_bplatz_fetch_accepts_retailer_subdomain(self):
+        url = "https://en.bplatz.de/products/liquid-brun"
+        expected = {"name": "Liquid Brun", "url": url}
+        parser = Mock(return_value=expected)
+        connector = LegacyScraperConnector(
+            "bplatz",
+            SimpleNamespace(extract_product_page=parser),
+        )
+        record = await connector.fetch_product(url)
+        self.assertEqual(record["url"], url)
+        parser.assert_called_once()
 
     async def test_parfumcity_fetch_rejects_non_retailer_hosts(self):
         connector = LegacyScraperConnector(

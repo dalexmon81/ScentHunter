@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock
 from uuid import uuid4
 
-from app.connectors.base import DiscoveredProduct
+from app.connectors.base import DiscoveredProduct, DiscoveryPage
 from app.discovery.dispatch import dispatch_discovered_products
 
 
@@ -68,6 +68,32 @@ class DiscoveryDispatchTests(unittest.TestCase):
                 enqueue_fetch=Mock(), enqueue_next_page=Mock(),
             )
 
+
+    def test_dispatches_opaque_cursor_from_typed_page_without_interpreting_it(self):
+        next_page = Mock()
+        page = DiscoveryPage(items=self.products, next_cursor="eyJwYWdlIjoyfQ==", has_more=True)
+        result = dispatch_discovered_products(self.store_id, page, cursor="opaque-start", limit=2, enqueue_fetch=Mock(), enqueue_next_page=next_page)
+        self.assertEqual(result.next_cursor, "eyJwYWdlIjoyfQ==")
+        next_page.assert_called_once_with(self.store_id, cursor="eyJwYWdlIjoyfQ==", limit=2)
+
+    def test_typed_short_page_does_not_schedule_another_page(self):
+        next_page = Mock()
+        page = DiscoveryPage(items=self.products[:1], has_more=False)
+        result = dispatch_discovered_products(self.store_id, page, cursor="opaque-start", limit=2, enqueue_fetch=Mock(), enqueue_next_page=next_page)
+        self.assertIsNone(result.next_cursor)
+        next_page.assert_not_called()
+
+    def test_typed_page_rejects_repeated_cursor_to_prevent_infinite_loop(self):
+        next_page = Mock()
+        page = DiscoveryPage(items=self.products, next_cursor="same-token", has_more=True)
+        result = dispatch_discovered_products(self.store_id, page, cursor="same-token", limit=2, enqueue_fetch=Mock(), enqueue_next_page=next_page)
+        self.assertIsNone(result.next_cursor)
+        self.assertIn("repeated_next_cursor", result.errors)
+        next_page.assert_not_called()
+
+    def test_discovery_page_requires_cursor_when_more_results_exist(self):
+        with self.assertRaisesRegex(ValueError, "next_cursor"):
+            DiscoveryPage(items=self.products, has_more=True)
 
 if __name__ == "__main__":
     unittest.main()

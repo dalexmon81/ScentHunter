@@ -349,12 +349,14 @@ def _product_url(value):
 
     parsed = urlparse(raw)
 
-    host = parsed.netloc.lower().split(":", 1)[0]
-
-    if host not in {
-        "www.parfum-zentrum.de",
-        "parfum-zentrum.de",
-    }:
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if (
+        parsed.scheme != "https"
+        or host not in {"www.parfum-zentrum.de", "parfum-zentrum.de"}
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.port not in (None, 443)
+    ):
         return ""
 
     path = parsed.path
@@ -1686,7 +1688,10 @@ def _extract_product(url, query, html=None):
         try:
             if response.status_code != 200:
                 return None
-
+            final_url = _product_url(getattr(response, "url", "") or url)
+            if not final_url:
+                return None
+            url = final_url
             html_text = response.text
         finally:
             response.close()

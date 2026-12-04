@@ -1,7 +1,7 @@
 """Persist a verified refresh observation without changing canonical identity."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import urlparse
 from uuid import UUID
@@ -47,9 +47,27 @@ def refresh_offer_observation(
         raise ValueError("refresh currency must be explicit in retailer source")
 
     source_updated_at = observation.get("source_updated_at")
-    if store.slug == "notino-fr" and not source_updated_at:
-        raise ValueError("Notino refresh missing retailer source_updated_at")
+    direct_notino = store.slug == "notino-fr" and source == "notino_public_storefront"
+    from app.connectors.notino_provider_freshness import apish_observed_at
+    apish_notino = store.slug == "notino-fr" and source == "api_sh_notino" and apish_observed_at({**observation, "source": source}) is not None
+    if store.slug == "notino-fr" and not direct_notino and not apish_notino and not source_updated_at:
+        raise ValueError("Notino refresh missing verified source timestamp")
     captured_at = datetime.now(timezone.utc)
+    observed_at = observation.get("captured_at")
+    if apish_notino:
+        captured_at = apish_observed_at({**observation, "source": source})
+    elif direct_notino:
+        if not observed_at:
+            raise ValueError("Notino direct refresh missing captured_at")
+        try:
+            parsed_capture_time = datetime.fromisoformat(str(observed_at).replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("Notino direct refresh captured_at is invalid") from None
+        if parsed_capture_time.tzinfo is None:
+            raise ValueError("Notino direct refresh captured_at must include a timezone")
+        captured_at = parsed_capture_time.astimezone(timezone.utc)
+        if captured_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+            raise ValueError("Notino direct refresh captured_at cannot be in the future")
     if source_updated_at:
         try:
             parsed_source_time = datetime.fromisoformat(str(source_updated_at).replace("Z", "+00:00"))
@@ -60,12 +78,17 @@ def refresh_offer_observation(
         captured_at = parsed_source_time.astimezone(timezone.utc)
         if captured_at > datetime.now(timezone.utc):
             raise ValueError("retailer source_updated_at cannot be in the future")
+    raw_payload = {
+        "refresh_observation": observation,
+        "source": source,
+        "currency_explicit": True,
+    }
+    if source_updated_at:
+        raw_payload["source_updated_at"] = source_updated_at
     raw = IngestionRaw(
         store_id=offer.store_id,
         external_product_id=offer.external_product_id,
-        raw_payload={"refresh_observation": observation, "source": source,
-                     "source_updated_at": source_updated_at,
-                     "currency_explicit": True},
+        raw_payload=raw_payload,
         status="promoted",
         product_variant_id=offer.product_variant_id,
         match_method="existing_offer_identity_refresh",

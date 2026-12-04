@@ -1,9 +1,9 @@
-"""Notino.fr connector backed by the authorized CJ/VIV product feed.
+"""Legacy-only Notino CJ/VIV connector retained for isolated regression tests.
 
-The feed is a complete structured snapshot, not a per-SKU endpoint. This adapter
-caches one parsed snapshot briefly so discovery and refresh calls in the same
-worker cycle do not repeatedly download the large feed. The worker remains
-responsible for scheduling, rate limits, persistence, and quarantine.
+The active registry and production worker must never import or select this
+adapter. Production Notino discovery, fetch and refresh use
+:mod:`app.connectors.notino_public`. The old feed implementation remains only
+as historical compatibility code pending final dependency retirement.
 """
 from __future__ import annotations
 

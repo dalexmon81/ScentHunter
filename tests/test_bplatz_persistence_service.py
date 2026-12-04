@@ -85,6 +85,7 @@ def _real_bplatz_components():
         "size_ml": parsed["size_ml"], "price": parsed["price_num"],
         "currency": parsed["offer"]["currency"], "product_url": parsed["url"],
         "availability": parsed["availability"], "sku": parsed["sku"], "gtin": parsed["gtin"],
+        "currency_explicit": parsed.get("currency_explicit") is True,
     }
     normalized = normalize_offer(record, retailer="Bplatz", currency_default="EUR")
     matcher = NextEngineService.from_catalog_file(ROOT / "backend/product_catalog.json")
@@ -318,6 +319,58 @@ def test_bplatz_phase2_adapter_runs_real_persistence_contract(tmp_path):
                 MatchAudit.offer_id == result.offer_id
             )) is not None
             assert session.scalar(select(Offer.id)) == result.offer_id
+    finally:
+        engine.dispose()
+
+
+def test_bplatz_adapter_rejects_missing_currency_evidence_even_with_eur_fallback(tmp_path):
+    from app.offers.bplatz_adapter import persist_bplatz_record
+    from scenthunter_next_engine.next_engine_service import NextEngineService
+
+    _parsed, record, _normalized, _group = _real_bplatz_components()
+    engine, db_url, _ = _migrated_database(tmp_path)
+    try:
+        _seed_real_catalog(db_url)
+        matcher = NextEngineService.from_catalog_file(BACKEND / "product_catalog.json")
+        unverified = {**record, "currency": "EUR", "currency_explicit": False}
+        with Session(engine) as session, session.begin():
+            store_id = _create_bplatz_store(session)
+            result = persist_bplatz_record(
+                session, store_id=store_id, raw_record=unverified, matcher=matcher,
+            )
+            assert result.status == "matched"
+            assert result.offer_id is None
+            assert result.reason == "currency_not_explicit_in_source"
+        with Session(engine) as session:
+            assert session.scalar(select(Offer.id)) is None
+    finally:
+        engine.dispose()
+
+
+def test_bplatz_adapter_rejects_http_and_foreign_product_urls(tmp_path):
+    from app.offers.bplatz_adapter import persist_bplatz_record
+    from scenthunter_next_engine.next_engine_service import NextEngineService
+
+    _parsed, record, _normalized, _group = _real_bplatz_components()
+    engine, db_url, _ = _migrated_database(tmp_path)
+    try:
+        _seed_real_catalog(db_url)
+        matcher = NextEngineService.from_catalog_file(BACKEND / "product_catalog.json")
+        for bad_url in (
+            "http://bplatz.de/products/example",
+            "https://attacker.example/products/example",
+        ):
+            bad_record = {**record, "product_url": bad_url, "url": bad_url}
+            with Session(engine) as session, session.begin():
+                store_id = _create_bplatz_store(session)
+                result = persist_bplatz_record(
+                    session, store_id=store_id, raw_record=bad_record, matcher=matcher,
+                )
+                assert result.status == "matched"
+                assert result.offer_id is None
+                assert result.reason == "invalid_bplatz_retailer_url"
+        with Session(engine) as session:
+            assert session.scalar(select(Offer.id)) is None
     finally:
         engine.dispose()
 
@@ -595,6 +648,7 @@ def test_successful_bplatz_refresh_url_wires_into_phase2_after_legacy_hydration(
             "size_ml": record["size_ml"],
             "price_num": record["price"],
             "currency": record["currency"],
+            "currency_explicit": True,
             "url": record["product_url"],
             "availability": record["availability"],
             "sku": record["sku"],
@@ -685,8 +739,10 @@ def test_normal_bplatz_hydration_worker_logs_only_after_phase2_persistence(
     assert "ingestion_raw_id=" in output
 
 
-def test_notino_connector_record_uses_shared_phase2_persistence_and_search(tmp_path):
-    from app.connectors.notino_feed import NotinoAffiliateFeedConnector
+def test_notino_direct_connector_matches_persists_and_searches_without_feed_timestamp(tmp_path):
+    from datetime import datetime, timezone
+
+    from app.connectors.notino_public import NotinoPublicStorefrontConnector
     from app.search.catalog import search_catalog
     from app.offers.ingestion import persist_connector_record
     from scenthunter_next_engine.next_engine_service import NextEngineService
@@ -695,28 +751,30 @@ def test_notino_connector_record_uses_shared_phase2_persistence_and_search(tmp_p
     engine, db_url, _ = _migrated_database(tmp_path)
     try:
         _seed_real_catalog(db_url)
-        connector = NotinoAffiliateFeedConnector(feed_loader=lambda: b"<rss/>")
+        connector = NotinoPublicStorefrontConnector()
         matcher = NextEngineService.from_catalog_file(BACKEND / "product_catalog.json")
+        product_url = "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/"
         raw = {
             "external_product_id": "notino-liquid-brun-fixture-001",
-            "title": bplatz_record["raw_name"],
+            "name": bplatz_record["raw_name"],
             "brand": bplatz_record["brand_raw"],
             "gtin": bplatz_record["gtin"],
             "sku": bplatz_record["sku"],
             "size_ml": bplatz_record["size_ml"],
+            "concentration": "Eau de Parfum",
             "price": str(normalized.price),
             "currency": "EUR",
             "currency_explicit": True,
             "availability": "in_stock",
-            "product_url": "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/",
-            "url": "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/",
-            "source": "authorized_cj_viv_xml_feed",
-            "raw_xml": "<item><title>French Avenue Liquid Brun</title></item>",
+            "product_url": product_url,
+            "url": product_url,
+            "source": "notino_public_storefront",
+            "captured_at": datetime.now(timezone.utc).isoformat(),
         }
 
         with Session(engine) as session, session.begin():
             store = Store(
-                name="Notino", slug="notino", domain="www.notino.fr",
+                name="Notino.fr", slug="notino-fr", domain="www.notino.fr",
                 country="FR", currency="EUR", status="active",
             )
             session.add(store)
@@ -725,17 +783,25 @@ def test_notino_connector_record_uses_shared_phase2_persistence_and_search(tmp_p
                 session, connector=connector, store_id=store.id,
                 raw_record=raw, matcher=matcher,
             )
-            assert result.status == "promoted"
+            assert result.status == "promoted", result.reason
             assert result.offer_id is not None
             assert result.product_variant_id is not None
 
         with Session(engine) as session:
+            offer = session.get(Offer, result.offer_id)
+            ingestion_raw = session.get(IngestionRaw, result.ingestion_raw_id)
+            assert offer.store_product_id is not None
+            assert offer.external_product_id == raw["external_product_id"]
+            assert offer.source == "notino_public_storefront"
+            assert ingestion_raw.raw_payload["source"] == "notino_public_storefront"
+            assert "source_updated_at" not in ingestion_raw.raw_payload
             results = search_catalog(session, "French Avenue Liquid Brun EDP 100 ml")
             assert results["offer_count"] == 1
-            offer = results["results"][0]["offers"][0]
-            assert offer["store"] == "Notino"
-            assert offer["url"] == raw["product_url"]
-            assert offer["currency"] == "EUR"
+            displayed = results["results"][0]["offers"][0]
+            assert displayed["store"] == "Notino.fr"
+            assert displayed["url"] == product_url
+            assert displayed["product_url"] == product_url
+            assert displayed["currency"] == "EUR"
     finally:
         engine.dispose()
 

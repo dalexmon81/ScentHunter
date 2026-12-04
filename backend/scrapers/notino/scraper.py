@@ -1355,7 +1355,7 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     gender = _gender_marker(text) or _gender_marker(name) or _gender_marker(candidate.get("card_text"))
     return result(
         name, price, stock, candidate["url"], size, concentration, gender,
-        brand=structured_brand or candidate.get("brand", "") or _brand_from_product_url(candidate["url"]),
+        brand=structured_brand or candidate.get("brand", "") or _brand_from_product_url(candidate["url"], name),
     )
 
 
@@ -1644,8 +1644,8 @@ def _allowed_url(raw_url: str, base: str = BASE_URL) -> Optional[str]:
     return urlunparse(("https", "www.notino.fr", path, "", "", ""))
 
 
-def _brand_from_product_url(url: Any) -> str:
-    """Use Notino's first product-path segment as a fallback brand signal."""
+def _brand_from_product_url(url: Any, title: Any = None) -> str:
+    """Use the URL brand slug only when the product title independently confirms it."""
     safe_url = _allowed_url(str(url or ""), BASE_URL)
     if not safe_url:
         return ""
@@ -1656,10 +1656,18 @@ def _brand_from_product_url(url: Any) -> str:
     if not words:
         return ""
     minor = {"de", "di", "da", "del", "della", "van", "von", "la", "le"}
-    return " ".join(
+    brand = " ".join(
         word.lower() if index and word.casefold() in minor else word.capitalize()
         for index, word in enumerate(words)
     )
+    if title is not None:
+        title_norm = _norm(title)
+        brand_norm = _norm(brand)
+        if not title_norm or not re.search(
+            rf"(?<!\w){re.escape(brand_norm)}(?!\w)", title_norm
+        ):
+            return ""
+    return brand
 
 
 def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
@@ -1695,7 +1703,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         return None
 
     name, brand, _record_url, structured_price, structured_size = selected_evidence
-    brand = brand or _brand_from_product_url(safe_url)
+    brand = brand or _brand_from_product_url(safe_url, f"{heading_name} {name}")
     if heading_name and not _query_matches_name(
         f"{brand} {heading_name}".strip(), query, evidence=safe_url
     ):
@@ -1718,12 +1726,20 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     price = _price(raw_price)
     if price is None:
         return None
+    offers = selected.get("offers") if isinstance(selected, dict) else None
+    if isinstance(offers, list):
+        offers = next((item for item in offers if isinstance(item, dict)), {})
+    structured_currency = (
+        str(offers.get("priceCurrency") or "").strip()
+        if isinstance(offers, dict) else ""
+    )
     raw_currency = next((
         meta_values[key] for key in (
             "product:price:currency", "og:price:currency", "pricecurrency",
         ) if meta_values.get(key)
-    ), "EUR")
-    if str(raw_currency).upper() != "EUR":
+    ), structured_currency)
+    currency_explicit = bool(str(raw_currency or "").strip())
+    if not currency_explicit or str(raw_currency).upper() != "EUR":
         return None
 
     controls_text = " ".join(
@@ -1734,9 +1750,6 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     if not _price_is_plausible(price, size_ml):
         return None
 
-    offers = selected.get("offers") if isinstance(selected, dict) else None
-    if isinstance(offers, list):
-        offers = next((item for item in offers if isinstance(item, dict)), {})
     schema_stock = str(offers.get("availability") or "").lower() if isinstance(offers, dict) else ""
     if "instock" in schema_stock or "limitedavailability" in schema_stock or "onlineonly" in schema_stock:
         stock = False
@@ -1757,7 +1770,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         selected.get("gtin13") or selected.get("gtin12")
         or selected.get("gtin14") or selected.get("gtin") or ""
     ).strip() if isinstance(selected, dict) else ""
-    concentration = _extract_concentration(display_name) or _extract_concentration(name) or _extract_concentration(safe_url)
+    concentration = _destination_concentration(safe_url, display_name, name)
     return {
         "shop": "Notino",
         "store": "notino",
@@ -1766,6 +1779,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         "price": f"{price:.2f} €",
         "price_num": price,
         "currency": "EUR",
+        "currency_explicit": currency_explicit,
         "availability": availability,
         "available": True if stock is False else False if stock is True else None,
         "image": image,
@@ -1778,10 +1792,10 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
 
 
 def _search_public(query: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Run a bounded, read-only search against Notino.fr when the feed has no match.
+    """Run a bounded, read-only search against the Notino.fr public storefront.
 
-    The normal search worker is already isolated in a subprocess. Tight request
-    limits here keep this fallback from occupying a search lane indefinitely.
+    Tight request limits keep discovery bounded. This function does not use
+    affiliate feeds, third-party APIs, proxies, or alternate reader services.
     """
     global TIMEOUT, READER_TIMEOUT, RETRY_COUNT
 
@@ -1827,7 +1841,7 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
         return None
 
     name = _clean(item.get("name") or item.get("title") or "")
-    brand = _clean(item.get("brand") or "") or _brand_from_product_url(safe_url)
+    brand = _clean(item.get("brand") or "") or _brand_from_product_url(safe_url, name)
     if not name or not _query_matches_name(
         f"{brand} {name}".strip(), query,
         evidence=(
@@ -1927,203 +1941,25 @@ def _apish_price(value: Any) -> Tuple[Optional[float], str]:
 def _search_apish(
     query: str, *, max_product_details: int = 3
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Search Notino through API.SH with an explicit product-detail call cap."""
+    """Retired API.SH adapter. It never makes provider requests."""
     if isinstance(max_product_details, bool) or not isinstance(max_product_details, int) or not 1 <= max_product_details <= 3:
         raise ValueError("max_product_details must be between 1 and 3")
-    import os
-
-    api_key = str(os.environ.get("APISH_API_KEY") or "").strip()
-    if not api_key:
-        return [], {"provider": "api_sh", "configured": False, "reason": "missing_api_key"}
-
-    base = "https://api.api.sh/notino/v1"
-    headers = {"x-api-key": api_key, "Accept": "application/json"}
-    diagnostics: Dict[str, Any] = {
-        "provider": "api_sh", "configured": True, "country": "fr",
-        "search_calls": 0, "product_calls": 0, "credits_used_reported": 0,
-        "candidate_count": 0,
+    return [], {
+        "provider": "api_sh",
+        "configured": False,
+        "reason": "retired_unapproved_provider",
+        "search_calls": 0,
+        "product_calls": 0,
     }
-    try:
-        response = requests.get(
-            base + "/search",
-            params={"q": query, "country": "fr", "sort": "relevance", "page": 1},
-            headers=headers, timeout=15,
-        )
-        diagnostics["search_calls"] = 1
-        response.raise_for_status()
-        payload = response.json()
-        if not isinstance(payload, dict) or payload.get("success") is False:
-            diagnostics["error"] = "invalid_search_response"
-            return [], diagnostics
-        diagnostics["credits_used_reported"] += int(payload.get("credits_used") or 0)
-        items = payload.get("items")
-        if not isinstance(items, list):
-            diagnostics["error"] = "missing_items"
-            return [], diagnostics
-
-        candidates = []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            brand = _clean(item.get("brand") or "")
-            name = _clean(item.get("name") or "")
-            annotation = _clean(item.get("annotation") or item.get("sub_name") or "")
-            if not name or not _query_matches_name(f"{brand} {name} {annotation}".strip(), query, evidence=item.get("url")):
-                continue
-            if _has_non_perfume_marker(f"{name} {annotation}"):
-                continue
-            product_id = str(item.get("id") or "").strip()
-            if not product_id.isdigit():
-                match = PRODUCT_RE.search(str(item.get("url") or ""))
-                product_id = match.group(1) if match else ""
-            if product_id:
-                candidates.append((item, product_id))
-        diagnostics["candidate_count"] = len(candidates)
-
-        offers: List[Dict[str, Any]] = []
-        for item, product_id in candidates[:max_product_details]:
-            detail_response = requests.get(
-                base + "/product", params={"id": product_id, "country": "fr"},
-                headers=headers, timeout=15,
-            )
-            diagnostics["product_calls"] += 1
-            detail_response.raise_for_status()
-            detail = detail_response.json()
-            if not isinstance(detail, dict) or detail.get("success") is False:
-                continue
-            diagnostics["credits_used_reported"] += int(detail.get("credits_used") or 0)
-            if detail.get("is_perfume") is False:
-                continue
-
-            detail_name = _clean(detail.get("name") or item.get("name") or "")
-            brand = _clean(detail.get("brand") or item.get("brand") or "")
-            annotation = _clean(detail.get("annotation") or item.get("annotation") or "")
-            if not detail_name or not _query_matches_name(
-                f"{brand} {detail_name} {annotation}".strip(), query,
-                evidence=detail.get("url") or item.get("url"),
-            ):
-                continue
-            if _has_non_perfume_marker(f"{detail_name} {annotation}"):
-                continue
-
-            variants = detail.get("variants")
-            if not isinstance(variants, list) or not variants:
-                variants = [{
-                    "url": detail.get("url") or item.get("url"),
-                    "size": annotation,
-                    "price": detail.get("price"),
-                    "in_stock": detail.get("in_stock"),
-                }]
-
-            requested_ml = [
-                _size_to_ml(number, unit) for number, unit in _requested_sizes(query)
-            ]
-            eligible = []
-            for variant in variants:
-                if not isinstance(variant, dict):
-                    continue
-                size_text = _clean(variant.get("size") or "")
-                size_ml = _extract_size(size_text or annotation)
-                if requested_ml and (
-                    size_ml is None
-                    or not any(abs(size_ml - wanted) <= 0.01 for wanted in requested_ml)
-                ):
-                    continue
-                price_num, currency = _apish_price(variant.get("price"))
-                if price_num is None and not variant.get("price"):
-                    price_num, currency = _apish_price(detail.get("price"))
-                if price_num is None or currency != "EUR":
-                    continue
-                variant_url = _allowed_url(
-                    variant.get("url") or detail.get("url") or item.get("url"), BASE_URL
-                )
-                if not variant_url:
-                    continue
-                stock_value = variant.get("in_stock")
-                if stock_value is None:
-                    stock_value = detail.get("in_stock")
-                availability = "in_stock" if stock_value is True else (
-                    "out_of_stock" if stock_value is False else "unknown"
-                )
-                images = variant.get("images")
-                image_url = images[0] if isinstance(images, list) and images else item.get("image")
-                eligible.append({
-                    "shop": STORE, "store": "notino", "name": detail_name, "brand": brand,
-                    "price": f"{price_num:.2f} €", "price_num": price_num, "currency": "EUR",
-                    "availability": availability,
-                    "available": True if stock_value is True else False if stock_value is False else None,
-                    "image": image_url, "size_ml": size_ml, "url": variant_url,
-                    "product_url": variant_url, "gtin": variant.get("ean"),
-                    "sku": variant.get("product_code") or item.get("product_code"),
-                    "offer_source": "api_sh_notino",
-                })
-            if eligible:
-                if requested_ml:
-                    offers.extend(eligible)
-                else:
-                    offers.append(min(eligible, key=lambda row: row["price_num"]))
-
-        offers = [
-            row for row in offers
-            if _price_is_plausible(row.get("price_num"), row.get("size_ml"))
-        ]
-        deduped: Dict[Tuple[str, float], Dict[str, Any]] = {}
-        for row in offers:
-            deduped[(row["url"], float(row.get("price_num") or 0))] = row
-        diagnostics["offers_count"] = len(deduped)
-        return list(deduped.values())[:5], diagnostics
-    except requests.RequestException as exc:
-        diagnostics["error"] = type(exc).__name__
-        return [], diagnostics
-    except (ValueError, TypeError, KeyError):
-        diagnostics["error"] = "invalid_provider_response"
-        return [], diagnostics
 
 
 def search(query: str) -> Dict[str, Any]:
-    """Prefer fresh CJ offers; use Notino.fr public product pages as a fallback."""
+    """Read public Notino.fr product pages only; never call affiliate feeds or third-party APIs."""
     query = _clean(query)
     if not query:
         return {
             "status": "success", "verified": True, "results": [],
-            "error": None, "details": {"source": "notino", "empty_query": True},
-        }
-
-    from . import affiliate_feed
-    feed_report = affiliate_feed.search_feed(query)
-    feed_results = feed_report.get("results") if isinstance(feed_report, dict) else None
-    if isinstance(feed_results, list) and feed_results:
-        return {
-            **feed_report,
-            "details": {
-                **(feed_report.get("details") or {}),
-                "source": "cj_viv_authorized_xml",
-                "public_fallback_attempted": False,
-            },
-        }
-
-    feed_details = feed_report.get("details") if isinstance(feed_report, dict) else {}
-    feed_status = feed_report.get("status") if isinstance(feed_report, dict) else "error"
-    feed_error = feed_report.get("error") if isinstance(feed_report, dict) else "invalid_feed_report"
-    apish_rows, apish_diagnostics = _search_apish(query)
-    apish_results = [
-        prepared for row in apish_rows
-        if isinstance(row, dict)
-        for prepared in [_normalise_public_offer(row, query)]
-        if prepared is not None
-    ]
-    if apish_results:
-        for row in apish_results:
-            row["offer_source"] = "api_sh_notino"
-        return {
-            "status": "success", "verified": True, "results": apish_results,
-            "error": None,
-            "details": {
-                "source": "api_sh_notino", "provider": "api_sh",
-                "public_fallback_attempted": True,
-                "feed_status": feed_status, "feed_error": feed_error,
-                "provider_diagnostics": apish_diagnostics,
-            },
+            "error": None, "details": {"source": "notino_public_storefront", "empty_query": True},
         }
 
     try:
@@ -2136,51 +1972,34 @@ def search(query: str) -> Dict[str, Any]:
         ]
     except Exception as exc:
         return {
-            "status": "unavailable",
-            "verified": False,
-            "results": [],
-            "error": f"notino_public_fallback_{type(exc).__name__.lower()}",
+            "status": "unavailable", "verified": False, "results": [],
+            "error": f"notino_public_search_{type(exc).__name__.lower()}",
             "details": {
                 "source": "notino_public_storefront",
-                "public_fallback_attempted": True,
-                "feed_status": feed_status,
-                "feed_error": feed_error,
+                "public_search_attempted": True,
                 "public_error": type(exc).__name__,
             },
         }
 
     if public_results:
         return {
-            "status": "success",
-            "verified": True,
-            "results": public_results,
+            "status": "success", "verified": True, "results": public_results,
             "error": None,
             "details": {
                 "source": "notino_public_storefront",
-                "public_fallback_attempted": True,
-                "feed_status": feed_status,
-                "feed_error": feed_error,
-                "feed_details": feed_details or {},
-                "api_sh": apish_diagnostics,
+                "public_search_attempted": True,
                 "candidate_count": int(diagnostics.get("candidate_count") or 0),
                 "discovery": diagnostics,
             },
         }
 
-    # An empty response from a protected retailer is not proof that the product
-    # does not exist. Keep it unverified so the API never reports a false NOT_FOUND.
     return {
-        "status": "unavailable",
-        "verified": False,
-        "results": [],
-        "error": "notino_public_fallback_no_verified_offers",
+        "status": "unavailable", "verified": False, "results": [],
+        "error": "notino_public_search_no_verified_offers",
         "details": {
             "source": "notino_public_storefront",
-            "public_fallback_attempted": True,
-            "feed_status": feed_status,
-            "feed_error": feed_error,
-            "feed_details": feed_details or {},
-            "api_sh": apish_diagnostics,
+            "public_search_attempted": True,
+            "candidate_count": int(diagnostics.get("candidate_count") or 0),
             "discovery": diagnostics,
         },
     }

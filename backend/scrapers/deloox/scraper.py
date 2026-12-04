@@ -1754,6 +1754,8 @@ def extract_product_page(session, url, query=None, html=None):
         if response.status_code >= 400:
             response.raise_for_status()
         final_url = clean(getattr(response, "url", "") or target)
+        if not _is_deloox_url(final_url):
+            return None
         html = getattr(response, "text", "") or ""
 
         # Deloox may answer HTTP 200 with an interstitial instead of product HTML.
@@ -1802,6 +1804,12 @@ def extract_product_page(session, url, query=None, html=None):
                     f"error={type(exc).__name__}:{exc}",
                     flush=True,
                 )
+
+    # Validate the effective URL after both the HTTP and browser paths.
+    # A valid starting URL must never authorize parsing content reached through
+    # an off-domain or insecure redirect.
+    if not _is_deloox_url(final_url):
+        return None
 
     if not html:
         return None
@@ -1866,10 +1874,17 @@ def extract_product_page(session, url, query=None, html=None):
 
 def _is_deloox_url(url):
     try:
-        host = (urlparse(clean(url)).hostname or "").lower()
-    except Exception:
+        parsed = urlparse(clean(url))
+        host = (parsed.hostname or "").lower().rstrip(".")
+        return (
+            parsed.scheme == "https"
+            and host in DELOOX_HOSTS
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
+        )
+    except (TypeError, ValueError):
         return False
-    return host in DELOOX_HOSTS
 
 
 def search(query, *, deadline=None):

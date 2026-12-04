@@ -232,3 +232,37 @@ class DelooxVariantIntegrityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_deloox_product_fetch_rejects_off_domain_redirect_before_parsing(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        response = SimpleNamespace(
+            status_code=200,
+            url="https://evil.example/collect",
+            text="<html><head><script type='application/ld+json'>{}</script></head><body><h1>Product</h1></body></html>",
+        )
+        session = Mock()
+        session.get.return_value = response
+
+        result = scraper.extract_product_page(
+            session,
+            "https://www.deloox.be/produit/123/example",
+            query="Example",
+        )
+
+        self.assertIsNone(result)
+        session.get.assert_called_once()
+
+    def test_deloox_product_url_requires_https_and_canonical_authority(self):
+        self.assertTrue(scraper._is_deloox_url("https://www.deloox.be/produit/123/example"))
+        for url in (
+            "http://www.deloox.be/produit/123/example",
+            "https://evil.example/produit/123/example",
+            "https://www.deloox.be.evil.example/produit/123/example",
+            "https://user@www.deloox.be/produit/123/example",
+            "https://www.deloox.be:8443/produit/123/example",
+        ):
+            with self.subTest(url=url):
+                self.assertFalse(scraper._is_deloox_url(url))

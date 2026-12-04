@@ -145,10 +145,9 @@ def persist_bplatz_record(
                 retailer_product_id=external_id,
             )
 
-    currency_explicit = bool(raw_record.get("currency_explicit")) or any(
-        isinstance(raw_record.get(field), str) and raw_record[field].strip()
-        for field in ("currency", "currency_code", "currencyCode")
-    )
+    # The adapter receives the normalized connector record. A currency
+    # fallback such as EUR is not evidence that the source page declared EUR.
+    currency_explicit = raw_record.get("currency_explicit") is True
     if not currency_explicit:
         return BplatzPhase2Result(
             raw_id, "matched", fragrance_id=resolved_fragrance_id,
@@ -166,10 +165,17 @@ def persist_bplatz_record(
             product_variant_id=resolved_variant_id, reason="missing_or_invalid_price",
         )
     parsed_url = urlparse(normalized.product_url or "")
-    if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+    host = (parsed_url.hostname or "").lower().rstrip(".")
+    if (
+        parsed_url.scheme != "https"
+        or parsed_url.username is not None
+        or parsed_url.password is not None
+        or parsed_url.port not in (None, 443)
+        or not (host == "bplatz.de" or host.endswith(".bplatz.de"))
+    ):
         return BplatzPhase2Result(
             raw_id, "matched", fragrance_id=resolved_fragrance_id,
-            product_variant_id=resolved_variant_id, reason="missing_or_invalid_url",
+            product_variant_id=resolved_variant_id, reason="invalid_bplatz_retailer_url",
         )
     if normalized.availability not in {"in_stock", "out_of_stock"}:
         return BplatzPhase2Result(

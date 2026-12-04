@@ -268,19 +268,41 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         raise PromotionRejected("confidence must be between 0 and 1")
 
     captured_at = datetime.now(timezone.utc)
-    source_updated_at = row.raw_payload.get("source_updated_at")
-    if source_updated_at:
+    direct_notino = (
+        store.slug == "notino-fr"
+        and row.raw_payload.get("source") == "notino_public_storefront"
+    )
+    from app.connectors.notino_provider_freshness import apish_observed_at
+    apish_notino = store.slug == "notino-fr" and apish_observed_at(row.raw_payload) is not None
+    if apish_notino:
+        captured_at = apish_observed_at(row.raw_payload)
+    elif direct_notino:
+        observed_at = row.raw_payload.get("captured_at")
+        if not observed_at:
+            raise PromotionRejected("notino_direct_missing_captured_at")
         try:
-            parsed_source_time = datetime.fromisoformat(str(source_updated_at).replace("Z", "+00:00"))
+            parsed_capture_time = datetime.fromisoformat(str(observed_at).replace("Z", "+00:00"))
         except ValueError:
-            raise PromotionRejected("retailer_source_updated_at_invalid") from None
-        if parsed_source_time.tzinfo is None:
-            raise PromotionRejected("retailer_source_updated_at_missing_timezone")
-        captured_at = parsed_source_time.astimezone(timezone.utc)
+            raise PromotionRejected("notino_direct_captured_at_invalid") from None
+        if parsed_capture_time.tzinfo is None:
+            raise PromotionRejected("notino_direct_captured_at_missing_timezone")
+        captured_at = parsed_capture_time.astimezone(timezone.utc)
         if captured_at > datetime.now(timezone.utc) + timedelta(minutes=5):
-            raise PromotionRejected("retailer_source_updated_at_in_future")
-    elif store.slug == "notino-fr":
-        raise PromotionRejected("missing_retailer_source_updated_at")
+            raise PromotionRejected("notino_direct_captured_at_in_future")
+    else:
+        source_updated_at = row.raw_payload.get("source_updated_at")
+        if source_updated_at:
+            try:
+                parsed_source_time = datetime.fromisoformat(str(source_updated_at).replace("Z", "+00:00"))
+            except ValueError:
+                raise PromotionRejected("retailer_source_updated_at_invalid") from None
+            if parsed_source_time.tzinfo is None:
+                raise PromotionRejected("retailer_source_updated_at_missing_timezone")
+            captured_at = parsed_source_time.astimezone(timezone.utc)
+            if captured_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+                raise PromotionRejected("retailer_source_updated_at_in_future")
+        elif store.slug == "notino-fr":
+            raise PromotionRejected("missing_retailer_source_updated_at")
 
     existing = None
     if external_id:

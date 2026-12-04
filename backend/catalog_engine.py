@@ -1587,28 +1587,11 @@ def _store_allowed_variant_url(store, raw_url, base_url=None):
 
 
 def _notino_variant_url(raw_url, product_url):
-    """Preserve validated CJ attribution without widening retailer host rules."""
-    try:
-        from scrapers.notino.affiliate_feed import (
-            _canonical_notino_product_url, validated_cj_offer_url,
-        )
-    except ModuleNotFoundError as exc:
-        if exc.name != 'scrapers':
-            raise
-        from backend.scrapers.notino.affiliate_feed import (
-            _canonical_notino_product_url, validated_cj_offer_url,
-        )
-
-    if not _canonical_notino_product_url(product_url):
+    """Keep only the direct Notino product destination; never return affiliate links."""
+    canonical = _store_allowed_variant_url('notino', product_url, product_url)
+    if not canonical:
         return None
-    try:
-        return (
-            validated_cj_offer_url(raw_url, product_url)
-            or _store_allowed_variant_url('notino', raw_url, product_url)
-            or product_url
-        )
-    except ValueError:
-        return product_url
+    return _store_allowed_variant_url('notino', raw_url, canonical) or canonical
 
 
 
@@ -3399,39 +3382,14 @@ def _set_sync_state(store, status, started_at=None, finished_at=None, discovered
 def discover_store(store):
     """Refresh active retailer discovery; disabled marketplaces are never crawled."""
     started_at = time.time()
-    notino_feed_error = None
     if store == 'notino':
-        # The authenticated CJ feed has one production writer: the dedicated
-        # Notino CJ Feed Import workflow. Importing it again from the app's
-        # startup/bootstrap discovery pool races that workflow for the same
-        # SQLite writer lock and can leave both imports incomplete.
-        # Keep discovery read-only here; the workflow owns scheduled and
-        # post-deploy feed publication.
-        conn = db()
-        try:
-            last_feed = conn.execute(
-                "SELECT status, finished_at, discovered_count FROM sync_state WHERE store=?",
-                (store,),
-            ).fetchone()
-        finally:
-            conn.close()
-        if (
-            last_feed
-            and last_feed['status'] == 'FEED_IMPORTED'
-            and last_feed['finished_at'] is not None
-            and started_at - float(last_feed['finished_at']) < 23 * 60 * 60
-        ):
-            return {
-                'status': 'FEED_RECENT',
-                'count': int(last_feed['discovered_count'] or 0),
-                'source': 'cj_viv_authorized_xml',
-                'next_refresh_after': float(last_feed['finished_at']) + 23 * 60 * 60,
-            }
+        # Notino is managed by the dedicated Catalog-First PostgreSQL worker.
+        # The legacy SQLite discovery path must not start or report a CJ/VIV feed.
         return {
-            'status': 'FEED_IMPORT_MANAGED_EXTERNALLY',
+            'status': 'DIRECT_WORKER_MANAGED_EXTERNALLY',
             'count': 0,
-            'source': 'cj_viv_authorized_xml',
-            'reason': 'dedicated_notino_cj_feed_workflow',
+            'source': 'notino_public_storefront',
+            'reason': 'dedicated_notino_catalog_first_worker',
         }
     # Persist state BEFORE network work so a slow/failing store is never falsely NOT_SYNCED.
     _set_sync_state(store, 'DISCOVERY_RUNNING', started_at=started_at, error='discovery_started')
@@ -3609,11 +3567,6 @@ def discover_store(store):
 
     details=[]
     if sitemap_errors: details.append('sitemap_warnings='+' | '.join(sitemap_errors[:8]))
-    if notino_feed_error:
-        # FeedImportError contains aggregate-only parser rejection counters;
-        # retain the complete bounded summary so the production monitor can
-        # distinguish missing fields from a feed transport/access failure.
-        details.append('notino_feed=' + str(notino_feed_error)[:512])
     if deloox_graph is not None:
         details.append(
             f'deloox_category_graph=visited:{deloox_graph["visited"]};'

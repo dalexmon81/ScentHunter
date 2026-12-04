@@ -3,7 +3,7 @@
 **Responsibility:** fetch a known retailer product reference or a known offer's price/stock observation and preserve the raw source evidence.
 
 **Implementation ownership**
-- `app.extraction.product.extract_product_record`: shared async boundary for product-page/feed-record fetches; validates the stable external ID, preserves the source mapping and fills a missing external ID without rewriting source fields.
+- `app.extraction.product.extract_product_record`: shared async boundary for product-page/feed-record fetches; validates the stable external ID, preserves the source mapping and fills a missing external ID without rewriting source fields. It also returns a separate `ConnectorProvenance` envelope (connector key, external ID, retrieval timestamp, retailer source, source update timestamp and source URL). Workers persist this envelope beside the raw evidence under `_connector_provenance`.
 - `app.extraction.product.extract_price_stock_observation`: shared async boundary for price/stock refresh fetches; returns the source observation unchanged as a mapping.
 - `app.connectors`: retailer-specific transport and parsing (`parse_raw`) remain in the existing adapters.
 - `app.workers`: invokes extraction only in background jobs and retains run/error accounting.

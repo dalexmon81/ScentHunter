@@ -298,6 +298,11 @@ jobs:
           from sqlalchemy import text
           from app.db import make_session_factory
           from app.workers.postgres_worker import _schedule_daily_discovery
+          from app.connectors.notino_public import NotinoPublicStorefrontConnector
+
+          notino_queries = NotinoPublicStorefrontConnector()._queries()
+          print("SCENTHUNTER_DISCOVERY_QUERIES_NOTINO_COUNT=" + str(len(notino_queries)))
+          assert len(notino_queries) >= 5, "Notino direct storefront discovery seeds are missing"
 
           retailers = {
               "bplatz": "BPLATZ",
@@ -315,7 +320,9 @@ jobs:
           factory = make_session_factory()
           _schedule_daily_discovery(factory)
           session = factory()
-          for slug in retailers:
+          # Notino has its own direct-storefront worker and 29 bounded built-in
+          # category/brand seed queries; the other retailers require operator-configured seeds.
+          for slug in (*retailers, "notino-fr"):
               store_id = session.execute(
                   text("SELECT id::text FROM stores WHERE slug=:slug AND status='active'"),
                   {"slug": slug},
@@ -514,65 +521,3 @@ jobs:
           print("PRODUCTS=" + str(len(result["results"])))
           print("PUBLISHED_OFFERS=" + str(result.get("offer_count", 0)))
           PY
-
-      - name: Bootstrap first canonical Notino ingestion on PostgreSQL
-        if: ${{ contains(github.event.head_commit.message, 'Notino PostgreSQL bootstrap') }}
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        timeout-minutes: 18
-        shell: bash
-        run: |
-          set -euo pipefail
-          worker_id="$(flyctl machines list --app scenthunter --json | python -c 'import json,sys; rows=json.load(sys.stdin); matches=[m for m in rows if m.get("state")=="started" and (m.get("config",{}).get("metadata",{}).get("fly_process_group")=="worker")]; print(matches[0]["id"] if matches else "")')"
-          if [[ -z "$worker_id" ]]; then
-            echo "::error::No started PostgreSQL worker machine found."
-            flyctl machines list --app scenthunter --json
-            exit 1
-          fi
-          echo "Using PostgreSQL worker machine: $worker_id"
-          flyctl machine status "$worker_id" --app scenthunter
-
-          # This bootstrap waits for ingestion (up to 15 minutes). Fly Machine
-          # Exec has a short foreground request deadline, so detach it and poll
-          # a durable exit marker on the worker's persistent volume.
-          remote_script="$(cat <<'REMOTE'
-          set -eu
-          mkdir -p /tmp
-          rm -f /tmp/notino_postgres_bootstrap.exit /tmp/notino_postgres_bootstrap.log
-          nohup /bin/sh -c '
-            /app/.venv/bin/python /app/backend/scripts/bootstrap_notino_postgres.py
-            result=$?
-            echo "$result" > /tmp/notino_postgres_bootstrap.exit
-          ' </dev/null >/tmp/notino_postgres_bootstrap.log 2>&1 &
-          echo NOTINO_POSTGRES_BOOTSTRAP_STARTED
-          REMOTE
-          )"
-          encoded_script="$(printf '%s' "$remote_script" | base64 -w0)"
-          flyctl machine exec "$worker_id" "sh -c 'echo $encoded_script | base64 -d | sh'" --app scenthunter --timeout 90
-
-          for attempt in $(seq 1 190); do
-            poll="$(flyctl machine exec "$worker_id" "sh -c 'if [ -f /tmp/notino_postgres_bootstrap.exit ]; then echo NOTINO_BOOTSTRAP_EXIT=\$(cat /tmp/notino_postgres_bootstrap.exit); else echo NOTINO_BOOTSTRAP_RUNNING; fi'" --app scenthunter --timeout 30 2>&1)" || {
-              echo "Notino PostgreSQL bootstrap poll failed ($attempt/190): $poll"
-              sleep 5
-              continue
-            }
-            printf '%s\n' "$poll"
-            if printf '%s\n' "$poll" | grep -q 'NOTINO_BOOTSTRAP_EXIT=0'; then
-              flyctl machine exec "$worker_id" "tail -n 100 /tmp/notino_postgres_bootstrap.log" --app scenthunter --timeout 30
-              echo "NOTINO_POSTGRES_INGESTION=PASS"
-              break
-            fi
-            if printf '%s\n' "$poll" | grep -Eq 'NOTINO_BOOTSTRAP_EXIT=[1-9]'; then
-              flyctl machine exec "$worker_id" "tail -n 160 /tmp/notino_postgres_bootstrap.log" --app scenthunter --timeout 30 || true
-              exit 1
-            fi
-            if [ "$attempt" -eq 190 ]; then
-              echo "Notino PostgreSQL bootstrap did not finish within 16 minutes." >&2
-              flyctl machine exec "$worker_id" "tail -n 160 /tmp/notino_postgres_bootstrap.log" --app scenthunter --timeout 30 || true
-              exit 1
-            fi
-            sleep 5
-          done
-
-          echo "=== POST-INGESTION WORKER LOGS ==="
-          timeout 30s flyctl logs --app scenthunter --instance "$worker_id" --no-tail || true

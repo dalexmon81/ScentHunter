@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import urljoin
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -174,9 +174,36 @@ def _discover_products_json(session, query, candidates, seen):
             handle = clean(product.get("handle"))
             url = product.get("url") or ("/products/" + handle if handle else "")
             if matches(f"{title} {vendor} {handle} {url}", query):
-                add_candidate(url, query, candidates, seen)
-                if len(candidates) >= MAX_CANDIDATES:
-                    return
+                # Shopify product JSON exposes the authoritative variant IDs.
+                # Discover each purchasable variant URL separately so the
+                # normal product-page fetch/parser remains the source of price,
+                # currency and stock. Do not also enqueue the parent URL when
+                # explicit variant IDs are available: that could duplicate the
+                # default variant under a second StoreProduct identity.
+                variants = product.get("variants")
+                variant_ids = []
+                if isinstance(variants, list):
+                    for variant in variants:
+                        if not isinstance(variant, dict):
+                            continue
+                        variant_id = str(variant.get("id") or "").strip()
+                        if variant_id.isdigit() and variant_id not in variant_ids:
+                            variant_ids.append(variant_id)
+
+                if variant_ids:
+                    product_url = urljoin(BASE_URL, str(url)).split("#", 1)[0]
+                    separator = "&" if "?" in product_url else "?"
+                    for variant_id in variant_ids:
+                        add_candidate(
+                            f"{product_url}{separator}variant={variant_id}",
+                            query, candidates, seen,
+                        )
+                        if len(candidates) >= MAX_CANDIDATES:
+                            return
+                else:
+                    add_candidate(url, query, candidates, seen)
+                    if len(candidates) >= MAX_CANDIDATES:
+                        return
 
         if len(products) < 250:
             return
@@ -340,6 +367,94 @@ def offer_list(product):
     return []
 
 
+def selected_shopify_variant(soup, final_url):
+    """Return only Shopify evidence tied to the variant ID in this product URL."""
+    requested_ids = parse_qs(urlparse(str(final_url or "")).query).get("variant", [])
+    if not requested_ids:
+        return None
+    if len(requested_ids) != 1 or not str(requested_ids[0]).isdigit():
+        return None
+    requested_id = str(requested_ids[0])
+
+    currency = None
+    selected = None
+    for script in soup.find_all("script"):
+        script_text = script.string or script.get_text(" ", strip=False)
+        if not script_text:
+            continue
+
+        currency_match = re.search(
+            r"ShopifyAnalytics\.meta\.currency\s*=\s*['\"]([A-Z]{3})['\"]",
+            script_text,
+        )
+        if currency_match:
+            currency = currency_match.group(1)
+
+        # Shopify's Viewed Product event describes the variant actually
+        # selected for this ?variant= URL, including price and stock.
+        for match in re.finditer(
+            r"\.track\(\s*['\"]Viewed Product['\"]\s*,\s*(\{.*?\})\s*,\s*undefined",
+            script_text,
+            re.S,
+        ):
+            try:
+                event = json.loads(match.group(1))
+            except (TypeError, ValueError):
+                continue
+            if str(event.get("variantId") or "") == requested_id:
+                selected = {
+                    "id": requested_id,
+                    "price": event.get("price"),
+                    "currency": event.get("currency") or currency,
+                    "sku": event.get("sku"),
+                    "available": event.get("available"),
+                    "title": event.get("variant") or event.get("title"),
+                    "source": "shopify_viewed_product_event",
+                }
+                break
+        if selected is not None:
+            break
+
+    if selected is not None and selected.get("price") not in (None, ""):
+        return selected
+
+    # Fallback to Shopify's serialized product variant matrix. Prices in
+    # this analytics object are integer minor units (e.g. 2750 = EUR 27.50).
+    for script in soup.find_all("script"):
+        script_text = script.string or script.get_text(" ", strip=False)
+        if not script_text:
+            continue
+        match = re.search(
+            r"\bvar\s+meta\s*=\s*(\{.*?\})\s*;\s*for\s*\(var attr in meta\)",
+            script_text,
+            re.S,
+        )
+        if not match:
+            continue
+        try:
+            meta = json.loads(match.group(1))
+        except (TypeError, ValueError):
+            continue
+        product = meta.get("product") if isinstance(meta, dict) else None
+        variants = product.get("variants") if isinstance(product, dict) else None
+        if not isinstance(variants, list):
+            continue
+        for variant in variants:
+            if not isinstance(variant, dict) or str(variant.get("id") or "") != requested_id:
+                continue
+            return {
+                "id": requested_id,
+                "price": variant.get("price"),
+                "price_is_minor_units": True,
+                "currency": currency,
+                "sku": variant.get("sku"),
+                "available": variant.get("available"),
+                "title": variant.get("public_title") or variant.get("title"),
+                "source": "shopify_product_variant_matrix",
+            }
+    return selected
+
+
 def parse_product_html(html, final_url, query):
     """Parse one already-fetched Bplatz product page without network access.
 
@@ -364,7 +479,20 @@ def parse_product_html(html, final_url, query):
     sku = clean(sku_value) if sku_value not in (None, "") else None
     gtin = clean(gtin_value) if gtin_value not in (None, "") else None
 
-    size = size_ml(name, soup.get_text(" ", strip=True))
+    selected_variant = selected_shopify_variant(soup, final_url)
+    requested_variant_ids = parse_qs(urlparse(str(final_url or "")).query).get("variant", [])
+    if requested_variant_ids and (
+        selected_variant is None
+        or str(selected_variant.get("id") or "") != str(requested_variant_ids[0])
+        or selected_variant.get("price") in (None, "")
+    ):
+        # Never attach the first/default product offer to a different variant URL.
+        return None
+
+    variant_title = str((selected_variant or {}).get("title") or "")
+    size = size_ml(variant_title, name) if variant_title else None
+    if size is None:
+        size = size_ml(name, soup.get_text(" ", strip=True))
     offers = offer_list(data)
     explicit_currency = next(
         (clean(offer.get("priceCurrency")) for offer in offers
@@ -384,6 +512,31 @@ def parse_product_html(html, final_url, query):
             availability = "out_of_stock"
         elif "instock" in a or "available" in a:
             availability = "in_stock"
+
+    if selected_variant is not None:
+        selected_price = selected_variant.get("price")
+        if selected_variant.get("price_is_minor_units"):
+            try:
+                selected_price = float(selected_price) / 100
+            except (TypeError, ValueError):
+                selected_price = None
+        selected_price = parse_price(selected_price)
+        if selected_price is None:
+            return None
+        price = selected_price
+        selected_currency = clean(selected_variant.get("currency"))
+        if selected_currency:
+            explicit_currency = selected_currency
+        selected_sku = clean(selected_variant.get("sku"))
+        if selected_sku:
+            if sku != selected_sku:
+                # Product-level GTIN cannot safely identify a sibling variant.
+                gtin = None
+            sku = selected_sku
+        selected_availability = selected_variant.get("available")
+        if isinstance(selected_availability, bool):
+            availability = "in_stock" if selected_availability else "out_of_stock"
+
     page_text = soup.get_text(" ", strip=True)
     if availability is None:
         availability = availability_from_text(page_text)
@@ -415,11 +568,11 @@ def parse_product_html(html, final_url, query):
     return {
         "store": STORE,
         "source": {"source_name": name, "source_brand": brand or None, "url": final_url, "image": image},
-        "identity": {"gtin": gtin, "mpn": None, "sku": sku, "store_product_id": {"value": final_url, "source": "product_url"}, "store_variant_id": None},
+        "identity": {"gtin": gtin, "mpn": None, "sku": sku, "store_product_id": {"value": final_url, "source": "product_url"}, "store_variant_id": ({"value": selected_variant["id"], "source": "shopify_variant_url"} if selected_variant else None)},
         "attributes": {"size_ml": {"value": size, "source": "product_page"} if size is not None else None, "concentration": {"value": concentration(name), "source": "product_title"} if concentration(name) else None, "gender": {"value": "unknown", "source": "not_explicit"}, "packaging_type": {"value": "product", "source": "default"}},
         "offer": {"price": price, "currency": explicit_currency or "EUR", "currency_explicit": bool(explicit_currency), "availability": availability},
         "provenance": {"source_page": final_url, "product_source": "shopify_product_page"},
-        "raw_data": {"jsonld": data},
+        "raw_data": {"jsonld": data, "selected_shopify_variant": selected_variant},
         "name": name,
         "brand": brand,
         "sku": sku,

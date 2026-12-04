@@ -106,7 +106,7 @@ jobs:
                   blocking_gaps.append(f"{row['store']}: active retailer has zero persisted offers")
           notino = next(row for row in stores if row["store"] == "notino")
           if notino["active_offers"] == 0 and not any("notino:" in gap for gap in blocking_gaps):
-              blocking_gaps.append("notino: no persisted Notino offer for the authorized feed acceptance gate")
+              blocking_gaps.append("notino: no persisted Notino offer; direct-worker acceptance remains pending")
           publishability_warnings = [
               f"{row['store']}: {row['active_offers']} active offers but {row['publishable_offers']} currently publishable"
               for row in stores if row["active_offers"] > 0 and row["publishable_offers"] == 0
