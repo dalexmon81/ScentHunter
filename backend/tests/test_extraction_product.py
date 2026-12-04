@@ -6,6 +6,8 @@ from app.extraction.product import extract_price_stock_observation, extract_prod
 
 
 class FakeConnector:
+    store_key = "fixture"
+
     async def fetch_product(self, external_product_id):
         if external_product_id == "missing":
             return None
@@ -22,6 +24,11 @@ class ExtractionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.raw_payload["external_product_id"], "SKU-1")
         self.assertEqual(result.raw_payload["title"], "Sauvage")
         self.assertEqual(result.raw_payload["source"], "fixture")
+        self.assertEqual(result.provenance.connector_key, "fixture")
+        self.assertEqual(result.provenance.external_product_id, "SKU-1")
+        self.assertEqual(result.provenance.source, "fixture")
+        self.assertIsNotNone(result.provenance.retrieved_at)
+        self.assertEqual(result.provenance.as_dict()["source_reference"], None)
 
     async def test_missing_product_remains_none(self):
         result = await extract_product_record(FakeConnector(), "missing")
