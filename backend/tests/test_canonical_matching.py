@@ -591,7 +591,7 @@ class CanonicalMatchingTests(unittest.TestCase):
             },
             matcher=matcher,
         )
-        self.assertEqual(result.status, "promoted")
+        self.assertEqual(result.status, "promoted", result.reason)
         self.assertEqual(result.product_variant_id, self.variant.id)
         self.assertIsNotNone(result.offer_id)
         matcher.match.assert_not_called()
