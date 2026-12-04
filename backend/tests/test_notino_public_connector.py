@@ -147,3 +147,14 @@ def test_product_page_rejects_destination_concentration_conflicting_with_request
         html,
         "Dior Sauvage Eau de Parfum",
     ) is None
+
+def test_notino_worker_factory_uses_direct_connector():
+    from unittest.mock import patch
+
+    from app.workers import notino_runtime
+
+    with patch.object(notino_runtime, "_CONNECTOR", None):
+        assert isinstance(
+            notino_runtime._connector(),
+            NotinoPublicStorefrontConnector,
+        )
