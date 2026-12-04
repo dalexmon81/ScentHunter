@@ -174,9 +174,36 @@ def _discover_products_json(session, query, candidates, seen):
             handle = clean(product.get("handle"))
             url = product.get("url") or ("/products/" + handle if handle else "")
             if matches(f"{title} {vendor} {handle} {url}", query):
-                add_candidate(url, query, candidates, seen)
-                if len(candidates) >= MAX_CANDIDATES:
-                    return
+                # Shopify product JSON exposes the authoritative variant IDs.
+                # Discover each purchasable variant URL separately so the
+                # normal product-page fetch/parser remains the source of price,
+                # currency and stock. Do not also enqueue the parent URL when
+                # explicit variant IDs are available: that could duplicate the
+                # default variant under a second StoreProduct identity.
+                variants = product.get("variants")
+                variant_ids = []
+                if isinstance(variants, list):
+                    for variant in variants:
+                        if not isinstance(variant, dict):
+                            continue
+                        variant_id = str(variant.get("id") or "").strip()
+                        if variant_id.isdigit() and variant_id not in variant_ids:
+                            variant_ids.append(variant_id)
+
+                if variant_ids:
+                    product_url = urljoin(BASE_URL, str(url)).split("#", 1)[0]
+                    separator = "&" if "?" in product_url else "?"
+                    for variant_id in variant_ids:
+                        add_candidate(
+                            f"{product_url}{separator}variant={variant_id}",
+                            query, candidates, seen,
+                        )
+                        if len(candidates) >= MAX_CANDIDATES:
+                            return
+                else:
+                    add_candidate(url, query, candidates, seen)
+                    if len(candidates) >= MAX_CANDIDATES:
+                        return
 
         if len(products) < 250:
             return

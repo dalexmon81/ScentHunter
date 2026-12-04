@@ -108,6 +108,66 @@ def make_db(path):
     return connection
 
 
+
+def test_shopify_discovery_emits_each_explicit_bplatz_variant_url():
+    import sys
+    from unittest.mock import Mock, patch
+
+    sys.path.insert(0, str(ROOT / "backend"))
+    from scrapers.bplatz import scraper
+
+    session = Mock()
+    candidates = []
+    seen = set()
+    payload = {
+        "products": [{
+            "title": "French Avenue Liquid Brun Eau de Parfum 100ml",
+            "vendor": "French Avenue",
+            "handle": "fragrance-world-liquid-brun-eau-de-parfum-100ml",
+            "url": "/products/fragrance-world-liquid-brun-eau-de-parfum-100ml",
+            "variants": [
+                {"id": 54015243419916, "price": "27.50"},
+                {"id": "54015243419917", "price": "29.50"},
+                {"id": "not-a-variant-id", "price": "30.00"},
+                {"id": 54015243419916, "price": "27.50"},
+            ],
+        }],
+    }
+    with patch.object(scraper, "request_json", return_value=payload):
+        scraper._discover_products_json(session, "Liquid Brun", candidates, seen)
+
+    assert candidates == [
+        "https://bplatz.de/products/fragrance-world-liquid-brun-eau-de-parfum-100ml?variant=54015243419916",
+        "https://bplatz.de/products/fragrance-world-liquid-brun-eau-de-parfum-100ml?variant=54015243419917",
+    ]
+    assert len(seen) == 2
+
+
+def test_shopify_discovery_keeps_parent_url_when_variant_ids_are_missing():
+    import sys
+    from unittest.mock import Mock, patch
+
+    sys.path.insert(0, str(ROOT / "backend"))
+    from scrapers.bplatz import scraper
+
+    session = Mock()
+    candidates = []
+    seen = set()
+    payload = {
+        "products": [{
+            "title": "French Avenue Liquid Brun",
+            "vendor": "French Avenue",
+            "handle": "fragrance-world-liquid-brun",
+            "url": "/products/fragrance-world-liquid-brun",
+            "variants": [{"id": "unknown"}],
+        }],
+    }
+    with patch.object(scraper, "request_json", return_value=payload):
+        scraper._discover_products_json(session, "Liquid Brun", candidates, seen)
+
+    assert candidates == ["https://bplatz.de/products/fragrance-world-liquid-brun"]
+
+
 def test_post_commit_fixture_sha256_matches_meta_and_capture():
     payload = FIXTURE.read_bytes()
     meta = json.loads(META.read_text(encoding="utf-8"))
