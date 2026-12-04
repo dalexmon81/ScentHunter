@@ -36,7 +36,7 @@ jobs:
       - run: python -m pytest -q backend/tests/test_notino_apish_connector.py backend/tests/test_notino_worker_runtime.py backend/tests/test_offer_refresh_persistence.py backend/tests/test_canonical_matching.py
 
       - name: Bounded API.SH live credential and Notino FR probe
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[apish-live-probe]')
         env:
           APISH_API_KEY: ${{ secrets.APISH_API_KEY }}
         run: |
