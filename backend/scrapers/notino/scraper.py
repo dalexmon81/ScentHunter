@@ -201,19 +201,19 @@ def _concentration_classes(value: Any) -> set[str]:
     """Return explicit concentration classes present in source text or URL slugs."""
     low = _norm(value)
     classes: set[str] = set()
-    if re.search(r"\\bextrait(?: de parfum)?\\b|\\bparfum extrait\\b", low):
+    if re.search(r"\bextrait(?: de parfum)?\b|\bparfum extrait\b", low):
         classes.add("extrait")
-    if re.search(r"\\bparfum intense\\b", low):
+    if re.search(r"\bparfum intense\b", low):
         classes.add("parfum_intense")
-    if re.search(r"\\beau de parfum\\b|\\bedp\\b", low):
+    if re.search(r"\beau de parfum\b|\bedp\b", low):
         classes.add("edp")
-    if re.search(r"\\beau de toilette\\b|\\bedt\\b", low):
+    if re.search(r"\beau de toilette\b|\bedt\b", low):
         classes.add("edt")
-    if re.search(r"\\beau de cologne\\b|\\bedc\\b", low):
+    if re.search(r"\beau de cologne\b|\bedc\b", low):
         classes.add("edc")
-    if re.search(r"\\beau fraiche\\b", low):
+    if re.search(r"\beau fraiche\b", low):
         classes.add("eau_fraiche")
-    if not classes and re.search(r"\\bparfum\\b", low):
+    if not classes and re.search(r"\bparfum\b", low):
         classes.add("parfum")
     return classes
 
