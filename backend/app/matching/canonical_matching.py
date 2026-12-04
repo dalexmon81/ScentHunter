@@ -234,11 +234,10 @@ def resolve_canonical_variant(
                 ProductVariantGtin.verification_status.in_(("verified", "legacy")),
             )
         ).all())
-        # Keep the legacy column as a compatibility source while the evidence
-        # table becomes authoritative for newly verified GTIN mappings.
-        evidence_variant_ids.update(session.scalars(
-            select(ProductVariant.id).where(ProductVariant.gtin == gtin)
-        ).all())
+        # The legacy ProductVariant.gtin column is retained for historical
+        # compatibility and display only. It has no provenance/status field,
+        # so it must never authorize a match by itself. Valid legacy codes are
+        # promoted into ProductVariantGtin with status='legacy' by migration.
         if len(evidence_variant_ids) > 1:
             return CanonicalMatchResult(None, "ambiguous_gtin")
         if len(evidence_variant_ids) == 1:

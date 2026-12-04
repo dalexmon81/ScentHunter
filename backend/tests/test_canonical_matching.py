@@ -65,7 +65,13 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertIs(legacy_resolver, canonical_resolver)
 
     def test_exact_gtin_has_priority_and_does_not_need_legacy_ids(self):
-        self.variant.gtin = "3348901486392"
+        self.session.add(ProductVariantGtin(
+            product_variant_id=self.variant.id,
+            gtin="3348901486392",
+            normalized_gtin="3348901486392",
+            source="reviewed_legacy_import",
+            verification_status="legacy",
+        ))
         self.session.commit()
         result = resolve_canonical_variant(
             self.session, store_id=self.store.id, external_product_id="SKU-1",
@@ -148,7 +154,13 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertEqual(store_product.external_product_id, "REDELIVERED-1")
 
     def test_valid_gtin_accepts_standard_spacing_and_hyphen_formatting(self):
-        self.variant.gtin = "3348901486392"
+        self.session.add(ProductVariantGtin(
+            product_variant_id=self.variant.id,
+            gtin="3348901486392",
+            normalized_gtin="3348901486392",
+            source="reviewed_legacy_import",
+            verification_status="legacy",
+        ))
         self.session.commit()
         result = resolve_canonical_variant(
             self.session, store_id=self.store.id, external_product_id="SKU-FORMATTED-GTIN",
@@ -187,7 +199,13 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertEqual(result.reason, "invalid_gtin_or_check_digit")
 
     def test_valid_gtin_does_not_override_conflicting_brand_or_fragrance(self):
-        self.variant.gtin = "3348901486392"
+        self.session.add(ProductVariantGtin(
+            product_variant_id=self.variant.id,
+            gtin="3348901486392",
+            normalized_gtin="3348901486392",
+            source="reviewed_legacy_import",
+            verification_status="legacy",
+        ))
         self.session.commit()
         result = resolve_canonical_variant(
             self.session, store_id=self.store.id, external_product_id="SKU-CONFLICT",
@@ -204,7 +222,13 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertIn("fragrance", result.reason)
 
     def test_valid_gtin_does_not_override_concentration_or_size_conflict(self):
-        self.variant.gtin = "3348901486392"
+        self.session.add(ProductVariantGtin(
+            product_variant_id=self.variant.id,
+            gtin="3348901486392",
+            normalized_gtin="3348901486392",
+            source="reviewed_legacy_import",
+            verification_status="legacy",
+        ))
         self.session.commit()
         result = resolve_canonical_variant(
             self.session, store_id=self.store.id, external_product_id="SKU-WRONG-VARIANT",
