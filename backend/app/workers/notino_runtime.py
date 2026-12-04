@@ -84,18 +84,19 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     try:
         connector = _connector()
-        products = asyncio.run(
-            connector.discover_products(
+        page = asyncio.run(
+            connector.discover_page(
                 cursor=str(cursor) if cursor is not None else None,
                 limit=limit,
             )
         )
+        products = page.items
         with _sessions()() as session, session.begin():
             record_connector_success(session, store_id=store_id)
         # Discovery dispatch never filters on canonical matching. Every
         # reference reaches the shared fetch/offer gate for a consistent decision.
         dispatch = dispatch_discovered_products(
-            store_id, products, cursor=str(cursor) if cursor is not None else None,
+            store_id, page, cursor=str(cursor) if cursor is not None else None,
             limit=limit, enqueue_fetch=enqueue_offer_fetch,
             enqueue_next_page=enqueue_discovery,
         )
