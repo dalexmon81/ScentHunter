@@ -1,6 +1,14 @@
 name: ScentHunter - isolated Neon restore read-only catalog smoke
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/app/**"
+      - "backend/scripts/restore_readonly_smoke.py"
+      - "backend/requirements.txt"
+      - ".github/workflows/neon-restore-readonly-smoke.yml"
   pull_request:
     paths:
       - "backend/app/**"
@@ -14,11 +22,16 @@ on:
         required: true
         type: string
         default: "scenthunter_offerfirst"
-      search_query:
-        description: "Representative catalog search term"
+      expected_branch_id:
+        description: "Exact Neon clone branch ID; the workflow refuses any other branch"
         required: true
         type: string
-        default: "Vulcan Feu"
+        default: "br-orange-unit-ba8jyfps"
+      search_query:
+        description: "Representative canonical catalog search term"
+        required: true
+        type: string
+        default: "Liquid Brun"
 
 permissions:
   contents: read
@@ -45,17 +58,19 @@ jobs:
         run: python -m compileall -q backend/app backend/scripts/restore_readonly_smoke.py
 
   readonly-api-smoke:
-    # Neon quota/restore checks are deliberately manual-only; PRs run static validation above.
-    if: github.event_name == 'workflow_dispatch'
-    name: Catalog status and search against disposable Neon clone
+    # Run on the targeted main-branch change or an explicit manual dispatch.
+    # Pull requests only run static validation; no database secret is exposed to PR code.
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    name: Catalog status and search against the exact disposable Neon clone
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       SCENTHUNTER_CATALOG_DATABASE_URL: ${{ secrets.RESTORE_DRILL_DATABASE_URL }}
       SCENTHUNTER_CATALOG_REQUIRE_POSTGRESQL: "1"
       PGOPTIONS: "-c default_transaction_read_only=on"
-      RESTORE_EXPECTED_DATABASE: ${{ inputs.expected_database || 'scenthunter_offerfirst' }}
-      RESTORE_SMOKE_SEARCH_QUERY: ${{ inputs.search_query || 'Vulcan Feu' }}
+      RESTORE_EXPECTED_DATABASE: ${{ github.event.inputs.expected_database || 'scenthunter_offerfirst' }}
+      RESTORE_EXPECTED_BRANCH_ID: ${{ github.event.inputs.expected_branch_id || 'br-orange-unit-ba8jyfps' }}
+      RESTORE_SMOKE_SEARCH_QUERY: ${{ github.event.inputs.search_query || 'Liquid Brun' }}
       PYTHONPATH: backend
     steps:
       - name: Checkout tested branch
@@ -80,5 +95,5 @@ jobs:
             exit 1
           fi
 
-      - name: Run isolated API read-only smoke test
+      - name: Run isolated API read-only smoke test on pinned Neon branch
         run: python backend/scripts/restore_readonly_smoke.py
