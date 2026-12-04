@@ -65,10 +65,32 @@ jobs:
           items = payload.get("items")
           if not isinstance(items, list):
               raise SystemExit("API.SH response is missing the items list.")
+          first = items[0] if items else None
+          product_id = str((first or {}).get("id") or (first or {}).get("product_id") or "")
+          if not product_id.isdigit():
+              raise SystemExit("Notino search returned no usable product ID.")
+          detail_response = requests.get(
+              "https://api.api.sh/notino/v1/product",
+              params={"id": product_id, "country": "fr", "fresh": 1},
+              headers={"x-api-key": os.environ["APISH_API_KEY"]},
+              timeout=120,
+          )
+          detail_response.raise_for_status()
+          detail = detail_response.json()
+          if not isinstance(detail, dict) or detail.get("success") is False:
+              raise SystemExit("API.SH returned an unsuccessful product detail response.")
+          if detail.get("cached") is not False or not detail.get("fetched_at"):
+              raise SystemExit("Notino product detail is cached or missing fetched_at.")
+          variants = detail.get("variants")
+          if detail.get("is_perfume") is not True or not isinstance(variants, list) or not variants:
+              raise SystemExit("Notino product detail is missing verified perfume variants.")
           print("API.SH authentication: OK")
           print("Notino FR live search: OK")
-          print("Provider cache: bypassed")
-          print("Provider fetched_at:", payload["fetched_at"])
-          print("Products returned:", len(items))
-          print("Credits used:", payload.get("credits_used", "not reported"))
+          print("Notino FR product detail: OK")
+          print("Provider cache bypassed for both requests")
+          print("Search fetched_at:", payload["fetched_at"])
+          print("Detail fetched_at:", detail["fetched_at"])
+          print("Search products returned:", len(items))
+          print("Product variants returned:", len(variants))
+          print("Credits used: 2 (one search + one detail)")
           PY
