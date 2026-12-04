@@ -23,6 +23,8 @@ def test_product_parser_extracts_price_size_concentration_and_market_url():
         "@type": "Product",
         "name": "Sauvage Eau de Parfum 100 ml",
         "brand": {"@type": "Brand", "name": "Dior"},
+        "sku": "SAUVAGE100",
+        "gtin13": "3348901368247",
         "image": "https://cdn.notinoimg.com/dior/sauvage.jpg",
         "offers": {
             "@type": "Offer",
@@ -46,8 +48,50 @@ def test_product_parser_extracts_price_size_concentration_and_market_url():
     assert row["price_num"] == 99.90
     assert row["size_ml"] == 100
     assert row["concentration"] == "Eau de Parfum"
+    assert row["sku"] == "SAUVAGE100"
+    assert row["gtin"] == "3348901368247"
+    assert row["currency_explicit"] is True
     assert row["available"] is True
     assert row["url"].startswith("https://www.notino.fr/")
+
+
+def test_product_parser_identifies_all_five_concentration_classes_from_destination_url():
+    cases = (
+        ("eau-de-parfum", "Eau de Parfum"),
+        ("eau-de-toilette", "Eau de Toilette"),
+        ("eau-de-cologne", "Eau de Cologne"),
+        ("parfum", "Parfum"),
+        ("extrait-de-parfum", "Extrait"),
+    )
+    for slug, expected in cases:
+        product = {
+            "@type": "Product",
+            "name": "Dior Sauvage 100 ml",
+            "brand": {"name": "Dior"},
+            "sku": "SKU-100",
+            "gtin13": "3348901368247",
+            "offers": {
+                "@type": "Offer",
+                "price": "89.90",
+                "priceCurrency": "EUR",
+                "availability": "https://schema.org/InStock",
+            },
+        }
+        html = (
+            '<script type="application/ld+json">'
+            + json.dumps(product)
+            + '</script><h1>Dior Sauvage 100 ml</h1>'
+        )
+        row = scraper._parse_product(
+            f"https://www.notino.fr/dior/sauvage-{slug}/",
+            html,
+            "Dior Sauvage",
+        )
+        assert row is not None, slug
+        assert row["concentration"] == expected, slug
+        assert row["size_ml"] == 100, slug
+        assert row["gtin"] == "3348901368247", slug
+        assert row["sku"] == "SKU-100", slug
 
 
 def test_product_parser_rejects_wrong_query_and_missing_price():
