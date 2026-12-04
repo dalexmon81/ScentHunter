@@ -47,8 +47,9 @@ RATING_RE = re.compile(r"\b\d[.,]\d\s*\(\s*\d+\s*\)", re.I)
 
 GENERIC_QUERY_WORDS = {
     "pour", "femme", "femmes", "homme", "hommes", "for", "the", "and", "avec",
-    "de", "du", "des", "la", "le", "les", "un", "une", "par", "eau", "edp", "edt",
-    "parfum", "parfums", "perfume", "perfumes", "woman", "women", "man", "men", "unisex",
+    "de", "du", "des", "la", "le", "les", "un", "une", "par", "eau",
+    "edp", "edt", "edc", "parfum", "parfums", "toilette", "cologne", "fraiche",
+    "perfume", "perfumes", "woman", "women", "man", "men", "unisex",
     "unisexe", "extrait", "spray", "vaporisateur", "eau-de-parfum", "eau-de-toilette",
     "eau-de-cologne", "eau", "de", "oz", "ml", "cl", "dl", "l",
 }
@@ -161,11 +162,24 @@ def _extract_size(text: Any) -> Optional[float]:
     return _size_to_ml(number, unit)
 
 
+def _extract_unique_size(text: Any) -> Optional[float]:
+    """Return a capacity only when the supplied evidence identifies one size."""
+    sizes = set()
+    for match in SIZE_RE.finditer(_clean(text)):
+        try:
+            number = float(match.group(1).replace(",", "."))
+        except (TypeError, ValueError):
+            continue
+        unit = re.sub(r"\s+", "", match.group(2).lower())
+        sizes.add(round(_size_to_ml(number, unit), 4))
+    return next(iter(sizes)) if len(sizes) == 1 else None
+
+
 def _requested_size_conflicts(text: Any, query: str) -> bool:
     requested = _requested_sizes(query)
     if not requested:
         return False
-    discovered = _extract_size(text)
+    discovered = _extract_unique_size(text)
     if discovered is None:
         # Unknown size is inconclusive. Do NOT discard the candidate.
         return False
@@ -197,7 +211,46 @@ def _gender_compatible(name: str, query: str) -> bool:
     return not n_gender or n_gender == q_gender
 
 
-def _query_matches_name(name: str, query: str) -> bool:
+def _concentration_classes(value: Any) -> set[str]:
+    """Return explicit concentration classes present in source text or URL slugs."""
+    low = re.sub(r"\bp\s+\d+\b", " ", _norm(value))
+    classes: set[str] = set()
+    patterns = (
+        (r"\bextrait(?: de parfum)?\b|\bparfum extrait\b", "extrait"),
+        (r"\bparfum intense\b", "parfum_intense"),
+        (r"\beau de parfum\b|\bedp\b", "edp"),
+        (r"\beau de toilette\b|\bedt\b", "edt"),
+        (r"\beau de cologne\b|\bedc\b", "edc"),
+        (r"\beau fraiche\b", "eau_fraiche"),
+    )
+    residual = low
+    for pattern, label in patterns:
+        if re.search(pattern, low):
+            classes.add(label)
+        residual = re.sub(pattern, " ", residual)
+    # A trailing generic "Parfum" is a distinct concentration. Do not treat
+    # names such as "Parfum d'Empire" as a concentration marker.
+    if re.search(
+        r"\bparfum(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?(?:\s+p\s+\d+)?$",
+        residual.strip(),
+    ):
+        classes.add("parfum")
+    return classes
+
+def _query_matches_name(name: str, query: str, evidence: Any = "") -> bool:
+    requested_concentrations = _concentration_classes(query)
+    if requested_concentrations:
+        evidence_values = (
+            evidence if isinstance(evidence, (list, tuple, set))
+            else (evidence,)
+        )
+        candidate_concentrations = _concentration_classes(name)
+        for evidence_value in evidence_values:
+            candidate_concentrations.update(_concentration_classes(evidence_value))
+        # An explicit concentration in the query must be evidenced by the
+        # destination product itself. Missing or conflicting evidence fails closed.
+        if len(requested_concentrations) != 1 or candidate_concentrations != requested_concentrations:
+            return False
     name_norm = _norm(name)
     query_norm = _norm(query)
     required = [
@@ -312,6 +365,13 @@ def _clean_name(text: Any) -> str:
     value = re.sub(r"(?<=\d)(?=[A-Za-z])|(?<=[A-Za-z])(?=\d)", " ", value)
     value = RATING_RE.sub(" ", value)
     value = re.sub(r"\b(?:avec le code|with code)\b.*$", " ", value, flags=re.I)
+    # Search-reader titles sometimes append a variant count and a campaign
+    # paragraph to the product name. Keep the actual product title only.
+    value = re.sub(r"\b\d+\s+variantes?\b.*$", " ", value, flags=re.I)
+    value = re.sub(
+        r"\b(?:la reduction s applique|code de reduction|code promo|reduction cyber)\b.*$",
+        " ", value, flags=re.I,
+    )
     value = re.sub(r"\b(?:shoppingdays|cadeaux? offerts?|livraison offerte)\b.*$", " ", value, flags=re.I)
     value = re.sub(
         r"\b(?:en stock|in stock|ajouter au panier|add to cart|disponible|available|"
@@ -342,9 +402,28 @@ def displayname(name: str, url: str = "") -> str:
     return _display_name(name, url)
 
 
+def _destination_concentration(url: Any, *page_evidence: Any) -> str:
+    """Prefer the destination product URL over unrelated page-wide text.
+
+    Notino pages can contain recommendations for other concentrations. The
+    product URL identifies the destination variant and must win when it has
+    an explicit concentration slug. Page evidence is only a fallback when
+    the URL itself is generic.
+    """
+    from_url = _extract_concentration(url)
+    if from_url:
+        return from_url
+    for evidence in page_evidence:
+        concentration = _extract_concentration(evidence)
+        if concentration:
+            return concentration
+    return ""
+
+
 def _extract_concentration(text: Any) -> str:
-    low = _norm(text)
-    if "extrait de parfum" in low or "parfum extrait" in low:
+    """Extract one explicit fragrance concentration from a title, annotation or URL slug."""
+    low = re.sub(r"\bp\s+\d+\b", " ", _norm(text)).strip()
+    if "extrait de parfum" in low or "parfum extrait" in low or re.search(r"\bextrait\b", low):
         return "Extrait"
     if "parfum intense" in low:
         return "Parfum Intense"
@@ -354,7 +433,11 @@ def _extract_concentration(text: Any) -> str:
         return "Eau de Toilette"
     if "eau de cologne" in low or re.search(r"\bedc\b", low):
         return "Eau de Cologne"
-    if re.search(r"\bparfum\b", low):
+    if "eau fraiche" in low:
+        return "Eau Fraiche"
+    # Do not infer the generic concentration from a brand/name such as
+    # "Parfum d'Empire"; the term must be the trailing product descriptor.
+    if re.search(r"\bparfum(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?(?:\s+p\s+\d+)?$", low):
         return "Parfum"
     return ""
 
@@ -575,7 +658,7 @@ def _candidate_from_evidence(
         return None
     if not name:
         return None
-    if not _query_matches_name(name, query):
+    if not _query_matches_name(name, query, evidence=(url, card)):
         return None
     if _has_non_perfume_marker(name) or _has_non_perfume_marker(url):
         return None
@@ -607,17 +690,17 @@ def _candidate_from_evidence(
     }
 
 
-def _name_candidates_from_node(node: Any, query: str) -> List[str]:
+def _name_candidates_from_node(node: Any, query: str, evidence: Any = "") -> List[str]:
     candidates: List[str] = []
     text = _clean(node.get_text(" ", strip=True)) if node is not None else ""
     if text:
         cleaned = _clean_name(text)
-        if cleaned and _query_matches_name(cleaned, query):
+        if cleaned and _query_matches_name(cleaned, query, evidence=evidence):
             candidates.append(cleaned)
     if node is not None:
         for img in node.find_all("img", limit=8):
             alt = _clean_name(img.get("alt") or "")
-            if alt and _query_matches_name(alt, query):
+            if alt and _query_matches_name(alt, query, evidence=evidence):
                 candidates.append(alt)
     return candidates
 
@@ -647,14 +730,14 @@ def _html_candidates(html: str, query: str) -> List[Dict[str, Any]]:
         if not lookslikeproducturl(url):
             continue
         card = _focused_card_from_html_anchor(anchor)
-        names = _name_candidates_from_node(anchor, query)
+        names = _name_candidates_from_node(anchor, query, evidence=url)
         if not names:
             parent = anchor
             for _ in range(7):
                 parent = getattr(parent, "parent", None)
                 if parent is None:
                     break
-                for candidate_name in _name_candidates_from_node(parent, query):
+                for candidate_name in _name_candidates_from_node(parent, query, evidence=url):
                     names.append(candidate_name)
                 if names:
                     break
@@ -715,7 +798,7 @@ def _html_candidates(html: str, query: str) -> List[Dict[str, Any]]:
 
         local_matches = [
             name for name in dict.fromkeys(local_names)
-            if _query_matches_name(name, query)
+            if _query_matches_name(name, query, evidence=(url, around_no_urls))
         ]
 
         if local_matches:
@@ -729,7 +812,7 @@ def _html_candidates(html: str, query: str) -> List[Dict[str, Any]]:
                 url, name, around_no_urls, query, "embedded-url-context"
             )
         else:
-            if not slug or not _query_matches_name(slug, query):
+            if not slug or not _query_matches_name(slug, query, evidence=url):
                 continue
             candidate = _candidate_from_evidence(
                 url, slug, slug, query, "embedded-url-slug"
@@ -915,7 +998,7 @@ def _reader_candidates(text: str, query: str) -> List[Dict[str, Any]]:
     paired_urls = set()
     for label, url, label_raw in markdown_cards:
         paired_urls.add(url.rstrip("/"))
-        if not _query_matches_name(label, query):
+        if not _query_matches_name(label, query, evidence=(url, label_raw)):
             continue
         # Use only the atomic anchor label as evidence. It contains the product
         # title, size, price and stock text emitted by Notino/Jina, without
@@ -981,7 +1064,7 @@ def _reader_candidates(text: str, query: str) -> List[Dict[str, Any]]:
 
         local_matches = [
             name for name in dict.fromkeys(local_names)
-            if _query_matches_name(name, query)
+            if _query_matches_name(name, query, evidence=(match.group(0), context_without_urls))
         ]
 
         if local_matches:
@@ -997,7 +1080,7 @@ def _reader_candidates(text: str, query: str) -> List[Dict[str, Any]]:
         else:
             # Slug is only a discovery fallback. It cannot override a title
             # recovered from the local product context.
-            if not slug or not _query_matches_name(slug, query):
+            if not slug or not _query_matches_name(slug, query, evidence=url):
                 continue
             candidate = _candidate_from_evidence(
                 url, slug, slug, query, "reader-url-slug"
@@ -1100,7 +1183,17 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     # A discovered product page can be a sibling size rather than the exact
     # requested variant. Do NOT reject it yet: its page can contain links to
     # the exact sibling variant that the search engine failed to discover.
-    page_size = _extract_size(text)
+    metric_page_sizes = {
+        _size_to_ml(number, unit)
+        for number, unit in _requested_sizes(text)
+        if unit in {"ml", "cl", "dl", "l"}
+        and _size_to_ml(number, unit) > 0
+        and float(_size_to_ml(number, unit)).is_integer()
+    }
+    # A page-level size is usable only when the whole page contains one
+    # unambiguous metric size. Variant pages with several sizes must provide
+    # explicit size/price pairs or remain unresolved.
+    page_size = next(iter(metric_page_sizes)) if len(metric_page_sizes) == 1 else None
     page_size_conflicts = page_size is not None and _requested_size_conflicts(text, query)
 
     # Notino often links all bottle-size variants from the page of whichever
@@ -1135,7 +1228,10 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     structured_stock: Optional[bool] = None
     for record in records:
         rec_name, rec_brand, rec_url, rec_price, rec_size = _structured_record_to_evidence(record)
-        if rec_name and _query_matches_name(rec_name, query):
+        if rec_name and _query_matches_name(
+            f"{rec_brand} {rec_name}".strip(), query,
+            evidence=rec_url or candidate["url"],
+        ):
             structured_name = rec_name
             structured_brand = rec_brand
             structured_price = rec_price or ""
@@ -1163,19 +1259,22 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
         if key in {"og:title", "twitter:title", "title"} and content:
             authoritative_titles.append(content)
     for record in records:
-        rec_name, _rec_brand, _rec_url, _rec_price, _rec_size = _structured_record_to_evidence(record)
+        rec_name, rec_brand, _rec_url, _rec_price, _rec_size = _structured_record_to_evidence(record)
         if rec_name:
-            authoritative_titles.append(rec_name)
+            authoritative_titles.append(f"{rec_brand} {rec_name}".strip())
 
     # A present H1 is the strongest identity signal and cannot be
     # overridden by a matching related-product JSON-LD item elsewhere on page.
     if primary_headings and not any(
-        _query_matches_name(title, query) and not _has_non_perfume_marker(title)
+        _query_matches_name(
+            f"{structured_brand or candidate.get('brand', '')} {title}".strip(),
+            query, evidence=candidate["url"],
+        ) and not _has_non_perfume_marker(title)
         for title in primary_headings
     ):
         return None
     if not primary_headings and authoritative_titles and not any(
-        _query_matches_name(title, query) and not _has_non_perfume_marker(title)
+        _query_matches_name(title, query, evidence=candidate["url"]) and not _has_non_perfume_marker(title)
         for title in authoritative_titles
     ):
         return None
@@ -1185,18 +1284,27 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     name_candidates: List[str] = []
     for tag in soup.find_all(["h1", "h2", "h3", "title", "strong"], limit=80):
         name = _clean_name(tag.get_text(" ", strip=True))
-        if name and _query_matches_name(name, query) and not _has_non_perfume_marker(name):
+        if name and _query_matches_name(
+            f"{structured_brand or candidate.get('brand', '')} {name}".strip(),
+            query, evidence=candidate["url"],
+        ) and not _has_non_perfume_marker(name):
             name_candidates.append(name)
     for meta in soup.find_all("meta"):
         key = str(meta.get("property") or meta.get("name") or "").casefold()
         content = _clean_name(meta.get("content") or "")
-        if key in {"og:title", "twitter:title", "title"} and content and _query_matches_name(content, query):
+        if key in {"og:title", "twitter:title", "title"} and content and _query_matches_name(
+            f"{structured_brand or candidate.get('brand', '')} {content}".strip(),
+            query, evidence=candidate["url"],
+        ):
             name_candidates.append(content)
 
     name = structured_name or (max(name_candidates, key=lambda item: _query_score(item, query)) if name_candidates else "")
     if not name:
         name = _clean_name(candidate.get("name") or "") or _clean_name(_slug_name(candidate["url"]))
-    if not name or not _query_matches_name(name, query) or _has_non_perfume_marker(name):
+    if not name or not _query_matches_name(
+        f"{structured_brand or candidate.get('brand', '')} {name}".strip(),
+        query, evidence=candidate["url"],
+    ) or _has_non_perfume_marker(name):
         return None
 
     # If this page itself is an explicitly different size and no sibling page
@@ -1213,7 +1321,7 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
                 continue
             output.append(result(
                 name, variant_price, structured_stock if structured_stock is not None else _stock(text),
-                candidate["url"], variant_size, _extract_concentration(text) or _extract_concentration(name),
+                candidate["url"], variant_size, _destination_concentration(candidate.get("url"), name, text),
                 _gender_marker(text) or _gender_marker(name), brand=structured_brand or candidate.get("brand", "")
             ))
         if output:
@@ -1231,9 +1339,12 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
     size = structured_size or page_size or candidate.get("size_ml")
     if not _price_is_plausible(price, size):
         return None
-    concentration = _extract_concentration(text) or _extract_concentration(name) or _extract_concentration(candidate.get("card_text"))
+    concentration = _destination_concentration(candidate.get("url"), name, candidate.get("card_text"), text)
     gender = _gender_marker(text) or _gender_marker(name) or _gender_marker(candidate.get("card_text"))
-    return result(name, price, stock, candidate["url"], size, concentration, gender, brand=structured_brand or candidate.get("brand", ""))
+    return result(
+        name, price, stock, candidate["url"], size, concentration, gender,
+        brand=structured_brand or candidate.get("brand", "") or _brand_from_product_url(candidate["url"]),
+    )
 
 
 def result(
@@ -1283,7 +1394,7 @@ _result = result
 def _card_result(candidate: Dict[str, Any], query: str) -> Optional[Dict[str, Any]]:
     name = _clean_name(candidate.get("name") or "")
     card = _clean(candidate.get("card_text") or "")
-    if not name or not _query_matches_name(name, query):
+    if not name or not _query_matches_name(name, query, evidence=(candidate.get("url"), card)):
         return None
     combined = f"{name} {card}".strip()
     if _requested_size_conflicts(combined, query):
@@ -1460,7 +1571,7 @@ def _discover(
                 if not lookslikeproducturl(url):
                     continue
                 slug = _clean_name(_slug_name(url))
-                if not slug or not _query_matches_name(slug, raw_query):
+                if not slug or not _query_matches_name(slug, raw_query, evidence=url):
                     continue
                 candidate = _candidate_from_evidence(url, slug, "", raw_query, "sitemap")
                 if candidate:
@@ -1521,6 +1632,24 @@ def _allowed_url(raw_url: str, base: str = BASE_URL) -> Optional[str]:
     return urlunparse(("https", "www.notino.fr", path, "", "", ""))
 
 
+def _brand_from_product_url(url: Any) -> str:
+    """Use Notino's first product-path segment as a fallback brand signal."""
+    safe_url = _allowed_url(str(url or ""), BASE_URL)
+    if not safe_url:
+        return ""
+    segments = [part for part in urlparse(safe_url).path.split("/") if part]
+    if not segments:
+        return ""
+    words = re.sub(r"[-_]+", " ", segments[0]).split()
+    if not words:
+        return ""
+    minor = {"de", "di", "da", "del", "della", "van", "von", "la", "le"}
+    return " ".join(
+        word.lower() if index and word.casefold() in minor else word.capitalize()
+        for index, word in enumerate(words)
+    )
+
+
 def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     """Parse one Notino.fr product page using destination-page identity and offer evidence."""
     safe_url = _allowed_url(url, BASE_URL)
@@ -1537,7 +1666,10 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         name, brand, _record_url, price, size = evidence
         if not name:
             continue
-        if not _query_matches_name(f"{brand} {name}".strip(), query):
+        if not _query_matches_name(
+            f"{brand} {name}".strip(), query,
+            evidence=_record_url or safe_url,
+        ):
             continue
         selected = record
         selected_evidence = evidence
@@ -1551,7 +1683,10 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         return None
 
     name, brand, _record_url, structured_price, structured_size = selected_evidence
-    if heading_name and not _query_matches_name(f"{brand} {heading_name}".strip(), query):
+    brand = brand or _brand_from_product_url(safe_url)
+    if heading_name and not _query_matches_name(
+        f"{brand} {heading_name}".strip(), query, evidence=safe_url
+    ):
         return None
     display_name = heading_name or name
     meta_values = {}
@@ -1583,7 +1718,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         node.get_text(" ", strip=True)
         for node in soup.find_all(["option", "button", "label"], limit=120)
     )
-    size_ml = structured_size or _extract_size(display_name) or _extract_size(controls_text)
+    size_ml = structured_size or _extract_size(display_name) or _extract_unique_size(controls_text)
     if not _price_is_plausible(price, size_ml):
         return None
 
@@ -1610,7 +1745,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         selected.get("gtin13") or selected.get("gtin12")
         or selected.get("gtin14") or selected.get("gtin") or ""
     ).strip() if isinstance(selected, dict) else ""
-    concentration = _extract_concentration(display_name)
+    concentration = _extract_concentration(display_name) or _extract_concentration(name) or _extract_concentration(safe_url)
     return {
         "shop": "Notino",
         "store": "notino",
@@ -1680,8 +1815,14 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
         return None
 
     name = _clean(item.get("name") or item.get("title") or "")
-    brand = _clean(item.get("brand") or "")
-    if not name or not _query_matches_name(f"{brand} {name}".strip(), query):
+    brand = _clean(item.get("brand") or "") or _brand_from_product_url(safe_url)
+    if not name or not _query_matches_name(
+        f"{brand} {name}".strip(), query,
+        evidence=(
+            raw_url, str(item.get("concentration") or ""),
+            str(item.get("annotation") or ""),
+        ),
+    ):
         return None
 
     price_num = _price(item.get("price_num") or item.get("price"))
@@ -1701,10 +1842,39 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
     else:
         availability = "unknown"
 
-    size_ml = item.get("size_ml")
+    raw_size = item.get("size_ml")
+    if raw_size is None:
+        raw_size = item.get("sizeml") or item.get("size")
+    size_ml: Optional[float] = None
+    if isinstance(raw_size, (int, float)) and not isinstance(raw_size, bool):
+        size_ml = float(raw_size)
+    elif isinstance(raw_size, str):
+        metric_match = re.search(
+            r"\b(\d{1,4}(?:[.,]\d{1,2})?)\s*ml\b",
+            raw_size,
+            re.I,
+        )
+        if metric_match:
+            size_ml = float(metric_match.group(1).replace(",", "."))
     if size_ml is None:
-        size_ml = item.get("sizeml") or item.get("size")
+        metric_match = re.search(
+            r"\b(\d{1,4}(?:[.,]\d{1,2})?)\s*ml\b",
+            name,
+            re.I,
+        )
+        if metric_match:
+            size_ml = float(metric_match.group(1).replace(",", "."))
+    # Catalog-first offers need a specific bottle size. A product-page price
+    # spanning several variants is not a verified variant-level offer.
+    if size_ml is None or size_ml <= 0 or not size_ml.is_integer():
+        return None
+    if _requested_size_conflicts(f"{name} {size_ml:g} ml", query):
+        return None
 
+    concentration = (
+        _extract_concentration(item.get("concentration") or item.get("annotation") or name)
+        or _extract_concentration(raw_url)
+    )
     return {
         **item,
         "shop": STORE,
@@ -1717,6 +1887,7 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
         "price_num": price_num,
         "currency": "EUR",
         "size_ml": size_ml,
+        "concentration": concentration,
         "availability": availability,
         "available": True if availability == "in_stock" else False if availability == "out_of_stock" else None,
         "offer_source": "notino_public_storefront",
@@ -1743,8 +1914,8 @@ def _apish_price(value: Any) -> Tuple[Optional[float], str]:
 def _search_apish(
     query: str, *, max_product_details: int = 3
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Search Notino through API.SH with an explicit product-detail request cap."""
-    if not isinstance(max_product_details, int) or not 1 <= max_product_details <= 3:
+    """Search Notino through API.SH with an explicit product-detail call cap."""
+    if isinstance(max_product_details, bool) or not isinstance(max_product_details, int) or not 1 <= max_product_details <= 3:
         raise ValueError("max_product_details must be between 1 and 3")
     import os
 
@@ -1784,7 +1955,7 @@ def _search_apish(
             brand = _clean(item.get("brand") or "")
             name = _clean(item.get("name") or "")
             annotation = _clean(item.get("annotation") or item.get("sub_name") or "")
-            if not name or not _query_matches_name(f"{brand} {name} {annotation}".strip(), query):
+            if not name or not _query_matches_name(f"{brand} {name} {annotation}".strip(), query, evidence=item.get("url")):
                 continue
             if _has_non_perfume_marker(f"{name} {annotation}"):
                 continue
@@ -1815,7 +1986,8 @@ def _search_apish(
             brand = _clean(detail.get("brand") or item.get("brand") or "")
             annotation = _clean(detail.get("annotation") or item.get("annotation") or "")
             if not detail_name or not _query_matches_name(
-                f"{brand} {detail_name} {annotation}".strip(), query
+                f"{brand} {detail_name} {annotation}".strip(), query,
+                evidence=detail.get("url") or item.get("url"),
             ):
                 continue
             if _has_non_perfume_marker(f"{detail_name} {annotation}"):

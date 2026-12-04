@@ -12,6 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.catalog.normalization import normalize_retailer_product_id
+
 from app.models import (
     Fragrance, IngestionRaw, LegacyProductIdMap, LegacyVariantIdMap,
     MatchAudit, Offer, PriceHistory, ProductVariant, Store, StoreProduct,
@@ -110,7 +112,7 @@ def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
         raise TypeError("raw_payload must be a dict")
     if session.get(Store, store_id) is None:
         raise ValueError("unknown store_id")
-    external_id = str(external_product_id).strip() if external_product_id is not None else None
+    external_id = normalize_retailer_product_id(external_product_id)
     if not external_id:
         external_id = None
     store_product = (
@@ -164,6 +166,16 @@ def record_match(session: Session, *, ingestion_raw_id: UUID,
         row.match_method = method
         row.match_confidence = confidence
         row.rejection_reason = None
+        if row.store_product_id is not None:
+            store_product = session.get(StoreProduct, row.store_product_id)
+            if store_product is None or store_product.store_id != row.store_id:
+                raise ValueError("store product identity does not belong to ingestion store")
+            if (
+                store_product.product_variant_id is not None
+                and store_product.product_variant_id != variant.id
+            ):
+                raise ValueError("retailer product is already linked to a different canonical variant")
+            store_product.product_variant_id = variant.id
     session.flush()
     return row.status
 
@@ -218,7 +230,7 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
     if variant is None:
         raise PromotionRejected("canonical product variant UUID does not exist")
 
-    external_id = str(row.external_product_id).strip() if row.external_product_id is not None else None
+    external_id = normalize_retailer_product_id(row.external_product_id)
     if not external_id:
         external_id = None
     row.external_product_id = external_id
@@ -271,15 +283,20 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         raise PromotionRejected("missing_retailer_source_updated_at")
 
     existing = None
-    if row.external_product_id:
+    if external_id:
+        # A retailer-local identity is authoritative. Never collapse two
+        # distinct SKUs merely because they resolve to the same canonical variant.
         existing = session.scalar(select(Offer).where(
             Offer.store_id == row.store_id,
-            Offer.external_product_id == row.external_product_id,
+            Offer.external_product_id == external_id,
         ).order_by(Offer.captured_at.desc()).limit(1))
-    if existing is None:
+    else:
+        # Compatibility fallback only for legacy observations without a
+        # retailer-local identifier.
         existing = session.scalar(select(Offer).where(
             Offer.store_id == row.store_id,
             Offer.product_variant_id == row.product_variant_id,
+            Offer.external_product_id.is_(None),
         ).order_by(Offer.captured_at.desc()).limit(1))
     if existing is not None and existing.product_variant_id != row.product_variant_id:
         raise PromotionRejected(

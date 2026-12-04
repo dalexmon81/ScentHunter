@@ -9,6 +9,8 @@ on:
       - backend/app/services/bplatz_phase2_adapter.py
       - backend/app/services/connector_ingestion.py
       - backend/app/services/ingestion_persistence.py
+      - backend/app/offers/bplatz_adapter.py
+      - backend/tests/test_bplatz_canonical_first.py
       - backend/app/models/**
       - backend/app/db.py
       - backend/scenthunter_next_engine/**
@@ -52,4 +54,7 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install -r backend/requirements.txt pytest
       - name: Run Bplatz Phase 2 integration and regression tests
-        run: python -m pytest -q -s tests/test_bplatz_persistence_service.py
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+        run: python -m pytest -q -s ../tests/test_bplatz_persistence_service.py tests/test_bplatz_canonical_first.py

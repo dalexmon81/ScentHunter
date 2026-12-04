@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import unittest
+from unittest.mock import Mock
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app.models import Base, Brand, Fragrance, ProductVariant, Store
+from app.offers.bplatz_adapter import persist_bplatz_record
+
+
+class BplatzCanonicalFirstTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(self.engine)
+        self.session = Session(self.engine)
+        self.store = Store(
+            name="Bplatz", slug="bplatz", country="FR",
+            currency="EUR", status="active",
+        )
+        self.session.add(self.store)
+        self.session.flush()
+        self.brand = Brand(name="Dior", slug="dior", normalized_name="dior")
+        self.session.add(self.brand)
+        self.session.flush()
+        self.fragrance = Fragrance(
+            brand_id=self.brand.id, name="Sauvage", slug="sauvage",
+        )
+        self.session.add(self.fragrance)
+        self.session.flush()
+        self.variant = ProductVariant(
+            fragrance_id=self.fragrance.id, concentration="EDP", size_ml=100,
+            is_tester=False, is_refill=False, is_gift_set=False, is_mini=False,
+            canonical_key="dior|sauvage|edp|100|regular|standard|single|standard",
+        )
+        self.session.add(self.variant)
+        self.session.commit()
+
+    def tearDown(self):
+        self.session.close()
+        self.engine.dispose()
+
+    def test_bplatz_promotes_using_database_canonical_match_without_legacy_fallback(self):
+        matcher = Mock()
+        matcher.match.side_effect = AssertionError("legacy fallback must not run")
+        result = persist_bplatz_record(
+            self.session,
+            store_id=self.store.id,
+            raw_record={
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "brand": "Dior",
+                "sku": "BPL-0001",
+                "size_ml": 100,
+                "price": "89.90",
+                "currency": "EUR",
+                "availability": "in_stock",
+                "product_url": "https://shop.example/bpl-0001",
+            },
+            matcher=matcher,
+        )
+        self.assertEqual(result.status, "promoted")
+        self.assertEqual(result.product_variant_id, self.variant.id)
+        self.assertIsNotNone(result.offer_id)
+        matcher.match.assert_not_called()
+
+    def test_bplatz_multipack_is_quarantined_before_legacy_fallback(self):
+        matcher = Mock()
+        matcher.match.side_effect = AssertionError("ambiguous pack must not fall back")
+        result = persist_bplatz_record(
+            self.session,
+            store_id=self.store.id,
+            raw_record={
+                "title": "Dior Sauvage Eau de Parfum 2 x 50 ml",
+                "brand": "Dior",
+                "sku": "BPL-PACK-2",
+                "size_ml": 50,
+                "price": "89.90",
+                "currency": "EUR",
+                "availability": "in_stock",
+                "product_url": "https://shop.example/bpl-pack-2",
+            },
+            matcher=matcher,
+        )
+        self.assertEqual(result.status, "pending")
+        self.assertEqual(result.reason, "multi_pack_requires_distinct_variant")
+        matcher.match.assert_not_called()
+
+
+    def test_bplatz_does_not_promote_when_currency_is_only_a_default(self):
+        matcher = Mock()
+        result = persist_bplatz_record(
+            self.session,
+            store_id=self.store.id,
+            raw_record={
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "brand": "Dior",
+                "sku": "BPL-NO-CURRENCY",
+                "size_ml": 100,
+                "price": "89.90",
+                "availability": "in_stock",
+                "product_url": "https://shop.example/bpl-no-currency",
+            },
+            matcher=matcher,
+        )
+        self.assertEqual(result.status, "matched")
+        self.assertEqual(result.reason, "currency_not_explicit_in_source")
+        self.assertIsNone(result.offer_id)
+        matcher.match.assert_not_called()
+
+
+
+if __name__ == "__main__":
+    unittest.main()

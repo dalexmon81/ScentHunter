@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import urlparse
 
+from app.catalog.normalization import normalize_retailer_product_id, parse_gtin
 from app.offers.contracts import RetailerOffer, decimal_or_none
 
 
@@ -19,7 +20,8 @@ _BRAND_FIELDS = ("brand_raw", "brand", "brand_name", "brandName", "manufacturer"
 _SIZE_FIELDS = ("size_ml", "sizeMl", "volume_ml", "volumeMl", "format_ml", "formatMl")
 _PRICE_FIELDS = ("price", "current_price", "currentPrice", "sale_price", "salePrice", "amount")
 _URL_FIELDS = ("product_url", "productUrl", "url", "link", "canonical_url")
-_ID_FIELDS = ("retailer_product_id", "product_id", "productId", "sku", "id", "ean", "gtin")
+_ID_FIELDS = ("retailer_product_id", "external_product_id", "product_id", "productId", "sku", "id")
+_GTIN_FIELDS = ("gtin", "ean", "barcode", "barcode_number")
 _AVAILABILITY_FIELDS = ("availability", "stock_status", "stockStatus", "in_stock", "inStock", "available")
 _IMAGE_FIELDS = ("retailer_image_url", "image_url", "imageUrl", "image", "image_link", "imageLink")
 _CURRENCY_FIELDS = ("currency", "currency_code", "currencyCode")
@@ -106,7 +108,33 @@ def normalize_offer(
     size_ml = _size_ml(_first_value(record, _SIZE_FIELDS))
     price = _price(_first_value(record, _PRICE_FIELDS))
     product_url = _http_url(_first_value(record, _URL_FIELDS))
-    retailer_product_id = _text(_first_value(record, _ID_FIELDS))
+    retailer_product_id = normalize_retailer_product_id(
+        _first_value(record, _ID_FIELDS)
+    )
+    gtin_values = [
+        _text(record.get(field))
+        for field in _GTIN_FIELDS
+        if _text(record.get(field)) is not None
+    ]
+    gtin_raw = gtin_values[0] if gtin_values else None
+    parsed_gtins = [parse_gtin(value) for value in gtin_values]
+    normalized_gtins = {
+        result.normalized_gtin for result in parsed_gtins if result.valid
+    }
+    if len(normalized_gtins) > 1:
+        gtin_normalized = None
+        gtin_validation_reason = "conflicting_gtin_values"
+    elif parsed_gtins and any(not result.valid for result in parsed_gtins):
+        gtin_normalized = None
+        gtin_validation_reason = next(
+            result.reason for result in parsed_gtins if not result.valid
+        )
+    elif normalized_gtins:
+        gtin_normalized = next(iter(normalized_gtins))
+        gtin_validation_reason = "valid_gs1_gtin"
+    else:
+        gtin_normalized = None
+        gtin_validation_reason = None
     availability = _availability(_first_value(record, _AVAILABILITY_FIELDS))
     retailer_image_url = _http_url(_first_value(record, _IMAGE_FIELDS))
 
@@ -129,6 +157,9 @@ def normalize_offer(
         availability=availability,
         retailer_image_url=retailer_image_url,
         raw_payload=dict(record),
+        gtin_raw=gtin_raw,
+        gtin_normalized=gtin_normalized,
+        gtin_validation_reason=gtin_validation_reason,
     )
 
 
