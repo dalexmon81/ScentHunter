@@ -14,7 +14,7 @@ any technical restrictions. The direct connector does not use login, proxies,
 or anti-bot workarounds and fails closed on blocked requests. Written
 commercial/technical approval and live end-to-end acceptance remain open.
 
-**Coverage limitation:** the direct connector currently starts from 25 bounded
+**Coverage limitation:** the direct connector currently starts from 29 bounded
 category/brand seed queries and indexes the product results exposed by those
 search pages. This is broader than the initial five-query pilot, but it does
 not prove exhaustive Notino.fr catalog coverage. Confirmed search-page
