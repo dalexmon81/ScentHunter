@@ -112,6 +112,13 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
         self.assertEqual(result["status"], "promoted")
         self.assertEqual(result["store"], "deloox-be")
         persist.assert_called_once()
+        persisted_record = persist.call_args.kwargs["raw_record"]
+        self.assertEqual(persisted_record["_connector_provenance"]["connector_key"], "deloox")
+        self.assertEqual(
+            persisted_record["_connector_provenance"]["external_product_id"],
+            "https://www.deloox.be/product/123",
+        )
+        self.assertTrue(persisted_record["_connector_provenance"]["retrieved_at"])
         with self.sessions() as session:
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
             self.assertEqual(run.status, "completed")
