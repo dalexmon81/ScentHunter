@@ -199,7 +199,7 @@ def _gender_compatible(name: str, query: str) -> bool:
 
 def _concentration_classes(value: Any) -> set[str]:
     """Return explicit concentration classes present in source text or URL slugs."""
-    low = _norm(value)
+    low = re.sub(r"\\bp\\s+\\d+\\b", " ", _norm(value))
     classes: set[str] = set()
     patterns = (
         (r"\bextrait(?: de parfum)?\b|\bparfum extrait\b", "extrait"),
@@ -383,7 +383,7 @@ def displayname(name: str, url: str = "") -> str:
 
 def _extract_concentration(text: Any) -> str:
     """Extract one explicit fragrance concentration from a title, annotation or URL slug."""
-    low = _norm(text)
+    low = re.sub(r"\\bp\\s+\\d+\\b", " ", _norm(text))
     if "extrait de parfum" in low or "parfum extrait" in low or re.search(r"\bextrait\b", low):
         return "Extrait"
     if "parfum intense" in low:
