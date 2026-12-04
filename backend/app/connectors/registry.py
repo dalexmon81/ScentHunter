@@ -13,7 +13,6 @@ from types import MappingProxyType
 class PersistenceStrategy(str, Enum):
     SHARED = "shared"
     BPLATZ_PHASE2 = "bplatz_phase2"
-    NOTINO_FEED = "notino_feed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,7 +24,7 @@ class ConnectorRegistration:
 
 _REGISTRATIONS = {
     "notino-fr": ConnectorRegistration(
-        "notino-fr", "notino", PersistenceStrategy.NOTINO_FEED,
+        "notino-fr", "notino", PersistenceStrategy.SHARED,
     ),
     "bplatz": ConnectorRegistration(
         "bplatz", "bplatz", PersistenceStrategy.BPLATZ_PHASE2,
@@ -70,10 +69,10 @@ def resolve_connector_registration(store_slug: str) -> ConnectorRegistration:
 def build_store_connector(store_slug: str):
     """Build the registered connector lazily, preserving scraper import isolation."""
     registration = resolve_connector_registration(store_slug)
-    if registration.persistence_strategy is PersistenceStrategy.NOTINO_FEED:
-        from app.connectors.notino_feed import NotinoAffiliateFeedConnector
+    if registration.connector_key == "notino":
+        from app.connectors.notino_public import NotinoPublicStorefrontConnector
 
-        return NotinoAffiliateFeedConnector()
+        return NotinoPublicStorefrontConnector()
     from app.connectors.legacy_scrapers import build_legacy_connector
 
     return build_legacy_connector(registration.connector_key)
