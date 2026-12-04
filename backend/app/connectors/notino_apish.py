@@ -21,6 +21,7 @@ import requests
 from app.connectors.base import (
     ConnectorUnavailable, DiscoveryPage, DiscoveredProduct, StoreConnector,
 )
+from app.catalog.normalization import extract_concentration
 
 BASE_URL = "https://api.api.sh/notino/v1"
 # Markets explicitly documented as supported by API.SH for this integration.
@@ -65,6 +66,28 @@ def _positive_decimal(value: Any) -> Decimal | None:
     except (InvalidOperation, TypeError, ValueError):
         return None
     return amount if amount.is_finite() and amount > 0 else None
+
+
+def _size_ml(value: Any) -> int | None:
+    if not isinstance(value, str):
+        return None
+    match = re.search(r"([0-9]+(?:[.,][0-9]+)?)\s*(ml|cl|l|oz)", value, re.I)
+    if not match:
+        return None
+    try:
+        amount = Decimal(match.group(1).replace(",", "."))
+    except InvalidOperation:
+        return None
+    unit = match.group(2).lower()
+    if unit == "cl":
+        amount *= 10
+    elif unit == "l":
+        amount *= 1000
+    elif unit == "oz":
+        amount *= Decimal("29.5735")
+    if amount <= 0 or amount != amount.to_integral_value():
+        return None
+    return int(amount)
 
 
 def _availability(value: Any) -> str | None:
@@ -260,6 +283,11 @@ class NotinoApiShConnector(StoreConnector):
             "brand": str(detail.get("brand") or ""),
             "annotation": str(detail.get("annotation") or ""),
             "size": str(variant.get("size") or ""),
+            "size_ml": _size_ml(variant.get("size") or detail.get("annotation")),
+            "concentration": extract_concentration(
+                str(detail.get("annotation") or ""), market=self.country.upper()
+            ) or None,
+            "market": self.country.upper(),
             "price": str(price) if price is not None else None,
             "currency": currency,
             "currency_explicit": bool(currency),
@@ -285,7 +313,7 @@ class NotinoApiShConnector(StoreConnector):
         detail = await asyncio.to_thread(
             self._get, "product", {"id": identifier, "country": self.country}
         )
-        if detail.get("is_perfume") is False:
+        if detail.get("is_perfume") is not True:
             return None
         return self._variant_record(detail, identifier)
 
@@ -310,7 +338,9 @@ class NotinoApiShConnector(StoreConnector):
         return {
             "raw_name": raw.get("title"),
             "brand_raw": raw.get("brand"),
-            "size_ml": raw.get("size"),
+            "size_ml": raw.get("size_ml"),
+            "concentration": raw.get("concentration"),
+            "market": raw.get("market") or self.country.upper(),
             "price": raw.get("price"),
             "currency": raw.get("currency"),
             "currency_explicit": raw.get("currency_explicit") is True,
