@@ -79,7 +79,7 @@ def _persist_record_for_store(session, *, store: Store, connector, raw_record: d
 
 def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
     store_id = _store_id(payload)
-    store, connector_key = _active_store(store_id)
+    store, _ = _active_store(store_id)
     limit = int(payload.get("limit", 100))
     if limit < 1 or limit > 1000:
         raise ValueError("limit must be between 1 and 1000")
@@ -140,7 +140,7 @@ def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
     store_id = _store_id(payload)
-    store, connector_key = _active_store(store_id)
+    store, _ = _active_store(store_id)
     external_id = str(payload.get("external_product_id") or "").strip()
     if not external_id:
         raise ValueError("external_product_id is required")
@@ -191,7 +191,7 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def handle_legacy_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
     store_id = _store_id(payload)
-    store, connector_key = _active_store(store_id)
+    store, _ = _active_store(store_id)
     external_id = str(payload.get("external_product_id") or "").strip()
     if not external_id:
         raise ValueError("external_product_id is required")
