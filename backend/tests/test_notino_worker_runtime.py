@@ -103,12 +103,16 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
             offer_id=uuid4(),
             product_variant_id=uuid4(),
         )
-        with patch.object(notino_runtime, "persist_connector_record", return_value=fake_result):
+        with patch.object(notino_runtime, "persist_connector_record", return_value=fake_result) as persist:
             result = notino_runtime.handle_notino_fetch({
                 "store_id": str(self.store_id),
                 "external_product_id": "CJ-123",
             })
         self.assertEqual(result["status"], "promoted")
+        persisted_record = persist.call_args.kwargs["raw_record"]
+        self.assertEqual(persisted_record["_connector_provenance"]["connector_key"], "unspecified")
+        self.assertEqual(persisted_record["_connector_provenance"]["external_product_id"], "CJ-123")
+        self.assertTrue(persisted_record["_connector_provenance"]["retrieved_at")
         with self.sessions() as session:
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
             self.assertEqual(run.status, "completed")
