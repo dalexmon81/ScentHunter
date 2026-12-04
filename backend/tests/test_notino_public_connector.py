@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from app.connectors.base import DiscoveryPage
+from app.connectors.notino_public import NotinoPublicStorefrontConnector
+from app.connectors.registry import PersistenceStrategy, build_store_connector, resolve_connector_registration
+from scrapers.notino import scraper
+
+
+def test_notino_registry_uses_direct_connector_and_shared_persistence():
+    registration = resolve_connector_registration("notino-fr")
+    assert registration.persistence_strategy is PersistenceStrategy.SHARED
+    assert isinstance(build_store_connector("notino-fr"), NotinoPublicStorefrontConnector)
+
+
+def test_discover_page_returns_continuation_only_when_more_products_exist(monkeypatch):
+    connector = NotinoPublicStorefrontConnector()
+    monkeypatch.setattr(connector, "_queries", lambda: ("Dior Sauvage",))
+    rows = [
+        {"url": f"https://www.notino.fr/dior/product-{i}/", "name": f"Dior Product {i}", "brand": "Dior"}
+        for i in range(3)
+    ]
+    monkeypatch.setattr(
+        connector, "_discover_query",
+        lambda query: (rows, {"strategy": "direct-html+jsonld-only", "direct": [], "reader": [], "sitemap_used": False}),
+    )
+
+    page = asyncio.run(connector.discover_page(limit=2))
+
+    assert isinstance(page, DiscoveryPage)
+    assert len(page.items) == 2
+    assert page.has_more is True
+    assert page.next_cursor == "2"
+    assert all(item.product_url.startswith("https://www.notino.fr/") for item in page.items)
+
+
+def test_direct_fetch_uses_product_page_parser_and_preserves_identity_fields(monkeypatch):
+    connector = NotinoPublicStorefrontConnector()
+    url = "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/"
+    session = SimpleNamespace(close=lambda: None)
+
+    class Response:
+        status_code = 200
+        url = url
+        text = "<html>product page</html>"
+
+    monkeypatch.setattr(scraper, "_new_session", lambda: session)
+    monkeypatch.setattr(scraper, "_request", lambda *_args, **_kwargs: Response())
+    monkeypatch.setattr(
+        scraper, "_parse_product",
+        lambda page_url, _html, _query: {
+            "url": page_url,
+            "name": "Dior Sauvage Eau de Parfum 100 ml",
+            "brand": "Dior",
+            "price": "89.90 €",
+            "price_num": 89.90,
+            "currency": "EUR",
+            "currency_explicit": True,
+            "availability": "in stock",
+            "size_ml": 100,
+            "concentration": "Eau de Parfum",
+            "sku": "SKU-123",
+            "gtin": "3348901368247",
+        },
+    )
+    connector._candidates[url] = {
+        "url": url, "name": "Dior Sauvage Eau de Parfum 100 ml",
+        "brand": "Dior", "query": "Dior Sauvage Eau de Parfum",
+    }
+
+    row = connector._fetch_sync(url, connector._candidates[url])
+
+    assert row["source"] == "notino_public_storefront"
+    assert row["gtin"] == "3348901368247"
+    assert row["sku"] == "SKU-123"
+    assert row["currency_explicit"] is True
+
+
+def test_direct_connector_rejects_incomplete_variant_evidence():
+    connector = NotinoPublicStorefrontConnector()
+    valid = {
+        "product_url": "https://www.notino.fr/dior/sauvage/",
+        "price": "89.90",
+        "currency": "EUR",
+        "currency_explicit": True,
+        "availability": "in_stock",
+        "size_ml": 100,
+        "concentration": "Eau de Parfum",
+        "brand": "Dior",
+    }
+    assert connector.validate_offer(valid).valid
+    invalid = {**valid, "currency_explicit": False, "concentration": None, "size_ml": None}
+    result = connector.validate_offer(invalid)
+    assert result.valid is False
+    assert "currency_not_explicit" in result.errors
+    assert "concentration_not_explicit" in result.errors
+    assert "invalid_or_missing_size" in result.errors
