@@ -33,9 +33,9 @@ _MULTI_PACK_RE = re.compile(
 )
 
 _MULTI_PACK_TEXT_RE = re.compile(
-    r"(?<!\\w)(?:(?:pack|set|bundle|lot)\\s+(?:of|de|di|von|van)\\s+\\d+"
-    r"|\\d+\\s*(?:pack|packs|set|sets|er\\s+pack|pieces|pcs|pezzi|flaschen|"
-    r"flacons|flaconi|flesjes))(?!\\w)",
+    r"(?<!\w)(?:(?:pack|set|bundle|lot)\s+(?:of|de|di|von|van)\s+\d+"
+    r"|\d+\s*(?:pack|packs|set|sets|er\s+pack|pieces|pcs|pezzi|flaschen|"
+    r"flacons|flaconi|flesjes))(?!\w)",
     re.I,
 )
 
