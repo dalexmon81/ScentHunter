@@ -1587,28 +1587,11 @@ def _store_allowed_variant_url(store, raw_url, base_url=None):
 
 
 def _notino_variant_url(raw_url, product_url):
-    """Preserve validated CJ attribution without widening retailer host rules."""
-    try:
-        from scrapers.notino.affiliate_feed import (
-            _canonical_notino_product_url, validated_cj_offer_url,
-        )
-    except ModuleNotFoundError as exc:
-        if exc.name != 'scrapers':
-            raise
-        from backend.scrapers.notino.affiliate_feed import (
-            _canonical_notino_product_url, validated_cj_offer_url,
-        )
-
-    if not _canonical_notino_product_url(product_url):
+    """Keep only the direct Notino product destination; never return affiliate links."""
+    canonical = _store_allowed_variant_url('notino', product_url, product_url)
+    if not canonical:
         return None
-    try:
-        return (
-            validated_cj_offer_url(raw_url, product_url)
-            or _store_allowed_variant_url('notino', raw_url, product_url)
-            or product_url
-        )
-    except ValueError:
-        return product_url
+    return _store_allowed_variant_url('notino', raw_url, canonical) or canonical
 
 
 
