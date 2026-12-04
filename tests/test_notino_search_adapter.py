@@ -535,3 +535,29 @@ def test_reader_product_uses_destination_url_when_heading_omits_concentration(mo
     assert scraper._normalise_public_offer(
         row, "Dior Sauvage Eau de Parfum"
     ) is not None
+
+
+def test_public_offer_rejects_price_without_specific_bottle_size():
+    offer = {
+        "name": "Dior Sauvage Eau de Parfum",
+        "brand": "Dior",
+        "price": "89.90 €",
+        "size_ml": None,
+        "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/",
+    }
+    assert scraper._normalise_public_offer(
+        offer, "Dior Sauvage Eau de Parfum"
+    ) is None
+
+
+def test_public_offer_rejects_explicit_size_conflict():
+    offer = {
+        "name": "Dior Sauvage Eau de Parfum 100 ml",
+        "brand": "Dior",
+        "price": "89.90 €",
+        "size_ml": 100,
+        "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/",
+    }
+    assert scraper._normalise_public_offer(
+        offer, "Dior Sauvage Eau de Parfum 50 ml"
+    ) is None
