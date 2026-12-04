@@ -44,7 +44,7 @@ def test_direct_fetch_uses_product_page_parser_and_preserves_identity_fields(mon
 
     class Response:
         status_code = 200
-        url = url
+        url = "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/"
         text = "<html>product page</html>"
 
     monkeypatch.setattr(scraper, "_new_session", lambda: session)
@@ -98,3 +98,27 @@ def test_direct_connector_rejects_incomplete_variant_evidence():
     assert "currency_not_explicit" in result.errors
     assert "concentration_not_explicit" in result.errors
     assert "invalid_or_missing_size" in result.errors
+
+def test_product_page_without_explicit_currency_is_not_publishable():
+    import json
+
+    product = {
+        "@type": "Product",
+        "name": "Dior Sauvage Eau de Parfum 100 ml",
+        "brand": {"name": "Dior"},
+        "offers": {
+            "@type": "Offer",
+            "price": "89.90",
+            "availability": "https://schema.org/InStock",
+        },
+    }
+    html = (
+        '<script type="application/ld+json">'
+        + json.dumps(product)
+        + '</script><h1>Dior Sauvage Eau de Parfum 100 ml</h1>'
+    )
+    assert scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/",
+        html,
+        "Dior Sauvage Eau de Parfum",
+    ) is None
