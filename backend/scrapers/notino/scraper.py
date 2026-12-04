@@ -161,11 +161,24 @@ def _extract_size(text: Any) -> Optional[float]:
     return _size_to_ml(number, unit)
 
 
+def _extract_unique_size(text: Any) -> Optional[float]:
+    """Return a capacity only when the supplied evidence identifies one size."""
+    sizes = set()
+    for match in SIZE_RE.finditer(_clean(text)):
+        try:
+            number = float(match.group(1).replace(",", "."))
+        except (TypeError, ValueError):
+            continue
+        unit = re.sub(r"\s+", "", match.group(2).lower())
+        sizes.add(round(_size_to_ml(number, unit), 4))
+    return next(iter(sizes)) if len(sizes) == 1 else None
+
+
 def _requested_size_conflicts(text: Any, query: str) -> bool:
     requested = _requested_sizes(query)
     if not requested:
         return False
-    discovered = _extract_size(text)
+    discovered = _extract_unique_size(text)
     if discovered is None:
         # Unknown size is inconclusive. Do NOT discard the candidate.
         return False
@@ -1657,7 +1670,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         node.get_text(" ", strip=True)
         for node in soup.find_all(["option", "button", "label"], limit=120)
     )
-    size_ml = structured_size or _extract_size(display_name) or _extract_size(controls_text)
+    size_ml = structured_size or _extract_size(display_name) or _extract_unique_size(controls_text)
     if not _price_is_plausible(price, size_ml):
         return None
 
