@@ -198,12 +198,11 @@ class NotinoPublicStorefrontConnector(StoreConnector):
     ) -> Sequence[DiscoveredProduct]:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 1000:
             raise ValueError("limit must be between 1 and 1000")
-        try:
-            offset = int(cursor or "0")
-        except (TypeError, ValueError):
-            raise ValueError("cursor must be a non-negative integer") from None
-        if offset < 0:
+        if cursor is not None and (
+            isinstance(cursor, bool) or not str(cursor).isdigit()
+        ):
             raise ValueError("cursor must be a non-negative integer")
+        offset = int(cursor or "0")
 
         ordered = await asyncio.to_thread(self._load_snapshot_sync)
         page = ordered[offset:offset + limit]
