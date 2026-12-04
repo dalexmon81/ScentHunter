@@ -160,7 +160,8 @@ class NotinoPublicStorefrontConnector(StoreConnector):
         if cursor is not None and not str(cursor).isdigit():
             raise ValueError("cursor must be a non-negative integer")
         offset = int(cursor or 0)
-        items = tuple(await self.discover_products(cursor=str(offset), limit=limit + 1))
+        probe_limit = min(limit + 1, 1000)
+        items = tuple(await self.discover_products(cursor=str(offset), limit=probe_limit))
         has_more = len(items) > limit
         page_items = items[:limit]
         next_cursor = str(offset + len(page_items)) if has_more else None
@@ -268,6 +269,25 @@ class NotinoPublicStorefrontConnector(StoreConnector):
             "source": row["source"],
             "raw_record": dict(row),
         }
+
+    def validate_offer(self, offer: Mapping[str, Any]):
+        base = super().validate_offer(offer)
+        errors = list(base.errors)
+        if offer.get("currency_explicit") is not True:
+            errors.append("currency_not_explicit")
+        size = offer.get("size_ml")
+        try:
+            size_value = float(size)
+            if not 1 <= size_value <= 10000:
+                errors.append("invalid_or_missing_size")
+        except (TypeError, ValueError):
+            errors.append("invalid_or_missing_size")
+        if not str(offer.get("concentration") or "").strip():
+            errors.append("concentration_not_explicit")
+        if not str(offer.get("brand") or offer.get("brand_raw") or "").strip():
+            errors.append("brand_not_explicit")
+        from app.connectors.base import ConnectorValidation
+        return ConnectorValidation(valid=not errors, errors=tuple(errors))
 
     def parse_raw(self, raw: Mapping[str, Any]) -> Mapping[str, Any]:
         if not isinstance(raw, Mapping):
