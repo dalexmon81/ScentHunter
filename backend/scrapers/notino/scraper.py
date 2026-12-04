@@ -1770,7 +1770,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         selected.get("gtin13") or selected.get("gtin12")
         or selected.get("gtin14") or selected.get("gtin") or ""
     ).strip() if isinstance(selected, dict) else ""
-    concentration = _extract_concentration(display_name) or _extract_concentration(name) or _extract_concentration(safe_url)
+    concentration = _destination_concentration(safe_url, display_name, name)
     return {
         "shop": "Notino",
         "store": "notino",
