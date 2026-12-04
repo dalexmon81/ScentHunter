@@ -216,7 +216,7 @@ def _concentration_classes(value: Any) -> set[str]:
         residual = re.sub(pattern, " ", residual)
     # A trailing generic "Parfum" is a distinct concentration. Do not treat
     # names such as "Parfum d'Empire" as a concentration marker.
-    if re.search(r"\bparfum(?:\s+\\d+(?:[.,]\\d+)?\s*(?:ml|cl|l|oz))?$", residual.strip()):
+    if re.search(r"\bparfum(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?$", residual.strip()):
         classes.add("parfum")
     return classes
 
