@@ -12,7 +12,7 @@ from uuid import UUID
 
 from sqlalchemy import or_, select
 
-from app.connectors.base import ConnectorUnavailable
+from app.connectors.base import ConnectorUnavailable, DiscoveryPage
 from app.discovery.dispatch import dispatch_discovered_products
 from app.extraction.product import extract_product_record, extract_price_stock_observation
 from app.connectors.registry import (
@@ -87,25 +87,25 @@ def handle_legacy_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
     if limit < 1 or limit > 1000:
         raise ValueError("limit must be between 1 and 1000")
     cursor = payload.get("cursor")
-    if cursor is not None and not str(cursor).isdigit():
-        raise ValueError("cursor must be a non-negative integer")
-
     with notino_runtime._sessions()() as session, session.begin():
         run_id = start_ingestion_run(session, store_id=store_id)
 
     connector = _connector_for(store.slug)
     try:
-        products = asyncio.run(connector.discover_products(
+        page = asyncio.run(connector.discover_page(
             cursor=str(cursor) if cursor is not None else None,
             limit=limit,
         ))
+        if not isinstance(page, DiscoveryPage):
+            raise TypeError("connector.discover_page must return DiscoveryPage")
+        products = page.items
         with notino_runtime._sessions()() as session, session.begin():
             record_connector_success(session, store_id=store_id)
 
         # Do not pre-filter discoveries with a retailer-specific matcher.
         # All references proceed to the shared canonical matching/publication gate.
         dispatch = dispatch_discovered_products(
-            store_id, products, cursor=str(cursor) if cursor is not None else None,
+            store_id, page, cursor=str(cursor) if cursor is not None else None,
             limit=limit, enqueue_fetch=enqueue_offer_fetch,
             enqueue_next_page=enqueue_discovery,
         )
