@@ -37,6 +37,16 @@ def test_discover_page_returns_continuation_only_when_more_products_exist(monkey
     assert all(item.product_url.startswith("https://www.notino.fr/") for item in page.items)
 
 
+def test_direct_fetch_rejects_credentialed_and_nonstandard_port_urls():
+    connector = NotinoPublicStorefrontConnector()
+    for url in (
+        "https://user@www.notino.fr/dior/sauvage/",
+        "https://www.notino.fr:444/dior/sauvage/",
+    ):
+        with __import__("pytest").raises(ValueError):
+            connector._fetch_sync(url, {"query": "Dior Sauvage"})
+
+
 def test_direct_fetch_uses_product_page_parser_and_preserves_identity_fields(monkeypatch):
     connector = NotinoPublicStorefrontConnector()
     url = "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/"
