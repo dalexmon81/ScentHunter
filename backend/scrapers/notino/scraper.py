@@ -1703,7 +1703,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         return None
 
     name, brand, _record_url, structured_price, structured_size = selected_evidence
-    brand = brand or _brand_from_product_url(safe_url, heading_name or name)
+    brand = brand or _brand_from_product_url(safe_url, f"{heading_name} {name}")
     if heading_name and not _query_matches_name(
         f"{brand} {heading_name}".strip(), query, evidence=safe_url
     ):
