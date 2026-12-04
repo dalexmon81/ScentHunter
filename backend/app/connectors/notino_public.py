@@ -260,6 +260,81 @@ class NotinoPublicStorefrontConnector(StoreConnector):
             has_more=has_more,
         )
 
+    def _fetch_sync(self, url: str, candidate: Mapping[str, Any]) -> Mapping[str, Any] | None:
+        safe_url = scraper._allowed_url(url, scraper.BASE_URL)
+        if not safe_url or safe_url.rstrip("/") != url.rstrip("/"):
+            raise ValueError("Notino external_product_id must be a safe HTTPS Notino.fr product URL")
+        parsed = urlparse(safe_url)
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname not in {"www.notino.fr", "notino.fr"}
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.port not in (None, 443)
+        ):
+            raise ValueError("Notino external_product_id must be an HTTPS Notino.fr product URL")
+        query = str(candidate.get("query") or candidate.get("name") or scraper._slug_name(url)).strip()
+        if not query:
+            query = scraper._slug_name(url)
+        previous_limits = (scraper.TIMEOUT, scraper.RETRY_COUNT)
+        scraper.TIMEOUT, scraper.RETRY_COUNT = 4, 0
+        session = scraper._new_session()
+        try:
+            # Fetch the exact product page directly. A blocked request stays
+            # blocked; no Jina, proxy, feed or alternate reader is attempted.
+            response = scraper._request(session, safe_url, reader=False)
+            final_url = scraper._allowed_url(str(response.url or safe_url), scraper.BASE_URL)
+            if not final_url or final_url.rstrip("/") != safe_url.rstrip("/"):
+                return None
+            result = scraper._parse_product(final_url, response.text or "", query)
+        except Exception as exc:
+            raise ConnectorUnavailable(
+                f"Notino direct product fetch failed: {type(exc).__name__}: {exc}"
+            ) from exc
+        finally:
+            session.close()
+            scraper.TIMEOUT, scraper.RETRY_COUNT = previous_limits
+
+        if not isinstance(result, Mapping):
+            return None
+        result = dict(result)
+        if not result.get("brand"):
+            brand = str(candidate.get("brand") or "").strip()
+            if not brand:
+                brand = self._brand_from_url_title(
+                    safe_url, str(result.get("name") or candidate.get("name") or "")
+                )
+            if brand:
+                result["brand"] = brand
+        result_url = scraper._allowed_url(str(result.get("url") or ""), scraper.BASE_URL)
+        if not result_url or result_url.rstrip("/") != safe_url.rstrip("/"):
+            return None
+
+        captured_at = datetime.now(timezone.utc).isoformat()
+        price = scraper._price(result.get("price_num") or result.get("price"))
+        if price is None:
+            return None
+        availability = str(result.get("availability") or "").strip().lower()
+        if availability in {"in stock", "instock", "available"}:
+            availability = "in_stock"
+        elif availability in {"out of stock", "outofstock", "unavailable"}:
+            availability = "out_of_stock"
+        else:
+            availability = "unknown"
+
+        return {
+            **result,
+            "external_product_id": safe_url,
+            "product_url": safe_url,
+            "url": safe_url,
+            "price": f"{price:.2f}",
+            "currency": "EUR",
+            "currency_explicit": result.get("currency_explicit") is True,
+            "availability": availability,
+            "captured_at": captured_at,
+            "source": "notino_public_storefront",
+        }
+
     async def fetch_product(self, external_product_id: str) -> Mapping[str, Any] | None:
         url = str(external_product_id or "").strip()
         if not url:
