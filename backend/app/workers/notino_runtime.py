@@ -148,7 +148,9 @@ def handle_notino_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     try:
         extracted = asyncio.run(extract_product_record(_connector(), external_id))
-        raw_record = extracted.raw_payload if extracted is not None else None
+        raw_record = dict(extracted.raw_payload) if extracted is not None else None
+        if raw_record is not None:
+            raw_record["_connector_provenance"] = extracted.provenance.as_dict()
         with _sessions()() as session, session.begin():
             record_connector_success(session, store_id=store_id)
         if raw_record is None:
