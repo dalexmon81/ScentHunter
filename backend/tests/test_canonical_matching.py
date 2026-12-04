@@ -533,6 +533,28 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertEqual(result.match.method, "store_external_id")
 
 
+
+    def test_known_retailer_id_does_not_override_multipack_conflict(self):
+        self.session.add(Offer(
+            id=uuid4(), store_id=self.store.id, product_variant_id=self.variant.id,
+            external_product_id="KNOWN-PACK", url="https://notino.fr/p/known-pack",
+            price="89.90", currency="EUR", availability="in_stock",
+            source="fixture", status="active",
+        ))
+        self.session.commit()
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id,
+            external_product_id="KNOWN-PACK",
+            record={
+                "brand_raw": "Dior",
+                "title": "Dior Sauvage Eau de Parfum 2 x 50 ml",
+                "size_ml": 50,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertIn("multi_pack_requires_distinct_variant", result.reason)
+
+
     def test_bplatz_uses_canonical_match_before_legacy_fallback(self):
         matcher = Mock()
         matcher.match.side_effect = AssertionError("legacy fallback must not run")
