@@ -70,10 +70,19 @@ def persist_connector_record(
         and source_store.slug == "notino-fr"
         and raw_record.get("source") == "notino_public_storefront"
     )
+    from app.connectors.notino_provider_freshness import apish_observed_at
+    is_apish_notino = (
+        connector.store_key == "notino"
+        and source_store is not None
+        and source_store.slug == "notino-fr"
+        and raw_record.get("source") == "api_sh_notino"
+        and apish_observed_at(raw_record) is not None
+    )
     if (
         connector.store_key == "notino" and source_store is not None
         and source_store.slug == "notino-fr"
-        and not is_direct_notino and not raw_record.get("source_updated_at")
+        and not is_direct_notino and not is_apish_notino
+        and not raw_record.get("source_updated_at")
     ):
         reason = "missing_retailer_source_updated_at"
         record_match(
