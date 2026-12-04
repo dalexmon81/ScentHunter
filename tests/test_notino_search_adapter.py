@@ -700,3 +700,12 @@ def test_public_offer_does_not_merge_distinct_capacity_variants():
     assert scraper._normalise_public_offer(
         {**base, "size_ml": 50}, "Dior Sauvage Eau de Parfum 100 ml"
     ) is None
+
+
+def test_clean_name_removes_notino_variant_count_and_campaign_suffix():
+    raw = (
+        "Yves Saint Laurent Y rechargeable pour homme 4 variantes de 63,40€ "
+        "La reduction s’applique a une selection de variantes du produit. "
+        "Code de reduction cyber"
+    )
+    assert scraper._clean_name(raw) == "Yves Saint Laurent Y rechargeable pour homme"
