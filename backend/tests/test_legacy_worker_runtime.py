@@ -122,7 +122,17 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
             )
             session.add(store)
             session.flush()
-            connector = SimpleNamespace(store_key="bplatz")
+            connector = SimpleNamespace(
+                store_key="bplatz",
+                parse_raw=lambda raw: {
+                    "raw_name": "Dior Sauvage Eau de Parfum 100 ml",
+                    "brand_raw": "Dior",
+                    "currency": "EUR",
+                    "currency_explicit": True,
+                    "product_url": "https://www.bplatz.de/product/1",
+                    "raw_payload": dict(raw),
+                },
+            )
             expected = SimpleNamespace(
                 status="promoted", offer_id=uuid4(),
                 product_variant_id=uuid4(), reason=None,
@@ -139,6 +149,14 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
                 )
             self.assertIs(result, expected)
             dedicated.assert_called_once()
+            self.assertEqual(
+                dedicated.call_args.kwargs["raw_record"]["raw_name"],
+                "Dior Sauvage Eau de Parfum 100 ml",
+            )
+            self.assertEqual(
+                dedicated.call_args.kwargs["raw_record"]["raw_payload"],
+                {"sku": "BPL-001"},
+            )
             shared.assert_not_called()
 
     def test_deloox_registration_uses_shared_persistence(self):
