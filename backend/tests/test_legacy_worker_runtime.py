@@ -57,7 +57,7 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
     def test_legacy_discovery_stages_candidates_for_shared_canonical_gate(self):
         patches = [
             patch.object(notino_runtime, "_sessions", return_value=self.sessions),
-            patch.object(legacy_runtime, "build_legacy_connector", return_value=FakeLegacyConnector()),
+            patch.object(legacy_runtime, "build_store_connector", return_value=FakeLegacyConnector()),
             patch.object(legacy_runtime, "enqueue_offer_fetch"),
         ]
         started = [item.start() for item in patches]
@@ -90,7 +90,7 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
         patches = [
             patch.object(notino_runtime, "_sessions", return_value=self.sessions),
             patch.object(notino_runtime, "_matcher", return_value=object()),
-            patch.object(legacy_runtime, "build_legacy_connector", return_value=FakeLegacyConnector()),
+            patch.object(legacy_runtime, "build_store_connector", return_value=FakeLegacyConnector()),
             patch.object(legacy_runtime, "persist_connector_record", return_value=fake_result),
         ]
         started = [item.start() for item in patches]
@@ -110,6 +110,58 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
             self.assertEqual(run.status, "completed")
             self.assertEqual(run.offers_created, 1)
+
+
+    def test_bplatz_registration_uses_dedicated_persistence_and_never_shared_fallback(self):
+        from types import SimpleNamespace
+
+        from app.offers.bplatz_adapter import persist_bplatz_record
+
+        with self.sessions() as session, session.begin():
+            store = Store(
+                name="Bplatz", slug="bplatz", domain="bplatz.de",
+                country="DE", currency="EUR", status="active",
+            )
+            session.add(store)
+            session.flush()
+            connector = SimpleNamespace(store_key="bplatz")
+            expected = SimpleNamespace(
+                status="promoted", offer_id=uuid4(),
+                product_variant_id=uuid4(), reason=None,
+            )
+            with patch(
+                "app.offers.bplatz_adapter.persist_bplatz_record",
+                return_value=expected,
+            ) as dedicated, patch.object(
+                legacy_runtime, "persist_connector_record",
+            ) as shared:
+                result = legacy_runtime._persist_record_for_store(
+                    session, store=store, connector=connector,
+                    raw_record={"sku": "BPL-001"}, matcher=object(),
+                )
+            self.assertIs(result, expected)
+            dedicated.assert_called_once()
+            shared.assert_not_called()
+
+    def test_deloox_registration_uses_shared_persistence(self):
+        from types import SimpleNamespace
+
+        expected = ConnectorIngestionResult(
+            ingestion_raw_id=uuid4(), status="promoted",
+        )
+        with self.sessions() as session, session.begin():
+            store = session.get(Store, self.store_id)
+            with patch.object(
+                legacy_runtime, "persist_connector_record",
+                return_value=expected,
+            ) as shared:
+                result = legacy_runtime._persist_record_for_store(
+                    session, store=store,
+                    connector=SimpleNamespace(store_key="deloox"),
+                    raw_record={"sku": "DLX-001"}, matcher=object(),
+                )
+            self.assertIs(result, expected)
+            shared.assert_called_once()
 
 
 if __name__ == "__main__":
