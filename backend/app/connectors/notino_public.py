@@ -182,6 +182,11 @@ class NotinoPublicStorefrontConnector(StoreConnector):
                 raise ConnectorUnavailable(
                     "notino_public_discovery_unavailable: no search query returned HTTP 200"
                 )
+            if not candidates:
+                self._discovery_diagnostics = diagnostics_rows
+                raise ConnectorUnavailable(
+                    "notino_public_discovery_unverified: search pages returned no product candidates"
+                )
 
             self._discovery_diagnostics = diagnostics_rows
             self._snapshot = tuple(candidates.values())
