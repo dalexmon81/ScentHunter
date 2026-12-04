@@ -584,9 +584,9 @@ class CanonicalMatchingTests(unittest.TestCase):
             raw_record={
                 "title": "Dior Sauvage Eau de Parfum 100 ml",
                 "brand": "Dior", "sku": "BPL-0001", "size_ml": 100,
-                "price": "89.90", "currency": "EUR",
+                "price": "89.90", "currency": "EUR", "currency_explicit": True,
                 "availability": "in_stock",
-                "product_url": "https://shop.example/bpl-0001",
+                "product_url": "https://www.bplatz.de/products/bpl-0001",
                 "source_updated_at": "2026-11-24T04:00:00+00:00",
             },
             matcher=matcher,
