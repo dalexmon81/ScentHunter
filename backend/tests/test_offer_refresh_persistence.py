@@ -29,9 +29,9 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
             session.add(variant)
             session.flush()
             offer = Offer(store_id=store.id, product_variant_id=variant.id,
-                          external_product_id="CJ-123", url="https://www.notino.fr/p/123",
+                          external_product_id="https://www.notino.fr/p/123", url="https://www.notino.fr/p/123",
                           price=Decimal("89.90"), currency="EUR", availability="in_stock",
-                          source="cj_feed", status="active")
+                          source="notino_public_storefront", status="active")
             session.add(offer)
             session.flush()
             self.offer_id = offer.id
@@ -52,7 +52,7 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
                              "availability": "out_of_stock",
                              "product_url": "https://www.notino.fr/p/123",
                              "source_updated_at": "2026-11-24T04:00:00+00:00"},
-                source="authorized_cj_feed", currency_explicit=True,
+                source="legacy_feed", currency_explicit=True,
             )
             self.assertEqual(result, self.offer_id)
         with self.sessions() as session:
@@ -69,6 +69,29 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
             self.assertEqual(history[0].price, Decimal("79.90"))
             self.assertEqual(raw.status, "promoted")
             self.assertIs(raw.raw_payload["currency_explicit"], True)
+
+    def test_direct_notino_refresh_uses_capture_time_without_inventing_source_time(self):
+        with self.sessions() as session, session.begin():
+            result = refresh_offer_observation(
+                session, offer_id=self.offer_id,
+                observation={
+                    "price": "78.50", "currency": "EUR",
+                    "availability": "in_stock",
+                    "product_url": "https://www.notino.fr/p/123",
+                    "captured_at": "2026-12-04T12:00:00+00:00",
+                },
+                source="notino_public_storefront", currency_explicit=True,
+            )
+            self.assertEqual(result, self.offer_id)
+        with self.sessions() as session:
+            offer = session.get(Offer, self.offer_id)
+            raw = session.scalar(select(IngestionRaw).where(
+                IngestionRaw.id == offer.ingestion_raw_id
+            ))
+            self.assertEqual(offer.price, Decimal("78.50"))
+            self.assertEqual(offer.captured_at.tzinfo, None)
+            self.assertEqual(raw.raw_payload["source"], "notino_public_storefront")
+            self.assertNotIn("source_updated_at", raw.raw_payload)
 
     def test_refresh_rejects_currency_not_explicit_in_source(self):
         with self.sessions() as session, session.begin():
