@@ -76,11 +76,16 @@ jobs:
           PG_CONTAINER_ID: ${{ job.services.restore-postgres.id }}
         run: |
           set -euo pipefail
+          # GitHub secrets may contain a trailing newline from copy/paste.
+          # Strip surrounding whitespace without printing or persisting the URL.
+          SOURCE_DATABASE_URL="$(python -c 'import os; print(os.environ["RESTORE_EXPORT_DATABASE_URL"].strip())')"
+          test -n "${SOURCE_DATABASE_URL}"
           docker exec \
-            -e RESTORE_EXPORT_DATABASE_URL="${RESTORE_EXPORT_DATABASE_URL}" \
+            -e RESTORE_EXPORT_DATABASE_URL="${SOURCE_DATABASE_URL}" \
             -e PGOPTIONS="-c default_transaction_read_only=on" \
             "${PG_CONTAINER_ID}" \
             bash -ceu 'pg_dump --format=custom --no-owner --no-acl --verbose --file=/tmp/scenthunter-logical.dump "$RESTORE_EXPORT_DATABASE_URL"'
+          unset SOURCE_DATABASE_URL
           docker exec "${PG_CONTAINER_ID}" pg_restore --list /tmp/scenthunter-logical.dump >/tmp/scenthunter-dump-toc.txt
           test -s /tmp/scenthunter-dump-toc.txt
           echo "LOGICAL_DUMP_CREATED=PASS"
