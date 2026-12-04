@@ -1,7 +1,7 @@
 # Phase 1 — legacy dependency map (first pass)
 
 **Branch:** `phase1-catalog-boundary-tests-2026-11-24`  
-**Scope:** static reference search on the current `main` tree; not a complete dynamic call graph.
+**Scope:** static reference search on the PR branch; not a complete dynamic call graph. The Notino direct-worker replacement is in progress in PR #1082.
 
 ## Decision
 No legacy runtime file is safe to delete in this slice. The current PostgreSQL production entrypoint is separate from the old monolith, but the old modules are still imported by scripts, diagnostics, the Next Engine compatibility path and Notino feed utilities.
@@ -123,12 +123,12 @@ A read-only scan of all **56** workflow YAML files on this branch was completed.
 
 | Workflow / runtime file | Trigger or role | Finding and boundary |
 |---|---|---|
-| `.github/workflows/notino-cj-feed-import.yml` | Daily schedule `17 5 * * *` plus manual dispatch | Current authorized Notino CJ feed import into PostgreSQL through `bootstrap_notino_postgres.py`; not an old SQLite import path. Keep active until direct Notino discovery passes complete live acceptance. |
-| `.github/workflows/notino-cj-production-feed-monitor.yml` | Every 6 hours (`17 */6 * * *`) plus manual/maintenance triggers | Read-only production feed/parser and PostgreSQL offer monitor. It does not publish or import offers. |
+| `.github/workflows/notino-cj-feed-import.yml` | Removed in PR #1082 | The scheduled/manual production CJ/VIV import path is retired from this branch; do not restore it for the direct Notino worker. |
+| `.github/workflows/notino-cj-production-feed-monitor.yml` | Not present on the current PR branch | Any legacy feed monitor is outside the direct Notino worker path and must not be treated as its health check. |
 | `.github/workflows/notino-catalog-diagnostics.yml` | Daily (`47 6 * * *`), manual, after successful Fly Deploy | Read-only public PostgreSQL catalog/search diagnostic for Dior Sauvage EDP formats and exclusion of unverified Parfum results. |
-| `.github/workflows/fly.yml` | Push to `main` with runtime paths | Production deploy workflow. It stages existing CJ credentials and feed URL and enables the current active offer refresh setting. No changes to this workflow or production secrets were made in Phase 1. |
-| `.github/workflows/fly-pilot.yml` | Isolated pilot deploy workflow | Configures CJ feed in the separate pilot app and exercises catalog ingestion; not the production app. |
-| `.github/workflows/fly-pilot-notino-ingestion.yml` | Explicit dispatch or pilot marker | Runs authorized feed ingestion against the isolated pilot catalog and verifies persisted offer/search visibility. |
+| `.github/workflows/fly.yml` | Push to `main` with runtime paths | Production deploy workflow. The current branch explicitly keeps Notino discovery independent of CJ affiliate feeds and does not stage CJ credentials or feed URLs. No deploy or production secret change was performed. |
+| `.github/workflows/fly-pilot.yml` | Not present on the current PR branch | No pilot CJ configuration is part of the direct worker change. |
+| `.github/workflows/fly-pilot-notino-ingestion.yml` | Not present on the current PR branch | No CJ feed ingestion workflow is used by the direct worker. |
 | `.github/workflows/backend-parser-regression.yml` | PR/push regression; live CJ checks require explicit opt-in | Runs parser, hydration and staging tests; public Notino fallback smoke is read-only. Two full live CJ parser checks were skipped in this PR run by design. |
 | `.github/workflows/notino-cj-feed-diagnose.yml` and `.github/workflows/bplatz-notino-gtin-crosscheck.yml` | Diagnostic/cross-check workflows | Read-only feed parsing and GTIN cross-checks; retained as operational diagnostics. |
 | `.github/workflows/phase-0-live-baseline.yml` | Manual dispatch or selected path changes | Reads the PostgreSQL baseline endpoint; it is not a scheduled legacy SQLite worker. |
@@ -144,7 +144,7 @@ Production runtime configuration was also checked: `fly.toml` declares only `pos
 - `backend/main.py`, `catalog_family_coverage.py`, `scenthunter_next_engine.runtime`, `catalog_url_hygiene.py` and `deloox_targeted_refresh.py` retain direct legacy imports for old application, shadow, or diagnostic paths. The production Fly entrypoint is `postgres_main.py`, not `main.py`.
 - `backend/offer_engine/refresh_worker.py` and `backend/phase0_baseline_worker.py` are not configured as production Fly processes. Their import references remain documented and are not grounds for deletion.
 
-This audit closes the Phase 1 *mapping* gate, not the later retirement gate. Direct Notino replacement, removal of CJ, removal of compatibility fallbacks and deletion of legacy modules remain deferred until the relevant store-by-store acceptance and migration/rollback evidence exists.
+This audit closes the Phase 1 *mapping* gate, not the later retirement gate. PR #1082 now routes the Catalog-First Notino worker through direct public product pages and removes CJ/VIV from its registry, worker, refresh, and catalog-search paths. The legacy feed parser and scripts remain isolated pending a separate dependency audit; live retailer acceptance and written commercial/technical permission remain open.
 
 ## Phase 1 exit criteria for dependency mapping
 
