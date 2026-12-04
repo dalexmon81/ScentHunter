@@ -206,3 +206,33 @@ def test_direct_fetch_rejects_foreign_product_url_before_network(monkeypatch):
         assert "Notino.fr product URL" in str(exc)
     else:
         raise AssertionError("foreign product URL should be rejected")
+
+
+def test_product_page_uses_destination_url_concentration_when_heading_omits_it():
+    import json
+
+    product = {
+        "@type": "Product",
+        "name": "Dior Sauvage 100 ml",
+        "brand": {"name": "Dior"},
+        "offers": {
+            "@type": "Offer",
+            "price": "89.90",
+            "priceCurrency": "EUR",
+            "availability": "https://schema.org/InStock",
+        },
+    }
+    html = (
+        '<script type="application/ld+json">'
+        + json.dumps(product)
+        + '</script><h1>Dior Sauvage 100 ml</h1>'
+    )
+
+    result = scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/",
+        html,
+        "Dior Sauvage Eau de Parfum 100 ml",
+    )
+
+    assert result is not None
+    assert result["concentration"] == "Eau de Parfum"
