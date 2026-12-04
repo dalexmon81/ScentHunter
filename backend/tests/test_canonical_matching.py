@@ -68,7 +68,6 @@ class CanonicalMatchingTests(unittest.TestCase):
         from datetime import datetime, timezone
         from app.connectors.notino_apish import NotinoApiShConnector
         from app.offers.ingestion import persist_connector_record
-        from app.matching.legacy_fallback import LegacyOfferMatcher
 
         gtin = "3348901486392"
         self.session.add(ProductVariantGtin(
@@ -102,7 +101,7 @@ class CanonicalMatchingTests(unittest.TestCase):
         }, "12345")
         result = persist_connector_record(
             self.session, connector=connector, store_id=self.store.id,
-            raw_record=raw, matcher=LegacyOfferMatcher({}),
+            raw_record=raw, matcher=Mock(),
         )
         self.session.commit()
 
