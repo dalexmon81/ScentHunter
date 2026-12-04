@@ -14,6 +14,7 @@ import psycopg
 from psycopg import sql
 
 EXPECTED_DATABASE = os.environ.get("RESTORE_EXPECTED_DATABASE", "scenthunter_offerfirst")
+EXPECTED_NEON_BRANCH_ID = os.environ.get("RESTORE_EXPECTED_BRANCH_ID", "br-orange-unit-ba8jyfps")
 
 
 def table_counts(conn: psycopg.Connection) -> dict[tuple[str, str], int]:
@@ -65,10 +66,14 @@ def main() -> int:
         raise RuntimeError("Source must be a PostgreSQL URL")
     if (parsed.path or "").lstrip("/") != EXPECTED_DATABASE:
         raise RuntimeError("Source URL does not point to the expected disposable database")
-    if parsed.hostname != "ep-icy-unit-ba0881v1.c-8.eu-central-1.aws.neon.tech":
-        raise RuntimeError("Source URL is not the approved phase0-restore-test-2026-12-02 Neon endpoint")
-
     with psycopg.connect(source_url, options="-c default_transaction_read_only=on") as source:
+        actual_branch_id = source.execute(
+            "SELECT current_setting('neon.branch_id', true)"
+        ).fetchone()[0]
+        print("SOURCE_NEON_BRANCH_ID", actual_branch_id)
+        if actual_branch_id != EXPECTED_NEON_BRANCH_ID:
+            raise RuntimeError("Source URL is not the approved disposable Neon clone branch")
+
         identity = source.execute(
             """
             SELECT current_database(), current_user,
