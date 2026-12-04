@@ -1,6 +1,8 @@
 name: Catalog worker queue foundation
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
     paths:
