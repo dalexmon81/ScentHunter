@@ -1,6 +1,7 @@
 """Regression tests for bounded Deloox discovery and catalog hydration."""
 import re
 import unittest
+from unittest.mock import Mock, patch
 
 from scrapers.deloox import scraper as deloox
 from scrapers.parfumzentrum import scraper as parfumzentrum
@@ -37,6 +38,38 @@ class CatalogHydrationTests(unittest.TestCase):
         query = "Berdoues Monoi Tiare Eau de Toilette 100 ml_z904294"
         normalized = re.sub(r"_?z\d+\s*$", "", query, flags=re.I).strip()
         self.assertEqual(normalized, "Berdoues Monoi Tiare Eau de Toilette 100 ml")
+
+    def test_parfumzentrum_product_url_requires_https_and_exact_host(self):
+        self.assertEqual(
+            parfumzentrum._product_url(
+                "http://www.parfum-zentrum.de/example_z123/"
+            ),
+            "",
+        )
+        self.assertEqual(
+            parfumzentrum._product_url(
+                "https://attacker.example/example_z123/"
+            ),
+            "",
+        )
+
+    def test_parfumzentrum_known_product_fetch_rejects_off_domain_redirect(self):
+        response = Mock()
+        response.status_code = 200
+        response.url = "https://attacker.example/redirected_z123/"
+        response.text = "<html><h1>Example</h1></html>"
+        response.close = Mock()
+        session = Mock()
+        session.get.return_value = response
+        with patch.object(parfumzentrum, "_session", return_value=session):
+            product = parfumzentrum.extract_product_page(
+                None,
+                "https://www.parfum-zentrum.de/example_z123/",
+                query="",
+            )
+        self.assertIsNone(product)
+        response.close.assert_called_once()
+
 
     def test_parfumzentrum_known_url_adapter_parses_jsonld_price(self):
         url = "https://www.parfum-zentrum.de/berdoues-monoi-tiare-eau-de-toilette-100-ml-unisex_z904294/"
