@@ -42,6 +42,7 @@ jobs:
           --health-retries 20
     env:
       RESTORE_EXPORT_DATABASE_URL: ${{ secrets.RESTORE_DRILL_DATABASE_URL }}
+      RESTORE_EXPECTED_BRANCH_ID: br-orange-unit-ba8jyfps
 
     steps:
       - name: Checkout tested branch
@@ -69,6 +70,45 @@ jobs:
             echo "::error::The local PostgreSQL restore service is unavailable."
             exit 1
           fi
+
+      - name: Verify exact disposable Neon source and read-only role
+        env:
+          RESTORE_EXPECTED_DATABASE: ${{ inputs.expected_database || 'scenthunter_offerfirst' }}
+        run: |
+          python - <<'PY'
+          import os
+          import psycopg
+
+          source_url = os.environ["RESTORE_EXPORT_DATABASE_URL"].strip()
+          expected_database = os.environ["RESTORE_EXPECTED_DATABASE"]
+          expected_branch = os.environ["RESTORE_EXPECTED_BRANCH_ID"]
+          with psycopg.connect(source_url, options="-c default_transaction_read_only=on") as conn:
+              identity = conn.execute("""
+                  SELECT current_database(), current_user,
+                         current_setting('transaction_read_only'),
+                         current_setting('neon.branch_id', true),
+                         r.rolsuper, r.rolcreatedb, r.rolcreaterole,
+                         r.rolreplication, r.rolbypassrls,
+                         has_database_privilege(current_user, current_database(), 'CREATE'),
+                         pg_has_role(current_user, 'pg_read_all_data', 'member')
+                  FROM pg_roles r WHERE r.rolname = current_user
+              """).fetchone()
+              print("SOURCE_DATABASE", identity[0])
+              print("SOURCE_ROLE", identity[1])
+              print("SOURCE_TRANSACTION_READ_ONLY", identity[2])
+              print("SOURCE_NEON_BRANCH_ID", identity[3])
+              if identity[0] != expected_database:
+                  raise SystemExit("Refusing unexpected source database")
+              if identity[3] != expected_branch:
+                  raise SystemExit("Refusing unexpected Neon branch")
+              if identity[2] != "on":
+                  raise SystemExit("Source connection is not read-only")
+              if identity[1] == "neondb_owner" or any(identity[4:10]):
+                  raise SystemExit("Source role has elevated privileges")
+              if identity[10] is not True:
+                  raise SystemExit("Source role lacks pg_read_all_data membership")
+          print("DISPOSABLE_SOURCE_PREFLIGHT=PASS")
+          PY
 
       - name: Export disposable Neon database with pg_dump
         shell: bash
