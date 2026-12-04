@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from collections import UserList
 
 from app.extraction.product import (
     extract_offer_records,
@@ -77,6 +78,28 @@ class ExtractionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(records[0].raw_payload["price"], "49.90")
         self.assertEqual(records[1].raw_payload["price"], "59.90")
+
+    async def test_accepts_custom_sequence_implementations(self):
+        class CustomSequenceConnector(FakeConnector):
+            async def fetch_offers(self, product_key):
+                return UserList([
+                    {"external_product_id": "SKU-A", "price": "10.00"},
+                    {"external_product_id": "SKU-B", "price": "12.00"},
+                ])
+
+        records = await extract_offer_records(CustomSequenceConnector(), "parent-1")
+        self.assertEqual(
+            [record.external_product_id for record in records],
+            ["SKU-A", "SKU-B"],
+        )
+
+    async def test_rejects_string_instead_of_offer_sequence(self):
+        class BrokenOffersConnector(FakeConnector):
+            async def fetch_offers(self, product_key):
+                return "not-an-offer-sequence"
+
+        with self.assertRaisesRegex(TypeError, "sequence of mappings"):
+            await extract_offer_records(BrokenOffersConnector(), "SKU-1")
 
     async def test_single_legacy_offer_inherits_requested_product_identity(self):
         records = await extract_offer_records(FakeConnector(), "SKU-1")

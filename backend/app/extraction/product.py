@@ -6,6 +6,7 @@ provides the shared extraction boundary consumed by background workers.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
@@ -113,7 +114,7 @@ async def extract_offer_records(
     else:
         raw_offers = await fetch_offers(identifier)
 
-    if not isinstance(raw_offers, (list, tuple)):
+    if not isinstance(raw_offers, Sequence) or isinstance(raw_offers, (str, bytes, bytearray)):
         raise TypeError("connector fetch_offers must return a sequence of mappings")
     if any(not isinstance(item, Mapping) for item in raw_offers):
         raise TypeError("every connector offer must be a mapping")
