@@ -6,15 +6,39 @@ provides the shared extraction boundary consumed by background workers.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from app.connectors.base import StoreConnector
 
 
 @dataclass(frozen=True, slots=True)
+class ConnectorProvenance:
+    """Uniform fetch provenance kept separate from untouched retailer evidence."""
+
+    connector_key: str
+    external_product_id: str
+    retrieved_at: str
+    source: str | None = None
+    source_updated_at: str | None = None
+    source_reference: str | None = None
+
+    def as_dict(self) -> dict[str, str | None]:
+        return {
+            "connector_key": self.connector_key,
+            "external_product_id": self.external_product_id,
+            "retrieved_at": self.retrieved_at,
+            "source": self.source,
+            "source_updated_at": self.source_updated_at,
+            "source_reference": self.source_reference,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ExtractedProductRecord:
     external_product_id: str
     raw_payload: dict[str, Any]
+    provenance: ConnectorProvenance
 
 
 async def extract_product_record(
@@ -37,9 +61,19 @@ async def extract_product_record(
     payload = dict(raw)
     if not payload.get("external_product_id"):
         payload["external_product_id"] = identifier
+    source_updated_at = payload.get("source_updated_at")
+    source_reference = payload.get("product_url") or payload.get("url")
     return ExtractedProductRecord(
         external_product_id=identifier,
         raw_payload=payload,
+        provenance=ConnectorProvenance(
+            connector_key=str(getattr(connector, "store_key", "unspecified")),
+            external_product_id=identifier,
+            retrieved_at=datetime.now(timezone.utc).isoformat(),
+            source=str(payload.get("source")) if payload.get("source") is not None else None,
+            source_updated_at=str(source_updated_at) if source_updated_at is not None else None,
+            source_reference=str(source_reference) if source_reference is not None else None,
+        ),
     )
 
 
