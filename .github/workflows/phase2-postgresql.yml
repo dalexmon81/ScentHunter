@@ -133,8 +133,8 @@ jobs:
         run: pytest -q -s tests/test_phase2_schema_contract.py backend/tests/test_catalog_normalization.py
       - name: Verify catalog-first API with the historical Bplatz fixture
         run: pytest -q tests/test_catalog_first_search.py
-      - name: Verify four reviewed Notino Dior Sauvage GTINs
-        # Exact GTIN checksum, expected canonical variant ID and size must agree.
+      - name: Verify legacy CJ/VIV Notino GTIN backfill is disabled
+        # Current Notino identity is sourced by the direct public-storefront connector.
         working-directory: backend
         run: pytest -q tests/test_notino_verified_gtin_backfill.py
       - name: Verify resumed Notino discovery batch
