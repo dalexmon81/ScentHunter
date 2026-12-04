@@ -488,6 +488,47 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "HTTPS Sabina retailer host"):
             await connector.fetch_offers(product_url)
 
+    async def test_required_retailers_reject_foreign_hosts_before_product_parser(self):
+        cases = {
+            "deloox": "https://www.deloox.be/products/example",
+            "sabina": "https://www.sabina.com/en/perfume/example",
+            "easycosmetic": "https://www.easycosmetic.de/p/example",
+            "parfumzentrum": "https://www.parfum-zentrum.de/p/example",
+        }
+        for store_key, valid_url in cases.items():
+            parser = Mock(return_value={"url": valid_url, "name": "Example"})
+            connector = LegacyScraperConnector(
+                store_key, SimpleNamespace(extract_product_page=parser)
+            )
+            with self.subTest(store=store_key):
+                with self.assertRaisesRegex(ValueError, "canonical HTTPS retailer host"):
+                    await connector.fetch_product(
+                        "https://attacker.example/products/example"
+                    )
+                parser.assert_not_called()
+
+
+    async def test_required_retailers_reject_off_domain_parser_destinations(self):
+        cases = {
+            "deloox": "https://www.deloox.be/products/example",
+            "sabina": "https://www.sabina.com/en/perfume/example",
+            "easycosmetic": "https://www.easycosmetic.de/p/example",
+            "parfumzentrum": "https://www.parfum-zentrum.de/p/example",
+        }
+        for store_key, valid_url in cases.items():
+            parser = Mock(return_value={
+                "url": "https://attacker.example/products/redirected",
+                "name": "Example",
+            })
+            connector = LegacyScraperConnector(
+                store_key, SimpleNamespace(extract_product_page=parser)
+            )
+            with self.subTest(store=store_key):
+                with self.assertRaisesRegex(ValueError, "product response must remain"):
+                    await connector.fetch_product(valid_url)
+                parser.assert_called_once()
+
+
     async def test_bplatz_fetch_rejects_non_retailer_hosts_and_http(self):
         parser = Mock()
         connector = LegacyScraperConnector(
