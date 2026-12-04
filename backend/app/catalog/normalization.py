@@ -256,8 +256,15 @@ def extract_size_from_text(value: str | None) -> int | None:
         return None
     if amount <= 0:
         return None
-    # Canonical size is stored as integer ml; round a single converted volume
-    # to the nearest ml, retaining the untouched retailer title separately.
+    # Perfume bottle sizes are sold in nominal metric sizes. A label such as
+    # 3.4 US fl oz is the customary equivalent of a 100 ml bottle; snap only
+    # fluid-ounce conversions that land within 1 ml of a common nominal size.
+    if unit in {"floz", "fluidounce", "fluidounces"}:
+        nominal_sizes = (5, 7, 10, 15, 20, 30, 40, 50, 60, 75, 80, 90, 100, 125, 150, 200, 250)
+        nearest = min(nominal_sizes, key=lambda size: abs(amount - Decimal(size)))
+        if abs(amount - Decimal(nearest)) <= Decimal("1"):
+            return nearest
+    # Canonical size is stored as integer ml; retain the untouched source title.
     return int(amount.quantize(Decimal("1"), rounding="ROUND_HALF_UP"))
 
 
