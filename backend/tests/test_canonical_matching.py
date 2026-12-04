@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import Mock
 from uuid import uuid4
 
 from sqlalchemy import create_engine
@@ -12,6 +13,7 @@ from app.models import (
 )
 from decimal import Decimal
 from app.offers.persistence import promote_offer, record_match, stage_raw_offer
+from app.offers.bplatz_adapter import persist_bplatz_record
 from app.matching.canonical_matching import _gtin, resolve_canonical_variant
 from app.catalog.normalization import normalize_text
 
@@ -529,6 +531,46 @@ class CanonicalMatchingTests(unittest.TestCase):
         )
         self.assertEqual(result.match.product_variant_id, self.variant.id)
         self.assertEqual(result.match.method, "store_external_id")
+
+
+    def test_bplatz_uses_canonical_match_before_legacy_fallback(self):
+        matcher = Mock()
+        matcher.match.side_effect = AssertionError("legacy fallback must not run")
+        result = persist_bplatz_record(
+            self.session, store_id=self.store.id,
+            raw_record={
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "brand": "Dior", "sku": "BPL-0001", "size_ml": 100,
+                "price": "89.90", "currency": "EUR",
+                "availability": "in_stock",
+                "product_url": "https://shop.example/bpl-0001",
+                "source_updated_at": "2026-11-24T04:00:00+00:00",
+            },
+            matcher=matcher,
+        )
+        self.assertEqual(result.status, "promoted")
+        self.assertEqual(result.product_variant_id, self.variant.id)
+        self.assertIsNotNone(result.offer_id)
+        matcher.match.assert_not_called()
+
+    def test_bplatz_multipack_is_pending_and_never_uses_legacy_fallback(self):
+        matcher = Mock()
+        matcher.match.side_effect = AssertionError("multipack must not fall back")
+        result = persist_bplatz_record(
+            self.session, store_id=self.store.id,
+            raw_record={
+                "title": "Dior Sauvage Eau de Parfum 2 x 50 ml",
+                "brand": "Dior", "sku": "BPL-PACK-2", "size_ml": 50,
+                "price": "89.90", "currency": "EUR",
+                "availability": "in_stock",
+                "product_url": "https://shop.example/bpl-pack-2",
+                "source_updated_at": "2026-11-24T04:00:00+00:00",
+            },
+            matcher=matcher,
+        )
+        self.assertEqual(result.status, "pending")
+        self.assertEqual(result.reason, "multi_pack_requires_distinct_variant")
+        matcher.match.assert_not_called()
 
 
 if __name__ == "__main__":
