@@ -616,6 +616,60 @@ class CanonicalMatchingTests(unittest.TestCase):
         matcher.match.assert_not_called()
 
 
+    def test_deterministic_matching_passes_retailer_market_to_brand_and_fragrance_aliases(self):
+        other_brand = Brand(
+            name="Chanel", slug="chanel", normalized_name="chanel",
+        )
+        self.session.add(other_brand)
+        self.session.flush()
+        other_fragrance = Fragrance(
+            brand_id=other_brand.id, name="Bleu", slug="bleu",
+        )
+        self.session.add(other_fragrance)
+        self.session.flush()
+        self.session.add_all([
+            BrandAlias(
+                brand_id=self.brand.id, alias_text="Dior Parfums BE",
+                normalized_alias="dior parfums be", locale="fr-BE",
+                verification_status="verified",
+            ),
+            BrandAlias(
+                brand_id=other_brand.id, alias_text="Dior Parfums BE",
+                normalized_alias="dior parfums be", locale="fr-FR",
+                verification_status="verified",
+            ),
+            FragranceAlias(
+                fragrance_id=self.fragrance.id, alias_text="Sauvage Special BE",
+                normalized_alias="sauvage special be", locale="nl-BE",
+                verification_status="verified",
+            ),
+            FragranceAlias(
+                fragrance_id=other_fragrance.id, alias_text="Sauvage Special BE",
+                normalized_alias="sauvage special be", locale="nl-NL",
+                verification_status="verified",
+            ),
+        ])
+        self.session.commit()
+
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="MARKET-ALIAS-BE",
+            record={
+                "market": "BE",
+                "brand_raw": "Dior Parfums BE",
+                "fragrance": "Sauvage Special BE",
+                "title": "Dior Parfums BE Sauvage Special BE Eau de Parfum 100 ml",
+                "concentration": "EDP",
+                "size_ml": 100,
+                "is_tester": False,
+                "is_refill": False,
+                "is_gift_set": False,
+                "is_mini": False,
+            },
+        )
+        self.assertIsNotNone(result.match)
+        self.assertEqual(result.match.product_variant_id, self.variant.id)
+        self.assertEqual(result.match.method, "deterministic_variant")
+
     def test_brand_and_fragrance_aliases_are_scoped_to_market_locale(self):
         from app.models import BrandAlias, FragranceAlias
 
