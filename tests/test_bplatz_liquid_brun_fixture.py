@@ -168,6 +168,94 @@ def test_shopify_discovery_keeps_parent_url_when_variant_ids_are_missing():
     assert candidates == ["https://bplatz.de/products/fragrance-world-liquid-brun"]
 
 
+
+
+
+def test_bplatz_variant_url_selects_its_own_price_sku_stock_and_size():
+    import sys
+    sys.path.insert(0, str(ROOT / "backend"))
+    from scrapers.bplatz.scraper import parse_product_html
+
+    def page(variant_id, price, sku, available, title):
+        event = {
+            "currency": "EUR",
+            "variantId": variant_id,
+            "price": price,
+            "sku": sku,
+            "available": available,
+            "variant": title,
+        }
+        return f"""
+        <html><head>
+          <script type="application/ld+json">
+          {{
+            "@context":"https://schema.org",
+            "@type":"Product",
+            "name":"French Avenue Liquid Brun Eau de Parfum",
+            "brand":{{"@type":"Brand","name":"French Avenue"}},
+            "sku":"PARENT-SKU",
+            "offers":{{"@type":"Offer","price":"27.50","priceCurrency":"EUR",
+                      "availability":"https://schema.org/InStock"}}
+          }}
+          </script>
+        </head><body>
+          <h1>French Avenue Liquid Brun Eau de Parfum</h1>
+          <script>
+            window.ShopifyAnalytics = window.ShopifyAnalytics || {{}};
+            window.ShopifyAnalytics.meta = window.ShopifyAnalytics.meta || {{}};
+            window.ShopifyAnalytics.meta.currency = 'EUR';
+            window.ShopifyAnalytics.lib = {{track: function(){{}}}};
+            window.ShopifyAnalytics.lib.track("Viewed Product",{json.dumps(event)},undefined,undefined,{{}});
+          </script>
+        </body></html>
+        """
+
+    base = "https://bplatz.de/products/liquid-brun"
+    first = parse_product_html(
+        page("101", "30.00", "SKU-30", True, "30 ml"),
+        base + "?variant=101",
+        "Liquid Brun",
+    )
+    second = parse_product_html(
+        page("102", "50.00", "SKU-50", False, "50 ml"),
+        base + "?variant=102",
+        "Liquid Brun",
+    )
+
+    assert first is not None and second is not None
+    assert first["price_num"] == 30.0
+    assert first["sku"] == "SKU-30"
+    assert first["size_ml"] == 30
+    assert first["availability"] == "in_stock"
+    assert first["identity"]["store_variant_id"]["value"] == "101"
+    assert second["price_num"] == 50.0
+    assert second["sku"] == "SKU-50"
+    assert second["size_ml"] == 50
+    assert second["availability"] == "out_of_stock"
+    assert second["identity"]["store_variant_id"]["value"] == "102"
+
+
+def test_bplatz_variant_url_fails_closed_when_selected_variant_evidence_is_missing():
+    import sys
+    sys.path.insert(0, str(ROOT / "backend"))
+    from scrapers.bplatz.scraper import parse_product_html
+
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {"@type":"Product","name":"French Avenue Liquid Brun Eau de Parfum",
+       "brand":{"@type":"Brand","name":"French Avenue"},
+       "offers":{"@type":"Offer","price":"27.50","priceCurrency":"EUR",
+                 "availability":"https://schema.org/InStock"}}
+      </script>
+    </head><body><h1>French Avenue Liquid Brun Eau de Parfum</h1></body></html>
+    """
+    parsed = parse_product_html(
+        html, "https://bplatz.de/products/liquid-brun?variant=999", "Liquid Brun"
+    )
+    assert parsed is None
+
+
 def test_post_commit_fixture_sha256_matches_meta_and_capture():
     payload = FIXTURE.read_bytes()
     meta = json.loads(META.read_text(encoding="utf-8"))
