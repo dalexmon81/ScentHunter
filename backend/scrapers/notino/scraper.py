@@ -397,7 +397,7 @@ def displayname(name: str, url: str = "") -> str:
 
 def _extract_concentration(text: Any) -> str:
     """Extract one explicit fragrance concentration from a title, annotation or URL slug."""
-    low = re.sub(r"\bp\s+\d+\b", " ", _norm(text))
+    low = re.sub(r"\bp\s+\d+\b", " ", _norm(text)).strip()
     if "extrait de parfum" in low or "parfum extrait" in low or re.search(r"\bextrait\b", low):
         return "Extrait"
     if "parfum intense" in low:
