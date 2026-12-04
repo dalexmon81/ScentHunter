@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
 from app.db import make_engine
-from app.models import Brand, Fragrance, ProductVariant, Store, LegacyProductIdMap, LegacyVariantIdMap
+from app.models import Brand, Fragrance, ProductVariant, ProductVariantGtin, Store, LegacyProductIdMap, LegacyVariantIdMap
 from scenthunter_next_engine.catalog_repository import merge_supplemental_catalog
 
 NAMESPACE = uuid.UUID("f12f2c2b-4c1f-4f4e-9b14-67d59d4b7f21")
@@ -411,6 +411,37 @@ def main() -> int:
                                         f"Legacy variant ID {source_id} has conflicting {field} metadata."
                                     )
                                 setattr(variant_row, field, incoming)
+
+                    if gtin:
+                        evidence_rows = session.scalars(
+                            select(ProductVariantGtin).where(
+                                ProductVariantGtin.normalized_gtin == gtin
+                            )
+                        ).all()
+                        conflicting_owners = {
+                            row.product_variant_id for row in evidence_rows
+                            if row.product_variant_id != variant_row.id
+                        }
+                        if conflicting_owners:
+                            raise RuntimeError(
+                                f"GTIN {gtin} already has evidence for another canonical variant."
+                            )
+                        if not evidence_rows:
+                            session.add(ProductVariantGtin(
+                                product_variant_id=variant_row.id,
+                                gtin=gtin,
+                                normalized_gtin=gtin,
+                                source="backend/product_catalog.json",
+                                verification_status="legacy",
+                                is_primary=False,
+                                evidence={
+                                    "source_file": "backend/product_catalog.json",
+                                    "source_variant_id": source_id,
+                                    "validation": "valid_gs1_gtin",
+                                    "verification_note": "Imported from catalog seed; not independently verified.",
+                                },
+                            ))
+                            session.flush()
 
                     variant_map = session.get(LegacyVariantIdMap, source_id)
                     if variant_map is None:
