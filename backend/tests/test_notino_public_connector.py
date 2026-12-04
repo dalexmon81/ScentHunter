@@ -158,3 +158,51 @@ def test_notino_worker_factory_uses_direct_connector():
             notino_runtime._connector(),
             NotinoPublicStorefrontConnector,
         )
+
+def test_direct_discovery_keeps_403_blocked_without_reader_or_proxy_fallback(monkeypatch):
+    import requests
+
+    from scrapers.notino import scraper
+
+    session = type("Session", (), {"close": lambda self: None})()
+    monkeypatch.setattr(scraper, "_new_session", lambda: session)
+    monkeypatch.setattr(
+        scraper, "_search_urls",
+        lambda query: ["https://www.notino.fr/search.asp?exps=Dior"],
+    )
+
+    def blocked(_session, _url, reader=False):
+        assert reader is False
+        response = type("Response", (), {"status_code": 403})()
+        raise requests.HTTPError("403 Forbidden", response=response)
+
+    monkeypatch.setattr(scraper, "_request", blocked)
+    monkeypatch.setattr(
+        scraper, "_reader_search",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("proxy fallback is forbidden")),
+    )
+
+    rows, diagnostics = NotinoPublicStorefrontConnector._discover_query("Dior Sauvage")
+
+    assert rows == []
+    assert diagnostics["direct"][0]["status"] == 403
+    assert diagnostics["reader"] == []
+
+
+def test_direct_fetch_rejects_foreign_product_url_before_network(monkeypatch):
+    from scrapers.notino import scraper
+
+    monkeypatch.setattr(
+        scraper, "_request",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("network must not run")),
+    )
+    connector = NotinoPublicStorefrontConnector()
+    try:
+        connector._fetch_sync(
+            "https://example.com/dior/sauvage/",
+            {"url": "https://example.com/dior/sauvage/", "name": "Dior Sauvage"},
+        )
+    except ValueError as exc:
+        assert "Notino.fr product URL" in str(exc)
+    else:
+        raise AssertionError("foreign product URL should be rejected")
