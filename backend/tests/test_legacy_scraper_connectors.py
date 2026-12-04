@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from app.connectors.legacy_scrapers import (
     LegacyScraperConnector,
@@ -463,7 +463,7 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
             await connector.fetch_offers(product_url)
 
     async def test_bplatz_fetch_rejects_non_retailer_hosts_and_http(self):
-        parser = __import__("unittest").mock.Mock()
+        parser = Mock()
         connector = LegacyScraperConnector(
             "bplatz",
             SimpleNamespace(extract_product_page=parser),
@@ -480,7 +480,7 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
     async def test_bplatz_fetch_accepts_retailer_subdomain(self):
         url = "https://en.bplatz.de/products/liquid-brun"
         expected = {"name": "Liquid Brun", "url": url}
-        parser = __import__("unittest").mock.Mock(return_value=expected)
+        parser = Mock(return_value=expected)
         connector = LegacyScraperConnector(
             "bplatz",
             SimpleNamespace(extract_product_page=parser),
