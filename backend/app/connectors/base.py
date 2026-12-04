@@ -36,6 +36,23 @@ class DiscoveredProduct:
 
 
 @dataclass(frozen=True, slots=True)
+class DiscoveryPage:
+    """One connector discovery page with an opaque continuation token."""
+
+    items: Sequence[DiscoveredProduct]
+    next_cursor: str | None = None
+    has_more: bool = False
+
+    def __post_init__(self) -> None:
+        if self.has_more and (not isinstance(self.next_cursor, str) or not self.next_cursor):
+            raise ValueError("a continuing discovery page requires a non-empty next_cursor")
+        if not self.has_more and self.next_cursor is not None:
+            raise ValueError("a completed discovery page cannot carry next_cursor")
+        if any(not isinstance(item, DiscoveredProduct) for item in self.items):
+            raise TypeError("discovery page items must be DiscoveredProduct values")
+
+
+@dataclass(frozen=True, slots=True)
 class ConnectorValidation:
     """Validation outcome for a normalized offer candidate."""
 
@@ -69,6 +86,25 @@ class StoreConnector(ABC):
         self, *, cursor: str | None = None, limit: int = 100
     ) -> Sequence[DiscoveredProduct]:
         """Discover retailer product references for a background ingestion run."""
+
+    async def discover_page(
+        self, *, cursor: str | None = None, limit: int = 100
+    ) -> DiscoveryPage:
+        """Compatibility wrapper; opaque-cursor connectors override this method."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        if cursor is not None and not str(cursor).isdigit():
+            raise ValueError(
+                "opaque cursors require a connector-specific discover_page implementation"
+            )
+        items = tuple(await self.discover_products(cursor=cursor, limit=limit))
+        offset = int(cursor or 0)
+        has_more = len(items) == limit
+        return DiscoveryPage(
+            items=items,
+            next_cursor=str(offset + len(items)) if has_more else None,
+            has_more=has_more,
+        )
 
     @abstractmethod
     async def fetch_product(self, external_product_id: str) -> Mapping[str, Any] | None:
