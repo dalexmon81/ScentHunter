@@ -25,6 +25,7 @@ on:
       - "backend/tests/test_notino_verified_gtin_backfill.py"
       - "backend/scenthunter_next_engine/notino_verified_catalog_additions.json"
       - "backend/tests/test_phase2_postgres_schema.py"
+      - "backend/tests/test_phase3_postgres_persistence_contract.py"
       - "backend/tests/test_catalog_normalization.py"
       - "tests/test_phase2_schema_contract.py"
       - "backend/tests/test_postgres_queue_cutover.py"
@@ -153,3 +154,6 @@ jobs:
 
       - name: Verify Bplatz hydration worker and persistence on disposable PostgreSQL
         run: pytest -q -s backend/tests/test_phase2_bplatz_postgres.py
+
+      - name: Verify Phase 3 foreign-key graph and shared offer persistence on disposable PostgreSQL
+        run: pytest -q -s backend/tests/test_phase3_postgres_persistence_contract.py
