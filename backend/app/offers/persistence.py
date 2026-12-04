@@ -283,15 +283,20 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
         raise PromotionRejected("missing_retailer_source_updated_at")
 
     existing = None
-    if row.external_product_id:
+    if external_id:
+        # A retailer-local identity is authoritative. Never collapse two
+        # distinct SKUs merely because they resolve to the same canonical variant.
         existing = session.scalar(select(Offer).where(
             Offer.store_id == row.store_id,
-            Offer.external_product_id == row.external_product_id,
+            Offer.external_product_id == external_id,
         ).order_by(Offer.captured_at.desc()).limit(1))
-    if existing is None:
+    else:
+        # Compatibility fallback only for legacy observations without a
+        # retailer-local identifier.
         existing = session.scalar(select(Offer).where(
             Offer.store_id == row.store_id,
             Offer.product_variant_id == row.product_variant_id,
+            Offer.external_product_id.is_(None),
         ).order_by(Offer.captured_at.desc()).limit(1))
     if existing is not None and existing.product_variant_id != row.product_variant_id:
         raise PromotionRejected(
