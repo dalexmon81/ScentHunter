@@ -258,6 +258,16 @@ class LegacyScraperConnector(StoreConnector):
         parsed = urlparse(url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValueError("external_product_id must be an absolute product URL")
+        if self.store_key == "bplatz":
+            host = (parsed.hostname or "").lower()
+            if (
+                parsed.scheme != "https"
+                or not (host == "bplatz.de" or host.endswith(".bplatz.de"))
+            ):
+                raise ValueError(
+                    "bplatz external_product_id must use the canonical HTTPS retailer host"
+                )
+
         session = requests.Session()
         try:
             if self.store_key == "perfumemarket":
