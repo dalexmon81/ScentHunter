@@ -168,7 +168,19 @@ def _backfill_store_products(connection):
             "updated_at": row["captured_at"] or datetime.now(timezone.utc),
         })
         if row["product_variant_id"] is not None:
-            item["product_variant_id"] = _as_uuid(row["product_variant_id"])
+            candidate_variant_id = _as_uuid(row["product_variant_id"])
+            existing_variant_id = item["product_variant_id"]
+            if (
+                existing_variant_id is not None
+                and existing_variant_id != candidate_variant_id
+            ):
+                raise RuntimeError(
+                    "Phase 2 store-product backfill found conflicting canonical "
+                    "variants for one retailer identity: "
+                    f"store_id={store_id}, external_product_id={external_id}, "
+                    f"variants={existing_variant_id},{candidate_variant_id}"
+                )
+            item["product_variant_id"] = candidate_variant_id
         if str(row["status"] or "").lower() == "active":
             item["status"] = "active"
         item["first_seen_at"] = _min_time(item["first_seen_at"], row["captured_at"])
