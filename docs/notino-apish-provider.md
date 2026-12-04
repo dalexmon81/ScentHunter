@@ -26,4 +26,4 @@ API.SH documents 1,000 free credits per month and one credit per Notino search o
 
 ## Current activation status
 
-The connector and tests are added behind an opt-in runtime setting. No API key is present in source control, no live API request has been made, no production secret has been changed, and no worker/deploy/database operation has been run. Activation and live acceptance require the operator's API key and a separate production configuration approval.
+The connector and tests are added behind an opt-in runtime setting. A bounded CI live probe has verified API.SH authentication, one Notino FR search and one Notino FR product-detail request using the GitHub Actions secret (two provider credits total per run). Offline connector, worker pagination and offer-refresh/publication tests run separately. No production secret has been changed, no production worker/deploy/database operation has been run, and the provider selector remains opt-in. Activation still requires separate production configuration approval.
