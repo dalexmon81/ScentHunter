@@ -10,6 +10,7 @@ import json
 import sys
 from typing import Any
 
+from app.connectors.notino_public import NotinoPublicStorefrontConnector
 from scrapers.notino import scraper
 
 
@@ -63,10 +64,51 @@ def main() -> int:
                 "error": f"{type(exc).__name__}: {exc}",
             })
 
+    direct_connector_report: dict[str, Any] = {}
+    direct_connector = NotinoPublicStorefrontConnector()
+    try:
+        rows, diagnostics = direct_connector._discover_query("Dior Sauvage Eau de Parfum")
+        direct_connector_report["discovery"] = {
+            "candidate_count": len(rows),
+            "direct": diagnostics.get("direct", []),
+            "reader_fallback_used": bool(diagnostics.get("reader")),
+        }
+    except Exception as exc:
+        direct_connector_report["discovery_error"] = f"{type(exc).__name__}: {exc}"
+
+    # Verify one exact product URL through the same direct-only fetch method
+    # used by the active Catalog-First connector. This is read-only and bounded.
+    known_url = "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/"
+    try:
+        row = direct_connector._fetch_sync(
+            known_url,
+            {
+                "url": known_url,
+                "name": "French Avenue Liquid Brun Eau de Parfum",
+                "brand": "French Avenue",
+                "query": "French Avenue Liquid Brun Eau de Parfum",
+            },
+        )
+        direct_connector_report["known_product_fetch"] = {
+            "verified": isinstance(row, dict),
+            "name": row.get("name") if isinstance(row, dict) else None,
+            "brand": row.get("brand") if isinstance(row, dict) else None,
+            "price": row.get("price") if isinstance(row, dict) else None,
+            "currency": row.get("currency") if isinstance(row, dict) else None,
+            "size_ml": row.get("size_ml") if isinstance(row, dict) else None,
+            "concentration": row.get("concentration") if isinstance(row, dict) else None,
+            "availability": row.get("availability") if isinstance(row, dict) else None,
+            "sku_present": bool(row.get("sku")) if isinstance(row, dict) else False,
+            "gtin_present": bool(row.get("gtin")) if isinstance(row, dict) else False,
+        }
+    except Exception as exc:
+        direct_connector_report["known_product_fetch_error"] = f"{type(exc).__name__}: {exc}"
+
     result = {
         "mode": "read_only_public_storefront",
         "database_touched": False,
         "cj_feed_used": False,
+        "active_direct_connector": direct_connector_report,
         "queries": len(QUERIES),
         "queries_with_verified_offers": verified_count,
         "reports": reports,
