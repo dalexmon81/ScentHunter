@@ -85,6 +85,7 @@ def _real_bplatz_components():
         "size_ml": parsed["size_ml"], "price": parsed["price_num"],
         "currency": parsed["offer"]["currency"], "product_url": parsed["url"],
         "availability": parsed["availability"], "sku": parsed["sku"], "gtin": parsed["gtin"],
+        "currency_explicit": parsed.get("currency_explicit") is True,
     }
     normalized = normalize_offer(record, retailer="Bplatz", currency_default="EUR")
     matcher = NextEngineService.from_catalog_file(ROOT / "backend/product_catalog.json")
@@ -318,6 +319,58 @@ def test_bplatz_phase2_adapter_runs_real_persistence_contract(tmp_path):
                 MatchAudit.offer_id == result.offer_id
             )) is not None
             assert session.scalar(select(Offer.id)) == result.offer_id
+    finally:
+        engine.dispose()
+
+
+def test_bplatz_adapter_rejects_missing_currency_evidence_even_with_eur_fallback(tmp_path):
+    from app.offers.bplatz_adapter import persist_bplatz_record
+    from scenthunter_next_engine.next_engine_service import NextEngineService
+
+    _parsed, record, _normalized, _group = _real_bplatz_components()
+    engine, db_url, _ = _migrated_database(tmp_path)
+    try:
+        _seed_real_catalog(db_url)
+        matcher = NextEngineService.from_catalog_file(BACKEND / "product_catalog.json")
+        unverified = {**record, "currency": "EUR", "currency_explicit": False}
+        with Session(engine) as session, session.begin():
+            store_id = _create_bplatz_store(session)
+            result = persist_bplatz_record(
+                session, store_id=store_id, raw_record=unverified, matcher=matcher,
+            )
+            assert result.status == "matched"
+            assert result.offer_id is None
+            assert result.reason == "currency_not_explicit_in_source"
+        with Session(engine) as session:
+            assert session.scalar(select(Offer.id)) is None
+    finally:
+        engine.dispose()
+
+
+def test_bplatz_adapter_rejects_http_and_foreign_product_urls(tmp_path):
+    from app.offers.bplatz_adapter import persist_bplatz_record
+    from scenthunter_next_engine.next_engine_service import NextEngineService
+
+    _parsed, record, _normalized, _group = _real_bplatz_components()
+    engine, db_url, _ = _migrated_database(tmp_path)
+    try:
+        _seed_real_catalog(db_url)
+        matcher = NextEngineService.from_catalog_file(BACKEND / "product_catalog.json")
+        for bad_url in (
+            "http://bplatz.de/products/example",
+            "https://attacker.example/products/example",
+        ):
+            bad_record = {**record, "product_url": bad_url, "url": bad_url}
+            with Session(engine) as session, session.begin():
+                store_id = _create_bplatz_store(session)
+                result = persist_bplatz_record(
+                    session, store_id=store_id, raw_record=bad_record, matcher=matcher,
+                )
+                assert result.status == "matched"
+                assert result.offer_id is None
+                assert result.reason == "invalid_bplatz_retailer_url"
+        with Session(engine) as session:
+            assert session.scalar(select(Offer.id)) is None
     finally:
         engine.dispose()
 
