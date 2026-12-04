@@ -92,10 +92,15 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     try:
         connector = _connector()
+        # Providers with a fixed upstream page size must carry that exact size
+        # through dispatch and pagination; API.SH returns 24 items per page.
+        effective_limit = int(getattr(connector, "page_size", limit))
+        if effective_limit < 1 or effective_limit > 1000:
+            raise ValueError("connector page_size must be between 1 and 1000")
         page = asyncio.run(
             connector.discover_page(
                 cursor=str(cursor) if cursor is not None else None,
-                limit=limit,
+                limit=effective_limit,
             )
         )
         products = page.items
@@ -105,7 +110,7 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
         # reference reaches the shared fetch/offer gate for a consistent decision.
         dispatch = dispatch_discovered_products(
             store_id, page, cursor=str(cursor) if cursor is not None else None,
-            limit=limit, enqueue_fetch=enqueue_offer_fetch,
+            limit=effective_limit, enqueue_fetch=enqueue_offer_fetch,
             enqueue_next_page=enqueue_discovery,
         )
         queued = dispatch.fetch_jobs_queued
