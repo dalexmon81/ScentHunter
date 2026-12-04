@@ -12,6 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.catalog.normalization import normalize_retailer_product_id
+
 from app.models import (
     Fragrance, IngestionRaw, LegacyProductIdMap, LegacyVariantIdMap,
     MatchAudit, Offer, PriceHistory, ProductVariant, Store, StoreProduct,
@@ -110,7 +112,7 @@ def stage_raw_offer(session: Session, *, store_id: UUID, raw_payload: dict,
         raise TypeError("raw_payload must be a dict")
     if session.get(Store, store_id) is None:
         raise ValueError("unknown store_id")
-    external_id = str(external_product_id).strip() if external_product_id is not None else None
+    external_id = normalize_retailer_product_id(external_product_id)
     if not external_id:
         external_id = None
     store_product = (
@@ -218,7 +220,7 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
     if variant is None:
         raise PromotionRejected("canonical product variant UUID does not exist")
 
-    external_id = str(row.external_product_id).strip() if row.external_product_id is not None else None
+    external_id = normalize_retailer_product_id(row.external_product_id)
     if not external_id:
         external_id = None
     row.external_product_id = external_id
