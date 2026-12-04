@@ -98,7 +98,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python backend/scripts/check_easycosmetic_discovery_live.py
 
-      - name: Run Notino feed and staging catalog seed regression tests
+      - name: Run isolated legacy Notino feed tests (not used by production worker)
         env:
           PYTHONPATH: backend
         run: >-
@@ -110,7 +110,7 @@ jobs:
           backend/tests/test_bplatz_live_offer_check.py
           tests/test_bplatz_persistence_service.py
 
-      - name: Probe public Notino storefront fallback (read-only, 5 products)
+      - name: Probe direct public Notino storefront (read-only, 5 products)
         timeout-minutes: 1
         if: github.event_name != 'pull_request' || github.event.pull_request.head.ref != 'fix/parfumcity-html-product-fallback'
         id: notino-public-smoke
