@@ -154,7 +154,9 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
     connector = _connector_for(store.slug)
     try:
         extracted = asyncio.run(extract_product_record(connector, external_id))
-        record = extracted.raw_payload if extracted is not None else None
+        record = dict(extracted.raw_payload) if extracted is not None else None
+        if record is not None:
+            record["_connector_provenance"] = extracted.provenance.as_dict()
         if not isinstance(record, Mapping):
             raise LookupError(f"{store.slug}_product_not_found")
         with notino_runtime._sessions()() as session, session.begin():
