@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
 from app.db import make_engine
-from app.models import Brand, Fragrance, ProductVariant, Store, LegacyProductIdMap, LegacyVariantIdMap
+from app.models import Brand, Fragrance, ProductVariant, ProductVariantGtin, Store, LegacyProductIdMap, LegacyVariantIdMap
 from scenthunter_next_engine.catalog_repository import merge_supplemental_catalog
 
 NAMESPACE = uuid.UUID("f12f2c2b-4c1f-4f4e-9b14-67d59d4b7f21")
@@ -411,6 +411,33 @@ def main() -> int:
                                         f"Legacy variant ID {source_id} has conflicting {field} metadata."
                                     )
                                 setattr(variant_row, field, incoming)
+
+                    if gtin:
+                        evidence = session.scalar(select(ProductVariantGtin).where(
+                            ProductVariantGtin.product_variant_id == variant_row.id,
+                            ProductVariantGtin.normalized_gtin == gtin,
+                        ))
+                        if evidence is None:
+                            session.add(ProductVariantGtin(
+                                product_variant_id=variant_row.id,
+                                gtin=gtin,
+                                normalized_gtin=gtin,
+                                market=variant.get("market"),
+                                source="backend/product_catalog.json",
+                                verification_status="pending",
+                                is_primary=True,
+                                evidence={
+                                    "source_file": str(catalog_path),
+                                    "source_variant_id": source_id,
+                                    "source_fields": {
+                                        key: variant.get(key)
+                                        for key in ("gtin", "gtins", "ean", "barcode", "barcode_number")
+                                        if variant.get(key) not in (None, "", [])
+                                    },
+                                    "checksum_valid": True,
+                                    "verification_note": "Catalog import validates format and checksum only; it does not verify product ownership.",
+                                },
+                            ))
 
                     variant_map = session.get(LegacyVariantIdMap, source_id)
                     if variant_map is None:
