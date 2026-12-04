@@ -36,7 +36,9 @@ def _rate(numerator: int, denominator: int) -> float | None:
 
 def build_report(session: Session, *, since: datetime) -> dict:
     now = datetime.now(timezone.utc)
+    since = _utc(since) or now
     freshness_cutoff = now - timedelta(hours=24)
+    window_hours = max((now - since).total_seconds() / 3600, 1)
     stores = session.scalars(select(Store).order_by(Store.slug)).all()
     rows = []
     for store in stores:
@@ -60,8 +62,12 @@ def build_report(session: Session, *, since: datetime) -> dict:
         failed = run_totals["failed"]
         run_totals["run_success_rate"] = _rate(completed, len(runs))
         run_totals["run_failure_rate"] = _rate(failed, len(runs))
-        run_totals["products_discovered_per_hour"] = round(run_totals["products_discovered"] / max((now - since).total_seconds() / 3600, 1), 2)
-        run_totals["offer_events_per_hour"] = round((run_totals["offers_created"] + run_totals["offers_updated"]) / max((now - since).total_seconds() / 3600, 1), 2)
+        run_totals["products_discovered_per_hour"] = round(
+            run_totals["products_discovered"] / window_hours, 2
+        )
+        run_totals["offer_events_per_hour"] = round(
+            (run_totals["offers_created"] + run_totals["offers_updated"]) / window_hours, 2
+        )
 
         raw_rows = session.execute(
             select(IngestionRaw.status, IngestionRaw.rejection_reason, func.count())
@@ -90,7 +96,6 @@ def build_report(session: Session, *, since: datetime) -> dict:
         ) or 0
         last_sync = _utc(store.last_successful_sync_at)
         latest_started = _utc(latest.started_at) if latest else None
-        window_hours = max((now - since).total_seconds() / 3600, 1)
         raw_total = sum(raw_counts.values())
 
         rows.append({
@@ -131,9 +136,9 @@ def build_report(session: Session, *, since: datetime) -> dict:
             "active_offers_stale_24h": max(0, int(active_offers) - int(fresh_active_offers)),
         })
 
-    since_text = since.astimezone(timezone.utc).isoformat()
+    since_text = since.isoformat()
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": now.isoformat(),
         "window_start": since_text,
         "stores": rows,
         "totals": {
@@ -154,7 +159,7 @@ def build_report(session: Session, *, since: datetime) -> dict:
             ),
             "products_discovered_per_hour": round(
                 sum(row["products_discovered"] for row in rows) /
-                max((now - since).total_seconds() / 3600, 1), 2
+                window_hours, 2
             ),
             "offer_events_per_hour": round(
                 sum(row["offers_created"] + row["offers_updated"] for row in rows) /
