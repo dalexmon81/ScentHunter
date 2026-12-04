@@ -495,6 +495,7 @@ def main() -> int:
             "brands", "fragrances", "product_variants", "stores",
             "offers", "price_history", "match_audit", "ingestion_runs",
             "ingestion_raw", "legacy_product_id_map", "legacy_variant_id_map",
+            "product_variant_gtins",
         }
         actual_tables = set(inspector.get_table_names())
         if not expected_tables.issubset(actual_tables):
