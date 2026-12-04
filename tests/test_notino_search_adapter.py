@@ -414,3 +414,70 @@ def test_public_search_rejects_french_aftershave_titles():
         "Dior Sauvage Eau de Parfum",
         "regression-test",
     ) is None
+
+
+def test_explicit_query_concentration_must_match_destination_url():
+    query = "Dior Sauvage Eau de Parfum"
+    assert scraper._query_matches_name(
+        "DIOR Sauvage pour homme", query,
+        evidence="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/",
+    )
+    assert not scraper._query_matches_name(
+        "DIOR Sauvage pour homme", query,
+        evidence="https://www.notino.fr/dior/sauvage-eau-de-toilette/p-123456/",
+    )
+    assert not scraper._query_matches_name(
+        "DIOR Sauvage pour homme", query,
+        evidence="https://www.notino.fr/dior/sauvage/p-123456/",
+    )
+
+
+def test_public_offer_rejects_concentration_mismatch_in_url():
+    offer = {
+        "name": "DIOR Sauvage pour homme",
+        "brand": "Dior",
+        "price": "63.00 €",
+        "size_ml": 200,
+        "url": "https://www.notino.fr/dior/sauvage-eau-de-toilette-pour-homme/p-513974/",
+    }
+    assert scraper._normalise_public_offer(
+        offer, "Dior Sauvage Eau de Parfum"
+    ) is None
+
+
+def test_product_parser_rejects_concentration_mismatch_from_page_slug():
+    product = {
+        "@type": "Product",
+        "name": "Sauvage pour homme",
+        "brand": {"name": "Dior"},
+        "offers": {"price": "63.00", "priceCurrency": "EUR"},
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        "<h1>Sauvage pour homme</h1>"
+    )
+    assert scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-toilette-pour-homme/p-513974/",
+        html,
+        "Dior Sauvage Eau de Parfum",
+    ) is None
+
+
+def test_product_parser_accepts_matching_concentration_from_page_slug():
+    product = {
+        "@type": "Product",
+        "name": "Sauvage pour homme",
+        "brand": {"name": "Dior"},
+        "offers": {"price": "89.90", "priceCurrency": "EUR"},
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        "<h1>Sauvage pour homme</h1>"
+    )
+    row = scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-parfum-pour-homme/p-15676582/",
+        html,
+        "Dior Sauvage Eau de Parfum",
+    )
+    assert row is not None
+    assert row["url"].endswith("p-15676582/")
