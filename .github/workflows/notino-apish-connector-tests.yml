@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/notino-apish-catalog-first-integration
+      - feat/notino-apish-catalog-first-v2
   pull_request:
     paths:
       - "backend/app/connectors/notino_apish.py"
