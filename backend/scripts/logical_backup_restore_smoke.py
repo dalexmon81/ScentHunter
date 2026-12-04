@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import os
 import sys
-from urllib.parse import urlsplit
 
 import psycopg
 from psycopg import sql
 
 EXPECTED_DATABASE = os.environ.get("RESTORE_EXPECTED_DATABASE", "scenthunter_offerfirst")
+EXPECTED_BRANCH_ID = os.environ.get("RESTORE_EXPECTED_BRANCH_ID", "")
 
 
 def table_counts(conn: psycopg.Connection) -> dict[tuple[str, str], int]:
@@ -57,21 +57,17 @@ def extensions(conn: psycopg.Connection) -> list[tuple[str, str]]:
 
 
 def main() -> int:
-    # Normalize copy/pasted GitHub secrets that may include trailing newlines.
     source_url = os.environ["RESTORE_EXPORT_DATABASE_URL"].strip()
     target_url = os.environ["RESTORE_TARGET_DATABASE_URL"]
-    parsed = urlsplit(source_url)
-    if parsed.scheme not in ("postgres", "postgresql"):
-        raise RuntimeError("Source must be a PostgreSQL URL")
-    if (parsed.path or "").lstrip("/") != EXPECTED_DATABASE:
-        raise RuntimeError("Source URL does not point to the expected disposable database")
-    if parsed.hostname != "ep-icy-unit-ba0881v1.c-8.eu-central-1.aws.neon.tech":
-        raise RuntimeError("Source URL is not the approved phase0-restore-test-2026-12-02 Neon endpoint")
+    if not EXPECTED_BRANCH_ID:
+        raise RuntimeError("RESTORE_EXPECTED_BRANCH_ID is required; refusing an unpinned Neon connection")
 
     with psycopg.connect(source_url, options="-c default_transaction_read_only=on") as source:
         identity = source.execute(
             """
             SELECT current_database(), current_user,
+                   current_setting('transaction_read_only'),
+                   current_setting('neon.branch_id', true),
                    r.rolsuper, r.rolcreatedb, r.rolcreaterole,
                    r.rolreplication, r.rolbypassrls,
                    has_database_privilege(current_user, current_database(), 'CREATE'),
@@ -81,13 +77,15 @@ def main() -> int:
         ).fetchone()
         print("SOURCE_IDENTITY", identity)
         if identity[0] != EXPECTED_DATABASE:
-            raise RuntimeError("Connected source database does not match expected database")
-        if identity[1] == "neondb_owner" or any(identity[2:8]):
+            raise RuntimeError("Source URL does not point to the expected disposable database")
+        if identity[3] != EXPECTED_BRANCH_ID:
+            raise RuntimeError("Source URL does not point to the approved disposable Neon branch")
+        if identity[2] != "on":
+            raise RuntimeError("Source connection is not transaction_read_only=on")
+        if identity[1] == "neondb_owner" or any(identity[4:10]):
             raise RuntimeError("Source role is privileged; refusing logical backup")
-        if identity[8] is not True:
+        if identity[10] is not True:
             raise RuntimeError("Source role must be a member of pg_read_all_data on the disposable clone")
-        if source.execute("SHOW transaction_read_only").fetchone()[0] != "on":
-            raise RuntimeError("Source connection is not read-only")
         source_counts = table_counts(source)
         source_columns = columns(source)
         source_extensions = extensions(source)
