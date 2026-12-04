@@ -537,7 +537,8 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
         }
         for store_key, valid_url in cases.items():
             parser = Mock(return_value={
-                "url": "https://attacker.example/products/redirected",
+                "url": valid_url,
+                "product_url": "https://attacker.example/products/redirected",
                 "name": "Example",
             })
             connector = LegacyScraperConnector(
