@@ -115,8 +115,6 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
     def test_bplatz_registration_uses_dedicated_persistence_and_never_shared_fallback(self):
         from types import SimpleNamespace
 
-        from app.offers.bplatz_adapter import persist_bplatz_record
-
         with self.sessions() as session, session.begin():
             store = Store(
                 name="Bplatz", slug="bplatz", domain="bplatz.de",
