@@ -29,6 +29,7 @@ def compact_offer(row: dict[str, Any]) -> dict[str, Any]:
         "price": row.get("price"),
         "currency": row.get("currency"),
         "size_ml": row.get("size_ml"),
+        "concentration": row.get("concentration"),
         "availability": row.get("availability"),
         "url": row.get("url"),
         "source": row.get("offer_source"),
