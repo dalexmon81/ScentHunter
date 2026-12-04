@@ -13,7 +13,7 @@ from app.connectors.registry import (
 class ConnectorRegistryTests(unittest.TestCase):
     def test_required_retailers_have_explicit_connector_and_persistence_routes(self):
         expected = {
-            "notino-fr": ("notino", PersistenceStrategy.NOTINO_FEED),
+            "notino-fr": ("notino", PersistenceStrategy.SHARED),
             "deloox-be": ("deloox", PersistenceStrategy.SHARED),
             "sabina-es": ("sabina", PersistenceStrategy.SHARED),
             "easycosmetic-de": ("easycosmetic", PersistenceStrategy.SHARED),
@@ -44,10 +44,10 @@ class ConnectorRegistryTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             CONNECTOR_REGISTRY["other"] = CONNECTOR_REGISTRY["bplatz"]
 
-    def test_builds_the_existing_notino_connector_without_legacy_parser_fallback(self):
+    def test_builds_direct_notino_connector_without_affiliate_feed(self):
         connector = build_store_connector("notino-fr")
         self.assertEqual(connector.store_key, "notino")
-        self.assertEqual(type(connector).__name__, "NotinoAffiliateFeedConnector")
+        self.assertEqual(type(connector).__name__, "NotinoPublicStorefrontConnector")
 
     def test_builds_bplatz_through_its_existing_specific_parser_adapter(self):
         connector = build_store_connector("bplatz")
