@@ -89,9 +89,48 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
                 IngestionRaw.id == offer.ingestion_raw_id
             ))
             self.assertEqual(offer.price, Decimal("78.50"))
-            self.assertEqual(offer.captured_at.tzinfo, None)
+            self.assertEqual(offer.captured_at.isoformat(), "2026-12-04T12:00:00")
             self.assertEqual(raw.raw_payload["source"], "notino_public_storefront")
             self.assertNotIn("source_updated_at", raw.raw_payload)
+
+    def test_direct_notino_offer_can_be_promoted_without_feed_timestamp(self):
+        from app.offers.persistence import promote_offer
+
+        with self.sessions() as session, session.begin():
+            offer = session.get(Offer, self.offer_id)
+            raw = IngestionRaw(
+                store_id=offer.store_id,
+                external_product_id=offer.external_product_id,
+                raw_payload={
+                    "source": "notino_public_storefront",
+                    "captured_at": "2026-12-04T12:00:00+00:00",
+                    "currency_explicit": True,
+                },
+                status="matched",
+                product_variant_id=offer.product_variant_id,
+                match_method="canonical_gtin",
+                match_confidence=Decimal("0.99"),
+            )
+            session.add(raw)
+            session.flush()
+            promoted_id = promote_offer(
+                session, ingestion_raw_id=raw.id,
+                price=Decimal("78.50"), currency="EUR",
+                url="https://www.notino.fr/p/123",
+                availability="in_stock", source="notino_public_storefront",
+                confidence=Decimal("0.99"),
+            )
+            self.assertEqual(promoted_id, self.offer_id)
+        with self.sessions() as session:
+            offer = session.get(Offer, self.offer_id)
+            raw = session.scalar(select(IngestionRaw).where(
+                IngestionRaw.id == offer.ingestion_raw_id
+            ))
+            self.assertEqual(offer.price, Decimal("78.50"))
+            self.assertEqual(offer.captured_at.isoformat(), "2026-12-04T12:00:00")
+            self.assertIsNotNone(offer.store_product_id)
+            self.assertEqual(raw.status, "promoted")
+
 
     def test_refresh_rejects_currency_not_explicit_in_source(self):
         with self.sessions() as session, session.begin():
