@@ -37,9 +37,11 @@ class EasycosmeticCurrencyEvidenceTests(unittest.TestCase):
         def parse_product(url, html):
             return {"url": url, "price_num": 30.0 if "78097" in url else 50.0}
 
-        with patch.object(scraper, "_request_html", side_effect=request_html), \\
-             patch.object(scraper, "_extract_candidate_links", return_value=[{"url": PRODUCT_URL}]), \\
-             patch.object(scraper, "_parse_product_html", side_effect=parse_product) as parse:
+        with (
+            patch.object(scraper, "_request_html", side_effect=request_html),
+            patch.object(scraper, "_extract_candidate_links", return_value=[{"url": PRODUCT_URL}]),
+            patch.object(scraper, "_parse_product_html", side_effect=parse_product) as parse,
+        ):
             results = scraper.search("Acqua di Gio")
 
         parsed_urls = [call.args[0] for call in parse.call_args_list]
@@ -57,12 +59,14 @@ class EasycosmeticCurrencyEvidenceTests(unittest.TestCase):
         def request_html(url):
             return "<html><body>product without variant links</body></html>"
 
-        with patch.object(scraper, "_request_html", side_effect=request_html), \\
-             patch.object(scraper, "_extract_candidate_links", return_value=[{"url": PRODUCT_URL}]), \\
-             patch.object(
-                 scraper, "_parse_product_html",
-                 return_value={"url": PRODUCT_URL, "price_num": 89.99},
-             ) as parse:
+        with (
+            patch.object(scraper, "_request_html", side_effect=request_html),
+            patch.object(scraper, "_extract_candidate_links", return_value=[{"url": PRODUCT_URL}]),
+            patch.object(
+                scraper, "_parse_product_html",
+                return_value={"url": PRODUCT_URL, "price_num": 89.99},
+            ) as parse,
+        ):
             results = scraper.search("Acqua di Gio")
 
         parse.assert_called_once()
