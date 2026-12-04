@@ -219,6 +219,43 @@ class NotinoPublicStorefrontConnector(StoreConnector):
             ))
         return tuple(discovered)
 
+    async def discover_page(
+        self, *, cursor: str | None = None, limit: int = 100
+    ) -> DiscoveryPage:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        try:
+            offset = int(cursor or "0")
+        except (TypeError, ValueError):
+            raise ValueError("cursor must be a non-negative integer") from None
+        if offset < 0:
+            raise ValueError("cursor must be a non-negative integer")
+
+        snapshot = await asyncio.to_thread(self._load_snapshot_sync)
+        page = snapshot[offset:offset + limit]
+        items: list[DiscoveredProduct] = []
+        for candidate in page:
+            url = str(candidate["url"])
+            self._candidates[url] = candidate
+            items.append(DiscoveredProduct(
+                external_product_id=url,
+                product_url=url,
+                raw_payload={
+                    "url": url,
+                    "name": candidate.get("name"),
+                    "brand": candidate.get("brand"),
+                    "query": candidate.get("query"),
+                    "source": "notino_public_storefront",
+                },
+            ))
+        next_offset = offset + len(items)
+        has_more = next_offset < len(snapshot)
+        return DiscoveryPage(
+            items=tuple(items),
+            next_cursor=str(next_offset) if has_more else None,
+            has_more=has_more,
+        )
+
     async def fetch_product(self, external_product_id: str) -> Mapping[str, Any] | None:
         url = str(external_product_id or "").strip()
         if not url:
