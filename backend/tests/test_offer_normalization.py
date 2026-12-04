@@ -102,5 +102,21 @@ class OfferNormalizationBoundaryTests(unittest.TestCase):
         self.assertEqual(rejected[0]["index"], 1)
 
 
+    def test_barcode_aliases_are_normalized_as_gtin_not_retailer_ids(self):
+        for field in ("barcode", "barcode_number"):
+            with self.subTest(field=field):
+                result = normalize_offer(
+                    {
+                        "title": "Dior Sauvage Eau de Parfum 100 ml",
+                        field: "3 348901 368247",
+                    },
+                    retailer="fixture",
+                )
+                self.assertIsNone(result.retailer_product_id)
+                self.assertEqual(result.gtin_normalized, "3348901368247")
+                self.assertEqual(result.gtin_validation_reason, "valid_gs1_gtin")
+
+
+
 if __name__ == "__main__":
     unittest.main()
