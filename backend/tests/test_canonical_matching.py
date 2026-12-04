@@ -87,6 +87,8 @@ class CanonicalMatchingTests(unittest.TestCase):
         )
         self.assertEqual(result.match.product_variant_id, self.variant.id)
         self.assertEqual(result.match.method, "deterministic_variant")
+        # Historical v1-shaped keys remain readable and are not rewritten.
+        self.assertEqual(self.variant.canonical_key, "dior|sauvage|edp|100|regular")
 
     def test_shopify_brand_attribution_title_matches_exact_variant(self):
         result = resolve_canonical_variant(
@@ -267,6 +269,7 @@ class CanonicalMatchingTests(unittest.TestCase):
         )
         raw = self.session.get(IngestionRaw, raw_id)
         self.assertEqual(raw.external_product_id, "STABLE-1")
+        self.assertEqual(raw.raw_payload["title"], "Dior Sauvage Eau de Parfum 100 ml")
         self.assertIsNotNone(raw.store_product_id)
         store_product = self.session.get(StoreProduct, raw.store_product_id)
         self.assertEqual(store_product.canonical_url, "https://notino.fr/p/stable-1")
