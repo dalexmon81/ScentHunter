@@ -1,8 +1,8 @@
-"""Authenticated CJ/VIV XML feed integration for Notino.fr.
+"""Legacy-only Notino CJ/VIV feed parser and transport.
 
-The feed's actual credential URL and access details are provided by the affiliate
-network. This module accepts the documented Google Shopping XML export shape
-without assuming a fixed namespace prefix or a specific feed URL.
+This module is retained for historical compatibility and isolated tests.
+The active Catalog-First Notino worker uses the direct public-storefront
+connector and must never import or depend on this module.
 """
 from __future__ import annotations
 
