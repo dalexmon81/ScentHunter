@@ -668,3 +668,30 @@ def test_incomplete_page_title_can_use_url_concentration_but_not_missing_size():
     # Identity can be verified, but a page-wide price without a bottle size
     # must not become a variant-level offer.
     assert row is None
+
+
+def test_capacity_parser_converts_units_and_rejects_multiple_sizes():
+    assert scraper._extract_unique_size("Flacon 5 cl") == 50
+    assert scraper._extract_unique_size("Flacon 50 ml") == 50
+    assert scraper._extract_unique_size("Choisir 50 ml ou 100 ml") is None
+    assert scraper._extract_unique_size("Choisir 1.7 fl oz ou 3.4 fl oz") is None
+
+
+def test_public_offer_does_not_merge_distinct_capacity_variants():
+    base = {
+        "name": "Dior Sauvage Eau de Parfum",
+        "brand": "Dior",
+        "price_num": 89.90,
+        "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/",
+    }
+    fifty = scraper._normalise_public_offer(
+        {**base, "size_ml": 50}, "Dior Sauvage Eau de Parfum 50 ml"
+    )
+    hundred = scraper._normalise_public_offer(
+        {**base, "size_ml": 100}, "Dior Sauvage Eau de Parfum 100 ml"
+    )
+    assert fifty is not None and fifty["size_ml"] == 50
+    assert hundred is not None and hundred["size_ml"] == 100
+    assert scraper._normalise_public_offer(
+        {**base, "size_ml": 50}, "Dior Sauvage Eau de Parfum 100 ml"
+    ) is None
