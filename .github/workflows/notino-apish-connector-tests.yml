@@ -33,7 +33,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -r backend/requirements.txt pytest
       - run: python -m compileall -q backend/app/connectors backend/app/offers backend/app/pricing backend/app/workers/notino_runtime.py
-      - run: python -m pytest -q backend/tests/test_notino_apish_connector.py
+      - run: python -m pytest -q backend/tests/test_notino_apish_connector.py backend/tests/test_notino_worker_runtime.py backend/tests/test_offer_refresh_persistence.py
 
       - name: Bounded API.SH live credential and Notino FR probe
         if: github.event_name == 'push'
