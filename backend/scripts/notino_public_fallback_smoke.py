@@ -104,19 +104,28 @@ def main() -> int:
     except Exception as exc:
         direct_connector_report["known_product_fetch_error"] = f"{type(exc).__name__}: {exc}"
 
+    direct_discovery_ok = bool(
+        direct_connector_report.get("discovery", {}).get("candidate_count", 0)
+    )
+    direct_fetch_ok = bool(
+        direct_connector_report.get("known_product_fetch", {}).get("verified")
+    )
+    direct_acceptance_passed = direct_discovery_ok and direct_fetch_ok
+
     result = {
         "mode": "read_only_public_storefront",
         "database_touched": False,
         "cj_feed_used": False,
         "active_direct_connector": direct_connector_report,
+        "direct_acceptance_passed": direct_acceptance_passed,
         "queries": len(QUERIES),
         "queries_with_verified_offers": verified_count,
         "reports": reports,
     }
     print("NOTINO_PUBLIC_FALLBACK_SMOKE=" + json.dumps(result, ensure_ascii=False), flush=True)
-    # A single verified product is enough to prove the path works end-to-end;
-    # coverage across all five queries is reported separately.
-    return 0 if verified_count else 1
+    # Reader-backed observations are diagnostic only. The active direct-only
+    # connector must independently discover and fetch a product to pass.
+    return 0 if direct_acceptance_passed else 1
 
 
 if __name__ == "__main__":
