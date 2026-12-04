@@ -87,5 +87,28 @@ class BplatzCanonicalFirstTests(unittest.TestCase):
         matcher.match.assert_not_called()
 
 
+    def test_bplatz_does_not_promote_when_currency_is_only_a_default(self):
+        matcher = Mock()
+        result = persist_bplatz_record(
+            self.session,
+            store_id=self.store.id,
+            raw_record={
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "brand": "Dior",
+                "sku": "BPL-NO-CURRENCY",
+                "size_ml": 100,
+                "price": "89.90",
+                "availability": "in_stock",
+                "product_url": "https://shop.example/bpl-no-currency",
+            },
+            matcher=matcher,
+        )
+        self.assertEqual(result.status, "matched")
+        self.assertEqual(result.reason, "currency_not_explicit_in_source")
+        self.assertIsNone(result.offer_id)
+        matcher.match.assert_not_called()
+
+
+
 if __name__ == "__main__":
     unittest.main()
