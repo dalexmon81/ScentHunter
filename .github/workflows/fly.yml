@@ -315,7 +315,9 @@ jobs:
           factory = make_session_factory()
           _schedule_daily_discovery(factory)
           session = factory()
-          for slug in retailers:
+          # Notino has its own direct-storefront worker and five safe built-in
+          # seed queries; the other retailers require operator-configured seeds.
+          for slug in (*retailers, "notino-fr"):
               store_id = session.execute(
                   text("SELECT id::text FROM stores WHERE slug=:slug AND status='active'"),
                   {"slug": slug},
