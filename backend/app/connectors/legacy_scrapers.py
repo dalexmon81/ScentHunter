@@ -403,6 +403,10 @@ class LegacyScraperConnector(StoreConnector):
                 parsed_url = urlparse(external_id)
                 if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
                     raise ValueError("Sabina variant URL must be an absolute HTTP(S) URL")
+                if self.store_key == "sabina":
+                    host = (parsed_url.hostname or "").lower().rstrip(".")
+                    if parsed_url.scheme != "https" or host not in {"sabina.com", "www.sabina.com"}:
+                        raise ValueError("Sabina variant URL must remain on the HTTPS Sabina retailer host")
                 seen_ids.add(external_id)
 
                 currency = str(variant.get("currency") or record.get("currency") or "EUR").strip().upper()
@@ -421,9 +425,11 @@ class LegacyScraperConnector(StoreConnector):
                     else None
                 )
                 child["size_ml"] = variant.get("size_ml")
-                child["sku"] = variant.get("sku") or record.get("sku")
-                child["gtin"] = variant.get("gtin") or record.get("gtin")
-                child["mpn"] = variant.get("mpn") or record.get("mpn")
+                # Parent-page identifiers may describe only the default size.
+                # Never copy them to sibling size offers without variant evidence.
+                for field in ("sku", "gtin", "mpn"):
+                    value = variant.get(field)
+                    child[field] = value if value not in (None, "") else None
 
                 child_offer = dict(parent_offer)
                 child_offer.update({
@@ -448,6 +454,8 @@ class LegacyScraperConnector(StoreConnector):
                             "value": value,
                             "source": "sabina_explicit_variant",
                         }
+                    else:
+                        child_identity.pop(field, None)
                 child["identity"] = child_identity
                 offers.append(child)
             return tuple(offers)
