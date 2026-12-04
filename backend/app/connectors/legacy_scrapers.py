@@ -370,7 +370,15 @@ class LegacyScraperConnector(StoreConnector):
                 raise unavailable from exc
             raise
         if isinstance(record, Mapping):
-            returned_url = self._product_url(record) or url
+            raw_returned_url = record.get("url") or record.get("product_url")
+            if raw_returned_url:
+                returned_url = self._product_url({"url": raw_returned_url})
+                if not returned_url:
+                    raise ValueError(
+                        f"{self.store_key} product parser returned an invalid or off-domain URL"
+                    )
+            else:
+                returned_url = url
             returned = urlparse(returned_url)
             returned_host = (returned.hostname or "").lower().rstrip(".")
             if self.store_key == "bplatz":
