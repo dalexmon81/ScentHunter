@@ -1803,6 +1803,12 @@ def extract_product_page(session, url, query=None, html=None):
                     flush=True,
                 )
 
+    # Validate the effective URL after both the HTTP and browser paths.
+    # A valid starting URL must never authorize parsing content reached through
+    # an off-domain or insecure redirect.
+    if not _is_deloox_url(final_url):
+        return None
+
     if not html:
         return None
     max_html_bytes = 4 * 1024 * 1024
@@ -1866,10 +1872,17 @@ def extract_product_page(session, url, query=None, html=None):
 
 def _is_deloox_url(url):
     try:
-        host = (urlparse(clean(url)).hostname or "").lower()
-    except Exception:
+        parsed = urlparse(clean(url))
+        host = (parsed.hostname or "").lower().rstrip(".")
+        return (
+            parsed.scheme == "https"
+            and host in DELOOX_HOSTS
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
+        )
+    except (TypeError, ValueError):
         return False
-    return host in DELOOX_HOSTS
 
 
 def search(query, *, deadline=None):
