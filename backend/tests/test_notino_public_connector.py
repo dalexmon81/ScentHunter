@@ -37,7 +37,7 @@ def test_discover_page_returns_continuation_only_when_more_products_exist(monkey
     ]
     monkeypatch.setattr(
         connector, "_discover_query",
-        lambda query: (rows, {"strategy": "direct-html+jsonld-only", "direct": [], "reader": [], "sitemap_used": False}),
+        lambda query: (rows, {"strategy": "direct-html+jsonld-only", "direct": [{"status": 200}], "reader": [], "sitemap_used": False}),
     )
 
     page = asyncio.run(connector.discover_page(limit=2))
