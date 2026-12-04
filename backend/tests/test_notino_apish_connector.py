@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import unittest
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.connectors.base import ConnectorUnavailable
 from app.connectors.notino_apish import NotinoApiShConnector
+from app.connectors.notino_provider_freshness import apish_observed_at
 
 
 class FakeResponse:
@@ -130,6 +132,7 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["gtin"], "3348901368247")
         self.assertEqual(row["source"], "api_sh_notino")
         self.assertEqual(row["provider_fetched_at"], "2026-12-02T10:00:00Z")
+        self.assertEqual(session.calls[0][1]["fresh"], 1)
         self.assertIsNone(row["source_updated_at"])
         parsed = connector.parse_raw(row)
         self.assertIsNone(parsed["source_updated_at"])
@@ -141,6 +144,28 @@ class NotinoApiShConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("images", row["raw_payload"]["variants"][0])
         self.assertNotIn("description", row["raw_payload"])
         self.assertNotIn("reviews", row["raw_payload"]["variants"][0])
+
+    def test_provider_freshness_requires_live_uncached_recent_timestamp(self):
+        now = datetime.now(timezone.utc)
+        fresh = {
+            "source": "api_sh_notino",
+            "provider_cached": False,
+            "provider_fetched_at": now.isoformat(),
+        }
+        self.assertEqual(apish_observed_at(fresh), now)
+        self.assertIsNone(apish_observed_at({**fresh, "provider_cached": True}))
+        self.assertIsNone(apish_observed_at({
+            **fresh, "provider_fetched_at": (now - timedelta(minutes=16)).isoformat()
+        }))
+        self.assertIsNone(apish_observed_at({
+            **fresh, "provider_fetched_at": "2026-12-04T12:00:00"
+        }))
+        self.assertIsNone(apish_observed_at({
+            **fresh, "provider_fetched_at": (now + timedelta(minutes=3)).isoformat()
+        }))
+        self.assertIsNone(apish_observed_at({
+            **fresh, "source": "notino_public_storefront"
+        }))
 
     def test_rejects_lookalike_notino_hosts(self):
         from app.connectors.notino_apish import _safe_product_url
