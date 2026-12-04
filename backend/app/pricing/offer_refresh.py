@@ -49,13 +49,13 @@ def refresh_offer_observation(
     source_updated_at = observation.get("source_updated_at")
     direct_notino = store.slug == "notino-fr" and source == "notino_public_storefront"
     from app.connectors.notino_provider_freshness import apish_observed_at
-    apish_notino = store.slug == "notino-fr" and source == "api_sh_notino" and apish_observed_at(observation) is not None
+    apish_notino = store.slug == "notino-fr" and source == "api_sh_notino" and apish_observed_at({**observation, "source": source}) is not None
     if store.slug == "notino-fr" and not direct_notino and not apish_notino and not source_updated_at:
         raise ValueError("Notino refresh missing verified source timestamp")
     captured_at = datetime.now(timezone.utc)
     observed_at = observation.get("captured_at")
     if apish_notino:
-        captured_at = apish_observed_at(observation)
+        captured_at = apish_observed_at({**observation, "source": source})
     elif direct_notino:
         if not observed_at:
             raise ValueError("Notino direct refresh missing captured_at")
