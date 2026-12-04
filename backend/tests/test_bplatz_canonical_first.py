@@ -54,8 +54,9 @@ class BplatzCanonicalFirstTests(unittest.TestCase):
                 "size_ml": 100,
                 "price": "89.90",
                 "currency": "EUR",
+                "currency_explicit": True,
                 "availability": "in_stock",
-                "product_url": "https://shop.example/bpl-0001",
+                "product_url": "https://www.bplatz.de/products/bpl-0001",
             },
             matcher=matcher,
         )
