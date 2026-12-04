@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import threading
+import time
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlparse
@@ -57,6 +59,10 @@ class NotinoPublicStorefrontConnector(StoreConnector):
         super().__init__()
         self._candidates: dict[str, dict[str, Any]] = {}
         self._discovery_diagnostics: list[dict[str, Any]] = []
+        self._snapshot: tuple[dict[str, Any], ...] = ()
+        self._snapshot_at = 0.0
+        self._snapshot_ttl_seconds = 900
+        self._snapshot_lock = threading.Lock()
 
     @staticmethod
     def _brand_from_url_title(url: str, name: str) -> str:
@@ -125,10 +131,67 @@ class NotinoPublicStorefrontConnector(StoreConnector):
             session.close()
             scraper.TIMEOUT, scraper.RETRY_COUNT = previous_limits
 
+    def _load_snapshot_sync(self) -> tuple[dict[str, Any], ...]:
+        """Build one bounded search snapshot and reuse it across pagination pages."""
+        with self._snapshot_lock:
+            now = time.monotonic()
+            if self._snapshot and now - self._snapshot_at < self._snapshot_ttl_seconds:
+                return self._snapshot
+
+            candidates: dict[str, dict[str, Any]] = {}
+            diagnostics_rows: list[dict[str, Any]] = []
+            successful_queries = 0
+            for query in self._queries():
+                rows, diagnostics = self._discover_query(query)
+                direct = diagnostics.get("direct", [])
+                query_verified = any(
+                    isinstance(item, Mapping) and item.get("status") == 200
+                    for item in direct
+                )
+                if query_verified:
+                    successful_queries += 1
+                diagnostics_rows.append({
+                    "query": query,
+                    "candidate_count": len(rows),
+                    "strategy": diagnostics.get("strategy"),
+                    "direct": direct,
+                    "reader": diagnostics.get("reader", []),
+                    "sitemap_used": diagnostics.get("sitemap_used", False),
+                    "sitemap_error": diagnostics.get("sitemap_error"),
+                    "known_product_seed": diagnostics.get("known_product_seed"),
+                })
+                for candidate in rows:
+                    url = scraper._allowed_url(
+                        str(candidate.get("url") or ""), scraper.BASE_URL
+                    )
+                    if not url:
+                        continue
+                    row = dict(candidate)
+                    name = str(row.get("name") or "").strip()
+                    if scraper._has_non_perfume_marker(name):
+                        continue
+                    if not row.get("brand"):
+                        brand = self._brand_from_url_title(url, name)
+                        if brand:
+                            row["brand"] = brand
+                    row["query"] = query
+                    candidates.setdefault(url, row)
+
+            if successful_queries == 0:
+                self._discovery_diagnostics = diagnostics_rows
+                raise ConnectorUnavailable(
+                    "notino_public_discovery_unavailable: no search query returned HTTP 200"
+                )
+
+            self._discovery_diagnostics = diagnostics_rows
+            self._snapshot = tuple(candidates.values())
+            self._snapshot_at = time.monotonic()
+            return self._snapshot
+
     async def discover_products(
         self, *, cursor: str | None = None, limit: int = 100
     ) -> Sequence[DiscoveredProduct]:
-        if isinstance(limit, bool) or limit < 1 or limit > 1000:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 1000:
             raise ValueError("limit must be between 1 and 1000")
         try:
             offset = int(cursor or "0")
@@ -137,36 +200,7 @@ class NotinoPublicStorefrontConnector(StoreConnector):
         if offset < 0:
             raise ValueError("cursor must be a non-negative integer")
 
-        candidates: dict[str, dict[str, Any]] = {}
-        self._discovery_diagnostics = []
-        for query in self._queries():
-            rows, diagnostics = await asyncio.to_thread(self._discover_query, query)
-            self._discovery_diagnostics.append({
-                "query": query,
-                "candidate_count": len(rows),
-                "strategy": diagnostics.get("strategy"),
-                "direct": diagnostics.get("direct", []),
-                "reader": diagnostics.get("reader", []),
-                "sitemap_used": diagnostics.get("sitemap_used", False),
-                "sitemap_error": diagnostics.get("sitemap_error"),
-                "known_product_seed": diagnostics.get("known_product_seed"),
-            })
-            for candidate in rows:
-                url = scraper._allowed_url(str(candidate.get("url") or ""), scraper.BASE_URL)
-                if not url:
-                    continue
-                row = dict(candidate)
-                name = str(row.get("name") or "").strip()
-                if scraper._has_non_perfume_marker(name):
-                    continue
-                if not row.get("brand"):
-                    brand = self._brand_from_url_title(url, name)
-                    if brand:
-                        row["brand"] = brand
-                row["query"] = query
-                candidates.setdefault(url, row)
-
-        ordered = list(candidates.values())
+        ordered = await asyncio.to_thread(self._load_snapshot_sync)
         page = ordered[offset:offset + limit]
         discovered: list[DiscoveredProduct] = []
         for candidate in page:
@@ -175,100 +209,15 @@ class NotinoPublicStorefrontConnector(StoreConnector):
             discovered.append(DiscoveredProduct(
                 external_product_id=url,
                 product_url=url,
-                raw_payload={"query": candidate.get("query"), "name": candidate.get("name")},
+                raw_payload={
+                    "url": url,
+                    "name": candidate.get("name"),
+                    "brand": candidate.get("brand"),
+                    "query": candidate.get("query"),
+                    "source": "notino_public_storefront",
+                },
             ))
         return tuple(discovered)
-
-    async def discover_page(
-        self, *, cursor: str | None = None, limit: int = 100
-    ) -> DiscoveryPage:
-        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
-            raise ValueError("limit must be between 1 and 1000")
-        if cursor is not None and not str(cursor).isdigit():
-            raise ValueError("cursor must be a non-negative integer")
-        offset = int(cursor or 0)
-        probe_limit = min(limit + 1, 1000)
-        items = tuple(await self.discover_products(cursor=str(offset), limit=probe_limit))
-        has_more = len(items) > limit
-        page_items = items[:limit]
-        next_cursor = str(offset + len(page_items)) if has_more else None
-        return DiscoveryPage(items=page_items, next_cursor=next_cursor, has_more=has_more)
-
-
-    def _fetch_sync(self, url: str, candidate: Mapping[str, Any]) -> Mapping[str, Any] | None:
-        safe_url = scraper._allowed_url(url, scraper.BASE_URL)
-        if not safe_url or safe_url.rstrip("/") != url.rstrip("/"):
-            raise ValueError("Notino external_product_id must be a safe HTTPS Notino.fr product URL")
-        parsed = urlparse(safe_url)
-        if (
-            parsed.scheme != "https"
-            or parsed.hostname not in {"www.notino.fr", "notino.fr"}
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.port not in (None, 443)
-        ):
-            raise ValueError("Notino external_product_id must be an HTTPS Notino.fr product URL")
-        query = str(candidate.get("query") or candidate.get("name") or scraper._slug_name(url)).strip()
-        if not query:
-            query = scraper._slug_name(url)
-        previous_limits = (scraper.TIMEOUT, scraper.RETRY_COUNT)
-        scraper.TIMEOUT, scraper.RETRY_COUNT = 4, 0
-        session = scraper._new_session()
-        try:
-            # Fetch the exact product page directly. A blocked request stays
-            # blocked; no Jina, proxy, feed or alternate reader is attempted.
-            response = scraper._request(session, safe_url, reader=False)
-            final_url = scraper._allowed_url(str(response.url or safe_url), scraper.BASE_URL)
-            if not final_url or final_url.rstrip("/") != safe_url.rstrip("/"):
-                return None
-            result = scraper._parse_product(final_url, response.text or "", query)
-        except Exception as exc:
-            raise ConnectorUnavailable(
-                f"Notino direct product fetch failed: {type(exc).__name__}: {exc}"
-            ) from exc
-        finally:
-            session.close()
-            scraper.TIMEOUT, scraper.RETRY_COUNT = previous_limits
-
-        if not isinstance(result, Mapping):
-            return None
-        result = dict(result)
-        if not result.get("brand"):
-            brand = str(candidate.get("brand") or "").strip()
-            if not brand:
-                brand = self._brand_from_url_title(
-                    safe_url, str(result.get("name") or candidate.get("name") or "")
-                )
-            if brand:
-                result["brand"] = brand
-        result_url = scraper._allowed_url(str(result.get("url") or ""), scraper.BASE_URL)
-        if not result_url or result_url.rstrip("/") != safe_url.rstrip("/"):
-            return None
-
-        captured_at = datetime.now(timezone.utc).isoformat()
-        price = scraper._price(result.get("price_num") or result.get("price"))
-        if price is None:
-            return None
-        availability = str(result.get("availability") or "").strip().lower()
-        if availability in {"in stock", "instock", "available"}:
-            availability = "in_stock"
-        elif availability in {"out of stock", "outofstock", "unavailable"}:
-            availability = "out_of_stock"
-        else:
-            availability = "unknown"
-
-        return {
-            **result,
-            "external_product_id": safe_url,
-            "product_url": safe_url,
-            "url": safe_url,
-            "price": f"{price:.2f}",
-            "currency": "EUR",
-            "currency_explicit": result.get("currency_explicit") is True,
-            "availability": availability,
-            "captured_at": captured_at,
-            "source": "notino_public_storefront",
-        }
 
     async def fetch_product(self, external_product_id: str) -> Mapping[str, Any] | None:
         url = str(external_product_id or "").strip()
