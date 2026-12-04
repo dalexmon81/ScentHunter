@@ -462,6 +462,33 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "distinct retailer variant URLs"):
             await connector.fetch_offers(product_url)
 
+    async def test_bplatz_fetch_rejects_non_retailer_hosts_and_http(self):
+        parser = __import__("unittest").mock.Mock()
+        connector = LegacyScraperConnector(
+            "bplatz",
+            SimpleNamespace(extract_product_page=parser),
+        )
+        for url in (
+            "https://example.com/products/liquid-brun",
+            "http://bplatz.de/products/liquid-brun",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaisesRegex(ValueError, "canonical HTTPS retailer host"):
+                    await connector.fetch_product(url)
+        parser.assert_not_called()
+
+    async def test_bplatz_fetch_accepts_retailer_subdomain(self):
+        url = "https://en.bplatz.de/products/liquid-brun"
+        expected = {"name": "Liquid Brun", "url": url}
+        parser = __import__("unittest").mock.Mock(return_value=expected)
+        connector = LegacyScraperConnector(
+            "bplatz",
+            SimpleNamespace(extract_product_page=parser),
+        )
+        record = await connector.fetch_product(url)
+        self.assertEqual(record["url"], url)
+        parser.assert_called_once()
+
     async def test_parfumcity_fetch_rejects_non_retailer_hosts(self):
         connector = LegacyScraperConnector(
             "parfumcity",
