@@ -39,6 +39,59 @@ class OfferNormalizationBoundaryTests(unittest.TestCase):
         self.assertEqual(result.currency, "EUR")
         self.assertEqual(raw, original)
 
+    def test_gtin_is_not_used_as_retailer_product_id(self):
+        result = normalize_offer(
+            {
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "gtin": "3348901368247",
+            },
+            retailer="fixture",
+        )
+        self.assertIsNone(result.retailer_product_id)
+        self.assertEqual(result.gtin_raw, "3348901368247")
+        self.assertEqual(result.gtin_normalized, "3348901368247")
+        self.assertEqual(result.gtin_validation_reason, "valid_gs1_gtin")
+
+    def test_retailer_sku_and_gtin_are_separate_and_preserve_source(self):
+        result = normalize_offer(
+            {
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "sku": "  AbC-0007 ",
+                "ean": "3 348901 368247",
+            },
+            retailer="fixture",
+        )
+        self.assertEqual(result.retailer_product_id, "AbC-0007")
+        self.assertEqual(result.gtin_raw, "3 348901 368247")
+        self.assertEqual(result.gtin_normalized, "3348901368247")
+
+    def test_conflicting_gtin_and_ean_values_are_not_collapsed(self):
+        result = normalize_offer(
+            {
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "sku": "SKU-1",
+                "gtin": "3348901368247",
+                "ean": "3348901368254",
+            },
+            retailer="fixture",
+        )
+        self.assertEqual(result.retailer_product_id, "SKU-1")
+        self.assertIsNone(result.gtin_normalized)
+        self.assertEqual(result.gtin_validation_reason, "conflicting_gtin_values")
+
+    def test_invalid_gtin_is_retained_as_unverified_evidence_not_id(self):
+        result = normalize_offer(
+            {
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "gtin": "3348901368248",
+            },
+            retailer="fixture",
+        )
+        self.assertIsNone(result.retailer_product_id)
+        self.assertEqual(result.gtin_raw, "3348901368248")
+        self.assertIsNone(result.gtin_normalized)
+        self.assertEqual(result.gtin_validation_reason, "invalid_gtin_check_digit")
+
     def test_batch_normalization_reports_invalid_rows(self):
         offers, rejected = normalize_offers(
             [{"title": "Sauvage"}, {"price": "12.00"}],
