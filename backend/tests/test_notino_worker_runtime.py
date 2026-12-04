@@ -210,6 +210,71 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(len(run.errors), 1)
             self.assertIn("pending_reason;matched_reason;rejected_reason", run.errors[0])
 
+    def test_refresh_worker_uses_direct_capture_time_and_keeps_product_identity(self):
+        from datetime import datetime, timezone
+        from app.connectors.notino_public import NotinoPublicStorefrontConnector
+
+        external_id = "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123/"
+        with self.sessions() as session, session.begin():
+            offer = Offer(
+                store_id=self.store_id,
+                external_product_id=external_id,
+                url=external_id,
+                price="69.90",
+                currency="EUR",
+                availability="in_stock",
+                source="notino_public_storefront",
+                status="active",
+            )
+            session.add(offer)
+            session.flush()
+            offer_id = offer.id
+
+        captured_at = datetime.now(timezone.utc).isoformat()
+        observation = {
+            "external_product_id": external_id,
+            "product_url": external_id,
+            "url": external_id,
+            "price": "78.50",
+            "currency": "EUR",
+            "currency_explicit": True,
+            "availability": "in_stock",
+            "name": "Dior Sauvage Eau de Parfum 100 ml",
+            "brand": "Dior",
+            "size_ml": 100,
+            "concentration": "Eau de Parfum",
+            "gtin": "3348901368247",
+            "sku": "SAUVAGE100",
+            "captured_at": captured_at,
+            "source": "notino_public_storefront",
+        }
+
+        connector = NotinoPublicStorefrontConnector()
+
+        async def fetch_price_and_stock(_external_id):
+            return dict(observation)
+
+        with patch.object(connector, "fetch_price_and_stock", new=fetch_price_and_stock), patch.object(
+            notino_runtime, "_connector", return_value=connector
+        ), patch.object(
+            notino_runtime, "refresh_offer_observation", return_value=offer_id
+        ) as refresh:
+            result = notino_runtime.handle_notino_refresh({
+                "store_id": str(self.store_id),
+                "external_product_id": external_id,
+            })
+
+        self.assertEqual(result["status"], "refreshed")
+        refresh_kwargs = refresh.call_args.kwargs
+        self.assertEqual(refresh_kwargs["source"], "notino_public_storefront")
+        self.assertTrue(refresh_kwargs["currency_explicit"])
+        self.assertEqual(refresh_kwargs["observation"]["captured_at"], captured_at)
+        self.assertEqual(refresh_kwargs["observation"]["product_url"], external_id)
+        with self.sessions() as session:
+            run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
+            self.assertEqual(run.status, "completed")
+            self.assertEqual(run.offers_updated, 1)
+
     def test_unknown_store_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "active notino-fr"):
             notino_runtime.handle_notino_discovery({
