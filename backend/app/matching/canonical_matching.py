@@ -347,13 +347,17 @@ def resolve_canonical_variant(
 
     # Fragrance slugs are not guaranteed to use the same tokenizer. Filter
     # normalized names in Python after narrowing by the exact normalized brand.
-    brand_ids = _brand_ids_for_alias(session, str(brand_value))
+    brand_ids = _brand_ids_for_alias(
+        session, str(brand_value),
+        market=record.get("market") or record.get("country"),
+    )
     if len(brand_ids) > 1:
         return CanonicalMatchResult(None, "ambiguous_brand_alias")
     if not brand_ids:
         return CanonicalMatchResult(None, "no_canonical_variant_match")
     fragrance_ids = _fragrance_ids_for_alias(
         session, brand_ids=brand_ids, fragrance_value=str(fragrance_value),
+        market=record.get("market") or record.get("country"),
     )
     if not fragrance_ids:
         return CanonicalMatchResult(None, "no_canonical_variant_match")
