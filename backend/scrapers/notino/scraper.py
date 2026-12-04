@@ -1718,12 +1718,20 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     price = _price(raw_price)
     if price is None:
         return None
+    offers = selected.get("offers") if isinstance(selected, dict) else None
+    if isinstance(offers, list):
+        offers = next((item for item in offers if isinstance(item, dict)), {})
+    structured_currency = (
+        str(offers.get("priceCurrency") or "").strip()
+        if isinstance(offers, dict) else ""
+    )
     raw_currency = next((
         meta_values[key] for key in (
             "product:price:currency", "og:price:currency", "pricecurrency",
         ) if meta_values.get(key)
-    ), "EUR")
-    if str(raw_currency).upper() != "EUR":
+    ), structured_currency)
+    currency_explicit = bool(str(raw_currency or "").strip())
+    if not currency_explicit or str(raw_currency).upper() != "EUR":
         return None
 
     controls_text = " ".join(
@@ -1734,9 +1742,6 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     if not _price_is_plausible(price, size_ml):
         return None
 
-    offers = selected.get("offers") if isinstance(selected, dict) else None
-    if isinstance(offers, list):
-        offers = next((item for item in offers if isinstance(item, dict)), {})
     schema_stock = str(offers.get("availability") or "").lower() if isinstance(offers, dict) else ""
     if "instock" in schema_stock or "limitedavailability" in schema_stock or "onlineonly" in schema_stock:
         stock = False
@@ -1766,6 +1771,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         "price": f"{price:.2f} €",
         "price_num": price,
         "currency": "EUR",
+        "currency_explicit": currency_explicit,
         "availability": availability,
         "available": True if stock is False else False if stock is True else None,
         "image": image,
