@@ -14,6 +14,12 @@ any technical restrictions. The direct connector does not use login, proxies,
 or anti-bot workarounds and fails closed on blocked requests. Written
 commercial/technical approval and live end-to-end acceptance remain open.
 
+**Coverage limitation:** the direct connector currently starts from five bounded
+seed queries and indexes the product results exposed by those search pages.
+This proves the direct acquisition path, not exhaustive Notino.fr catalog
+coverage. Broader curated seeds and confirmed search-page pagination/coverage
+are still required before declaring Notino production-complete.
+
 ---
 
 # Phase 1 — repository audit addendum (2026-12-03)
