@@ -69,16 +69,18 @@ jobs:
           cache-dependency-path: backend/requirements.txt
       - name: Install backend requirements
         run: python -m pip install -r backend/requirements.txt
-      - name: Test Notino feed connector snapshot and indexed lookup
+      - name: Test legacy Notino feed adapter in isolation (not used by production worker)
         working-directory: backend
         env:
           PYTHONPATH: .
         run: python -m unittest discover -s tests -p 'test_notino_feed_connector.py' -v
+      - name: Install pytest for direct Notino connector tests
+        run: python -m pip install pytest
       - name: Test direct Notino storefront connector
         working-directory: backend
         env:
           PYTHONPATH: .
-        run: python -m unittest discover -s tests -p 'test_notino_public_connector.py' -v
+        run: python -m pytest -q tests/test_notino_public_connector.py
       - name: Test Notino canonical discovery filter
         working-directory: backend
         env:
