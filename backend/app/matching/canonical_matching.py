@@ -112,6 +112,10 @@ def _variant_metadata_conflicts(session: Session, variant: ProductVariant, recor
     return conflicts
 
 
+# Backward-compatible private alias used by the legacy service re-export.
+_gtin_metadata_conflicts = _variant_metadata_conflicts
+
+
 _TRUSTED_ALIAS_STATES = ("verified", "legacy")
 
 
@@ -280,7 +284,7 @@ def resolve_canonical_variant(
             variant = session.get(ProductVariant, alias_result.match.product_variant_id)
             if variant is None:
                 return CanonicalMatchResult(None, "product_variant_alias_target_missing")
-            conflicts = _gtin_metadata_conflicts(session, variant, record)
+            conflicts = _variant_metadata_conflicts(session, variant, record)
             if not record.get("fragrance"):
                 conflicts = [item for item in conflicts if item != "fragrance"]
             if conflicts:
