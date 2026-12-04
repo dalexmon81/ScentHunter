@@ -384,7 +384,7 @@ def selected_shopify_variant(soup, final_url):
             continue
 
         currency_match = re.search(
-            r"ShopifyAnalytics\\.meta\\.currency\\s*=\\s*['\"]([A-Z]{3})['\"]",
+            r"ShopifyAnalytics\.meta\.currency\s*=\s*['\"]([A-Z]{3})['\"]",
             script_text,
         )
         if currency_match:
@@ -393,7 +393,7 @@ def selected_shopify_variant(soup, final_url):
         # Shopify's Viewed Product event describes the variant actually
         # selected for this ?variant= URL, including price and stock.
         for match in re.finditer(
-            r"\\.track\\(\\s*['\"]Viewed Product['\"]\\s*,\\s*(\\{.*?\\})\\s*,\\s*undefined",
+            r"\.track\(\s*['\"]Viewed Product['\"]\s*,\s*(\{.*?\})\s*,\s*undefined",
             script_text,
             re.S,
         ):
@@ -425,7 +425,7 @@ def selected_shopify_variant(soup, final_url):
         if not script_text:
             continue
         match = re.search(
-            r"\\bvar\\s+meta\\s*=\\s*(\\{.*?\\})\\s*;\\s*for\\s*\\(var attr in meta\\)",
+            r"\bvar\s+meta\s*=\s*(\{.*?\})\s*;\s*for\s*\(var attr in meta\)",
             script_text,
             re.S,
         )
