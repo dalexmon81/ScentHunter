@@ -21,7 +21,7 @@ import requests
 from app.connectors.base import (
     ConnectorUnavailable, DiscoveryPage, DiscoveredProduct, StoreConnector,
 )
-from app.catalog.normalization import extract_concentration
+from app.catalog.normalization import extract_concentration, extract_size_from_text
 
 BASE_URL = "https://api.api.sh/notino/v1"
 # Markets explicitly documented as supported by API.SH for this integration.
@@ -66,28 +66,6 @@ def _positive_decimal(value: Any) -> Decimal | None:
     except (InvalidOperation, TypeError, ValueError):
         return None
     return amount if amount.is_finite() and amount > 0 else None
-
-
-def _size_ml(value: Any) -> int | None:
-    if not isinstance(value, str):
-        return None
-    match = re.search(r"([0-9]+(?:[.,][0-9]+)?)\s*(ml|cl|l|oz)", value, re.I)
-    if not match:
-        return None
-    try:
-        amount = Decimal(match.group(1).replace(",", "."))
-    except InvalidOperation:
-        return None
-    unit = match.group(2).lower()
-    if unit == "cl":
-        amount *= 10
-    elif unit == "l":
-        amount *= 1000
-    elif unit == "oz":
-        amount *= Decimal("29.5735")
-    if amount <= 0 or amount != amount.to_integral_value():
-        return None
-    return int(amount)
 
 
 def _availability(value: Any) -> str | None:
@@ -283,7 +261,7 @@ class NotinoApiShConnector(StoreConnector):
             "brand": str(detail.get("brand") or ""),
             "annotation": str(detail.get("annotation") or ""),
             "size": str(variant.get("size") or ""),
-            "size_ml": _size_ml(variant.get("size") or detail.get("annotation")),
+            "size_ml": extract_size_from_text(str(variant.get("size") or detail.get("annotation") or "")),
             "concentration": extract_concentration(
                 str(detail.get("annotation") or ""), market=self.country.upper()
             ) or None,
