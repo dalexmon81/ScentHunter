@@ -132,6 +132,59 @@ class OfferRefreshPersistenceTests(unittest.TestCase):
             self.assertEqual(raw.status, "promoted")
 
 
+    def test_apish_refresh_uses_uncached_provider_fetch_time(self):
+        from datetime import datetime, timezone
+        observed_at = datetime.now(timezone.utc).isoformat()
+        with self.sessions() as session, session.begin():
+            result = refresh_offer_observation(
+                session, offer_id=self.offer_id,
+                observation={
+                    "price": "77.50", "currency": "EUR",
+                    "availability": "in_stock",
+                    "product_url": "https://www.notino.fr/p/123",
+                    "provider_fetched_at": observed_at,
+                    "provider_cached": False,
+                },
+                source="api_sh_notino", currency_explicit=True,
+            )
+            self.assertEqual(result, self.offer_id)
+        with self.sessions() as session:
+            offer = session.get(Offer, self.offer_id)
+            raw = session.scalar(select(IngestionRaw).where(
+                IngestionRaw.id == offer.ingestion_raw_id
+            ))
+            self.assertEqual(offer.captured_at.isoformat(), observed_at.replace("+00:00", ""))
+            self.assertEqual(raw.raw_payload["source"], "api_sh_notino")
+            self.assertNotIn("source_updated_at", raw.raw_payload)
+
+    def test_apish_refresh_rejects_cached_or_stale_provider_observation(self):
+        from datetime import datetime, timedelta, timezone
+        stale_at = (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat()
+        with self.sessions() as session, session.begin():
+            with self.assertRaisesRegex(ValueError, "missing verified source timestamp"):
+                refresh_offer_observation(
+                    session, offer_id=self.offer_id,
+                    observation={
+                        "price": "77.50", "currency": "EUR",
+                        "availability": "in_stock",
+                        "provider_fetched_at": stale_at,
+                        "provider_cached": False,
+                    },
+                    source="api_sh_notino", currency_explicit=True,
+                )
+        with self.sessions() as session, session.begin():
+            with self.assertRaisesRegex(ValueError, "missing verified source timestamp"):
+                refresh_offer_observation(
+                    session, offer_id=self.offer_id,
+                    observation={
+                        "price": "77.50", "currency": "EUR",
+                        "availability": "in_stock",
+                        "provider_fetched_at": datetime.now(timezone.utc).isoformat(),
+                        "provider_cached": True,
+                    },
+                    source="api_sh_notino", currency_explicit=True,
+                )
+
     def test_refresh_rejects_currency_not_explicit_in_source(self):
         with self.sessions() as session, session.begin():
             with self.assertRaisesRegex(ValueError, "currency must be explicit"):
