@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.connectors.base import DiscoveredProduct, DiscoveryPage
-from app.models import Base, IngestionRun, Store
+from app.models import Base, IngestionRun, Offer, Store
 from app.offers.ingestion import ConnectorIngestionResult
 from app.workers import legacy_runtime, notino_runtime
 
@@ -125,11 +125,17 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(run.offers_created, 1)
 
 
-    def test_legacy_fetch_counts_only_explicit_rejections_and_tracks_existing_offers(self):
+    def test_legacy_fetch_counts_only_explicit_rejections_and_distinguishes_updates(self):
         from types import SimpleNamespace
 
-        external_ids = ("legacy-new", "legacy-pending", "legacy-matched", "legacy-rejected")
-        statuses = ("promoted", "pending", "matched", "rejected")
+        external_ids = ("legacy-new", "legacy-existing", "legacy-pending", "legacy-matched", "legacy-rejected")
+        statuses = ("promoted", "promoted", "pending", "matched", "rejected")
+        with self.sessions() as session, session.begin():
+            session.add(Offer(
+                store_id=self.store_id, external_product_id="legacy-existing",
+                url="https://www.deloox.be/product/existing", price=20,
+                currency="EUR", availability="in_stock", source="fixture", status="active",
+            ))
         extracted = tuple(
             SimpleNamespace(
                 external_product_id=external_id,
@@ -174,12 +180,12 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
                 item.stop()
 
         self.assertEqual(result["status"], "partial")
-        self.assertEqual(result["offers_processed"], 4)
+        self.assertEqual(result["offers_processed"], 5)
         with self.sessions() as session:
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
             self.assertEqual(run.status, "partial")
             self.assertEqual(run.offers_created, 1)
-            self.assertEqual(run.offers_updated, 0)
+            self.assertEqual(run.offers_updated, 1)
             self.assertEqual(run.offers_rejected, 1)
             self.assertEqual(len(run.errors), 1)
             self.assertIn("pending_reason;matched_reason;rejected_reason", run.errors[0])

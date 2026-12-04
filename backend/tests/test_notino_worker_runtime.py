@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import Base, IngestionRun, Store
+from app.models import Base, IngestionRun, Offer, Store
 from app.connectors.base import ConnectorUnavailable, DiscoveredProduct
 from app.offers.ingestion import ConnectorIngestionResult
 from app.workers import notino_runtime
@@ -121,10 +121,16 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(run.offers_created, 1)
             self.assertEqual(run.offers_rejected, 0)
 
-    def test_fetch_does_not_count_pending_or_matched_records_as_rejected(self):
+    def test_fetch_counts_only_explicit_rejections_and_distinguishes_updates(self):
         from types import SimpleNamespace
 
-        statuses = ("promoted", "pending", "matched", "rejected")
+        statuses = ("promoted", "promoted", "pending", "matched", "rejected")
+        with self.sessions() as session, session.begin():
+            session.add(Offer(
+                store_id=self.store_id, external_product_id="CJ-1",
+                url="https://www.notino.fr/product/existing", price=20,
+                currency="EUR", availability="in_stock", source="fixture", status="active",
+            ))
         extracted = tuple(
             SimpleNamespace(
                 external_product_id=f"CJ-{index}",
@@ -159,12 +165,12 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
             })
 
         self.assertEqual(result["status"], "partial")
-        self.assertEqual(result["offers_processed"], 4)
+        self.assertEqual(result["offers_processed"], 5)
         with self.sessions() as session:
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
             self.assertEqual(run.status, "partial")
             self.assertEqual(run.offers_created, 1)
-            self.assertEqual(run.offers_updated, 0)
+            self.assertEqual(run.offers_updated, 1)
             self.assertEqual(run.offers_rejected, 1)
             self.assertEqual(len(run.errors), 1)
             self.assertIn("pending_reason;matched_reason;rejected_reason", run.errors[0])
