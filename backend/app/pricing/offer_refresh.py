@@ -47,7 +47,8 @@ def refresh_offer_observation(
         raise ValueError("refresh currency must be explicit in retailer source")
 
     source_updated_at = observation.get("source_updated_at")
-    if store.slug == "notino-fr" and not source_updated_at:
+    direct_notino = store.slug == "notino-fr" and source == "notino_public_storefront"
+    if store.slug == "notino-fr" and not direct_notino and not source_updated_at:
         raise ValueError("Notino refresh missing retailer source_updated_at")
     captured_at = datetime.now(timezone.utc)
     if source_updated_at:
