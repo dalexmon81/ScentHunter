@@ -63,8 +63,11 @@ def _persist_record_for_store(session, *, store: Store, connector, raw_record: d
     if registration.persistence_strategy is PersistenceStrategy.BPLATZ_PHASE2:
         from app.offers.bplatz_adapter import persist_bplatz_record
 
+        parsed_record = connector.parse_raw(raw_record)
+        if not isinstance(parsed_record, Mapping):
+            raise TypeError("Bplatz parser must return a mapping")
         return persist_bplatz_record(
-            session, store_id=store.id, raw_record=raw_record, matcher=matcher,
+            session, store_id=store.id, raw_record=dict(parsed_record), matcher=matcher,
         )
     if registration.persistence_strategy is not PersistenceStrategy.SHARED:
         raise ValueError(
