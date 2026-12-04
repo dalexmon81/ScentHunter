@@ -47,8 +47,9 @@ RATING_RE = re.compile(r"\b\d[.,]\d\s*\(\s*\d+\s*\)", re.I)
 
 GENERIC_QUERY_WORDS = {
     "pour", "femme", "femmes", "homme", "hommes", "for", "the", "and", "avec",
-    "de", "du", "des", "la", "le", "les", "un", "une", "par", "eau", "edp", "edt",
-    "parfum", "parfums", "perfume", "perfumes", "woman", "women", "man", "men", "unisex",
+    "de", "du", "des", "la", "le", "les", "un", "une", "par", "eau",
+    "edp", "edt", "edc", "parfum", "parfums", "toilette", "cologne", "fraiche",
+    "perfume", "perfumes", "woman", "women", "man", "men", "unisex",
     "unisexe", "extrait", "spray", "vaporisateur", "eau-de-parfum", "eau-de-toilette",
     "eau-de-cologne", "eau", "de", "oz", "ml", "cl", "dl", "l",
 }
