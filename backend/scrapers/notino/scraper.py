@@ -1774,7 +1774,7 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
         size_ml = float(raw_size)
     elif isinstance(raw_size, str):
         metric_match = re.search(
-            r"\\b(\\d{1,4}(?:[.,]\\d{1,2})?)\\s*ml\\b",
+            r"\b(\d{1,4}(?:[.,]\d{1,2})?)\s*ml\b",
             raw_size,
             re.I,
         )
@@ -1782,7 +1782,7 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
             size_ml = float(metric_match.group(1).replace(",", "."))
     if size_ml is None:
         metric_match = re.search(
-            r"\\b(\\d{1,4}(?:[.,]\\d{1,2})?)\\s*ml\\b",
+            r"\b(\d{1,4}(?:[.,]\d{1,2})?)\s*ml\b",
             name,
             re.I,
         )
