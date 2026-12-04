@@ -14,7 +14,9 @@ from app.models import (
 from decimal import Decimal
 from app.offers.persistence import promote_offer, record_match, stage_raw_offer
 from app.offers.bplatz_adapter import persist_bplatz_record
-from app.matching.canonical_matching import _gtin, resolve_canonical_variant
+from app.matching.canonical_matching import (
+    _brand_ids_for_alias, _fragrance_ids_for_alias, _gtin, resolve_canonical_variant,
+)
 from app.catalog.normalization import normalize_text
 
 
@@ -593,6 +595,67 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.assertEqual(result.status, "pending")
         self.assertEqual(result.reason, "multi_pack_requires_distinct_variant")
         matcher.match.assert_not_called()
+
+
+    def test_brand_and_fragrance_aliases_are_scoped_to_market_locale(self):
+        from app.models import BrandAlias, FragranceAlias
+
+        other_brand = Brand(
+            name="Chanel", slug="chanel", normalized_name="chanel",
+        )
+        self.session.add(other_brand)
+        self.session.flush()
+        other_fragrance = Fragrance(
+            brand_id=other_brand.id, name="Bleu", slug="bleu",
+        )
+        self.session.add(other_fragrance)
+        self.session.flush()
+        self.session.add_all([
+            BrandAlias(
+                brand_id=self.brand.id, alias_text="Maison Dior BE",
+                normalized_alias="maison dior be", locale="fr-BE",
+                verification_status="verified",
+            ),
+            BrandAlias(
+                brand_id=other_brand.id, alias_text="Maison Dior BE",
+                normalized_alias="maison dior be", locale="fr-FR",
+                verification_status="verified",
+            ),
+            FragranceAlias(
+                fragrance_id=self.fragrance.id, alias_text="Sauvage BE",
+                normalized_alias="sauvage be", locale="nl-BE",
+                verification_status="verified",
+            ),
+            FragranceAlias(
+                fragrance_id=other_fragrance.id, alias_text="Sauvage BE",
+                normalized_alias="sauvage be", locale="nl-NL",
+                verification_status="verified",
+            ),
+        ])
+        self.session.commit()
+
+        self.assertEqual(
+            _brand_ids_for_alias(self.session, "Maison Dior BE", market="BE"),
+            {self.brand.id},
+        )
+        self.assertEqual(
+            _brand_ids_for_alias(self.session, "Maison Dior BE", market="DE"),
+            set(),
+        )
+        self.assertEqual(
+            _fragrance_ids_for_alias(
+                self.session, brand_ids={self.brand.id},
+                fragrance_value="Sauvage BE", market="BE",
+            ),
+            {self.fragrance.id},
+        )
+        self.assertEqual(
+            _fragrance_ids_for_alias(
+                self.session, brand_ids={self.brand.id},
+                fragrance_value="Sauvage BE", market="NL",
+            ),
+            set(),
+        )
 
 
 if __name__ == "__main__":
