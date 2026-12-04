@@ -120,6 +120,10 @@ _METRIC_UNITS = {
     "liters": Decimal("1000"),
     "litre": Decimal("1000"),
     "litres": Decimal("1000"),
+    # International perfume listings use US fluid ounces unless explicitly stated otherwise.
+    "floz": Decimal("29.5735295625"),
+    "fluidounce": Decimal("29.5735295625"),
+    "fluidounces": Decimal("29.5735295625"),
 }
 
 
@@ -234,7 +238,7 @@ def extract_size_ml(value: Any) -> int | None:
 
 
 def extract_size_from_text(value: str | None) -> int | None:
-    """Extract unambiguous metric volume; leave ounce and multipack sizes unresolved."""
+    """Convert one unambiguous volume to whole ml; assume US fl oz for perfume listings."""
     if not value:
         return None
     if _has_multi_pack(value):
@@ -250,9 +254,18 @@ def extract_size_from_text(value: str | None) -> int | None:
         amount = Decimal(match.group(1).replace(",", ".")) * _METRIC_UNITS[unit]
     except InvalidOperation:
         return None
-    if amount <= 0 or amount != amount.to_integral_value():
+    if amount <= 0:
         return None
-    return int(amount)
+    # Perfume bottle sizes are sold in nominal metric sizes. A label such as
+    # 3.4 US fl oz is the customary equivalent of a 100 ml bottle; snap only
+    # fluid-ounce conversions that land within 1 ml of a common nominal size.
+    if unit in {"floz", "fluidounce", "fluidounces"}:
+        nominal_sizes = (5, 7, 10, 15, 20, 30, 40, 50, 60, 75, 80, 90, 100, 125, 150, 200, 250)
+        nearest = min(nominal_sizes, key=lambda size: abs(amount - Decimal(size)))
+        if abs(amount - Decimal(nearest)) <= Decimal("1"):
+            return nearest
+    # Canonical size is stored as integer ml; retain the untouched source title.
+    return int(amount.quantize(Decimal("1"), rounding="ROUND_HALF_UP"))
 
 
 def extract_format_flags(value: str | None) -> dict[str, bool]:

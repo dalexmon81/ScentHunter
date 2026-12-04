@@ -109,7 +109,10 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(extract_size_from_text("Sauvage 100ml"), 100)
         self.assertEqual(extract_size_from_text("Sauvage 10 cl"), 100)
         self.assertEqual(extract_size_from_text("Sauvage 0.1 L"), 100)
-        self.assertIsNone(extract_size_from_text("Sauvage 3.4 fl oz"))
+        self.assertEqual(extract_size_from_text("Sauvage 3.4 fl oz"), 100)
+        self.assertEqual(extract_size_from_text("Sauvage 1.7 fluid ounces"), 50)
+        self.assertEqual(extract_size_from_text("Sauvage 1 fl oz"), 30)
+        self.assertIsNone(extract_size_from_text("Sauvage 3.4 oz"))
         self.assertIsNone(extract_size_from_text("Sauvage 50 ml + 50 ml"))
 
     def test_multipacks_are_not_collapsed_into_single_bottle_sizes(self):
@@ -153,6 +156,40 @@ class NormalizationTests(unittest.TestCase):
             normalize_retailer_product_id("000123"),
             normalize_gtin("00000000000123"),
         )
+
+
+    def test_concentration_and_volume_matrix_for_all_six_markets(self):
+        market_cases = {
+            "LU": ("Eau de Parfum", "edp"),
+            "BE": ("Eau de Toilette", "edt"),
+            "FR": ("Eau de Cologne", "edc"),
+            "DE": ("Parfum Extrakt", "extrait"),
+            "IT": ("Acqua di profumo", "edp"),
+            "NL": ("Parfum Extract", "extrait"),
+        }
+        for market, (source, expected) in market_cases.items():
+            with self.subTest(market=market, source=source):
+                self.assertEqual(extract_concentration(source, market=market), expected)
+
+        for source, expected in (
+            ("100 ml", 100), ("10 cl", 100), ("0.1 L", 100),
+            ("100 millilitres", 100), ("100 milliliters", 100),
+        ):
+            with self.subTest(volume=source):
+                self.assertEqual(extract_size_from_text(source), expected)
+        for source, expected in (("3.4 fl oz", 100), ("3,4 fl oz", 100), ("1.7 fluid ounces", 50), ("1 fl oz", 30)):
+            with self.subTest(volume=source):
+                self.assertEqual(extract_size_from_text(source), expected)
+        self.assertIsNone(extract_size_from_text("3.4 oz"))
+
+    def test_original_source_title_is_not_replaced_by_normalized_identity(self):
+        source_title = "L’Eau d’Issey Eau de Toilette 100 ml — Édition"
+        identity = build_identity(
+            brand="Issey Miyake", fragrance_name=source_title,
+            title=source_title, market="FR",
+        )
+        self.assertEqual(identity.fragrance, "l eau d issey edition")
+        self.assertNotEqual(identity.fragrance, source_title)
 
 if __name__ == "__main__":
     unittest.main()

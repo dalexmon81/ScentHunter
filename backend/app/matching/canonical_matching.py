@@ -90,11 +90,12 @@ def _variant_metadata_conflicts(session: Session, variant: ProductVariant, recor
     )
     conflicts: list[str] = []
     if identity.brand and identity.brand != normalize_brand(brand.name):
-        if _brand_ids_for_alias(session, str(brand_value)) != {brand.id}:
+        if _brand_ids_for_alias(session, str(brand_value), market=record.get("market") or record.get("country")) != {brand.id}:
             conflicts.append("brand")
     if identity.fragrance and identity.fragrance != normalize_fragrance_name(fragrance.name):
         if _fragrance_ids_for_alias(
             session, brand_ids={brand.id}, fragrance_value=str(fragrance_value or ""),
+            market=record.get("market") or record.get("country"),
         ) != {fragrance.id}:
             conflicts.append("fragrance")
     canonical_concentration = extract_concentration(variant.concentration, market=record.get("market") or record.get("country"))
@@ -119,7 +120,23 @@ _gtin_metadata_conflicts = _variant_metadata_conflicts
 _TRUSTED_ALIAS_STATES = ("verified", "legacy")
 
 
-def _brand_ids_for_alias(session: Session, brand_value: str) -> set[UUID]:
+def _alias_locale_scope(market: str | None) -> set[str]:
+    """Return locale tags valid for a country-level market without guessing a language.
+
+    'und' aliases are market-neutral. Region-tagged aliases are accepted for
+    the requested country (including multilingual BE and LU); aliases tagged
+    for another country are never borrowed across markets.
+    """
+    country = market.strip().upper() if isinstance(market, str) else ""
+    if not country:
+        return {"und"}
+    return {"und", country, f"und-{country}", f"fr-{country}", f"de-{country}",
+            f"nl-{country}", f"it-{country}", f"lb-{country}"}
+
+
+def _brand_ids_for_alias(
+    session: Session, brand_value: str, *, market: str | None = None,
+) -> set[UUID]:
     normalized = normalize_brand(brand_value)
     ids = set(session.scalars(
         select(Brand.id).where(Brand.normalized_name == normalized)
@@ -128,6 +145,7 @@ def _brand_ids_for_alias(session: Session, brand_value: str) -> set[UUID]:
     ids.update(session.scalars(
         select(BrandAlias.brand_id).where(
             BrandAlias.normalized_alias.in_(alias_forms),
+            BrandAlias.locale.in_(_alias_locale_scope(market)),
             BrandAlias.verification_status.in_(_TRUSTED_ALIAS_STATES),
         )
     ).all())
@@ -136,6 +154,7 @@ def _brand_ids_for_alias(session: Session, brand_value: str) -> set[UUID]:
 
 def _fragrance_ids_for_alias(
     session: Session, *, brand_ids: set[UUID], fragrance_value: str,
+    market: str | None = None,
 ) -> set[UUID]:
     if not brand_ids:
         return set()
@@ -150,6 +169,7 @@ def _fragrance_ids_for_alias(
     ids.update(session.scalars(
         select(FragranceAlias.fragrance_id).where(
             FragranceAlias.normalized_alias.in_(alias_forms),
+            FragranceAlias.locale.in_(_alias_locale_scope(market)),
             FragranceAlias.verification_status.in_(_TRUSTED_ALIAS_STATES),
         )
     ).all())
