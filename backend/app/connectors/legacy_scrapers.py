@@ -272,13 +272,24 @@ class LegacyScraperConnector(StoreConnector):
             "parfumzentrum": {"parfum-zentrum.de", "www.parfum-zentrum.de"},
         }
         host = (parsed.hostname or "").lower().rstrip(".")
+        safe_authority = (
+            parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
+        )
         if self.store_key == "bplatz":
-            if parsed.scheme != "https" or not (host == "bplatz.de" or host.endswith(".bplatz.de")):
+            if (
+                parsed.scheme != "https" or not safe_authority
+                or not (host == "bplatz.de" or host.endswith(".bplatz.de"))
+            ):
                 raise ValueError(
                     "bplatz external_product_id must use the canonical HTTPS retailer host"
                 )
         elif self.store_key in allowed_hosts:
-            if parsed.scheme != "https" or host not in allowed_hosts[self.store_key]:
+            if (
+                parsed.scheme != "https" or not safe_authority
+                or host not in allowed_hosts[self.store_key]
+            ):
                 raise ValueError(
                     f"{self.store_key} external_product_id must use the canonical HTTPS retailer host"
                 )
@@ -388,14 +399,19 @@ class LegacyScraperConnector(StoreConnector):
                     )
                 returned = urlparse(returned_url)
                 returned_host = (returned.hostname or "").lower().rstrip(".")
+                safe_authority = (
+                    returned.username is None
+                    and returned.password is None
+                    and returned.port in (None, 443)
+                )
                 if self.store_key == "bplatz":
                     valid_host = (
-                        returned.scheme == "https"
+                        returned.scheme == "https" and safe_authority
                         and (returned_host == "bplatz.de" or returned_host.endswith(".bplatz.de"))
                     )
                 elif self.store_key in allowed_hosts:
                     valid_host = (
-                        returned.scheme == "https"
+                        returned.scheme == "https" and safe_authority
                         and returned_host in allowed_hosts[self.store_key]
                     )
                 else:
