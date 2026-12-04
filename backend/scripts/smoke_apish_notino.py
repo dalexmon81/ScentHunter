@@ -7,7 +7,7 @@ from scrapers.notino.scraper import _search_apish
 
 
 def main() -> int:
-    rows, diagnostics = _search_apish("French Avenue Liquid Brun 100 ml")
+    rows, diagnostics = _search_apish("French Avenue Liquid Brun 100 ml", max_product_details=1)
     safe = {
         key: value
         for key, value in diagnostics.items()
