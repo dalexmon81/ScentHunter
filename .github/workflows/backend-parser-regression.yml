@@ -11,6 +11,7 @@ on:
       - phase5/fly-staging-workers-config
   push:
     branches:
+      - main
       - fix/catalog-hydration-mainline
       - fix/catalog-hydration-slug-normalization
       - fix/notino-authorized-feed-import
