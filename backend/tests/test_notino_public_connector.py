@@ -122,3 +122,28 @@ def test_product_page_without_explicit_currency_is_not_publishable():
         html,
         "Dior Sauvage Eau de Parfum",
     ) is None
+
+def test_product_page_rejects_destination_concentration_conflicting_with_requested_variant():
+    import json
+
+    product = {
+        "@type": "Product",
+        "name": "Dior Sauvage 100 ml",
+        "brand": {"name": "Dior"},
+        "offers": {
+            "@type": "Offer",
+            "price": "89.90",
+            "priceCurrency": "EUR",
+            "availability": "https://schema.org/InStock",
+        },
+    }
+    html = (
+        '<script type="application/ld+json">'
+        + json.dumps(product)
+        + '</script><h1>Dior Sauvage 100 ml</h1>'
+    )
+    assert scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-toilette/",
+        html,
+        "Dior Sauvage Eau de Parfum",
+    ) is None
