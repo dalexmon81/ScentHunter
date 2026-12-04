@@ -298,6 +298,11 @@ jobs:
           from sqlalchemy import text
           from app.db import make_session_factory
           from app.workers.postgres_worker import _schedule_daily_discovery
+          from app.connectors.notino_public import NotinoPublicStorefrontConnector
+
+          notino_queries = NotinoPublicStorefrontConnector()._queries()
+          print("SCENTHUNTER_DISCOVERY_QUERIES_NOTINO_COUNT=" + str(len(notino_queries)))
+          assert len(notino_queries) >= 5, "Notino direct storefront discovery seeds are missing"
 
           retailers = {
               "bplatz": "BPLATZ",
