@@ -186,7 +186,7 @@ def handle_notino_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
                     created += 1
                 elif promoted:
                     updated += 1
-                else:
+                elif result.status == "rejected":
                     rejected += 1
             record_ingestion_progress(
                 session, run_id=run_id, products_discovered=1,

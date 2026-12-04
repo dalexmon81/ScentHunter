@@ -125,6 +125,64 @@ class LegacyWorkerRuntimeTests(unittest.TestCase):
             self.assertEqual(run.offers_created, 1)
 
 
+    def test_legacy_fetch_counts_only_explicit_rejections_and_tracks_existing_offers(self):
+        from types import SimpleNamespace
+
+        external_ids = ("legacy-new", "legacy-pending", "legacy-matched", "legacy-rejected")
+        statuses = ("promoted", "pending", "matched", "rejected")
+        extracted = tuple(
+            SimpleNamespace(
+                external_product_id=external_id,
+                raw_payload={"external_product_id": external_id},
+                provenance=SimpleNamespace(as_dict=lambda key=external_id: {
+                    "connector_key": "deloox",
+                    "external_product_id": key,
+                    "retrieved_at": "2026-12-04T00:00:00+00:00",
+                }),
+            )
+            for external_id in external_ids
+        )
+        persisted = [
+            ConnectorIngestionResult(
+                ingestion_raw_id=uuid4(), status=status,
+                offer_id=uuid4() if status == "promoted" else None,
+                product_variant_id=uuid4() if status == "promoted" else None,
+                reason=None if status == "promoted" else f"{status}_reason",
+            )
+            for status in statuses
+        ]
+
+        async def fake_extract(*args):
+            return extracted
+
+        patches = [
+            patch.object(notino_runtime, "_sessions", return_value=self.sessions),
+            patch.object(notino_runtime, "_matcher", return_value=object()),
+            patch.object(legacy_runtime, "build_store_connector", return_value=FakeLegacyConnector()),
+            patch.object(legacy_runtime, "extract_offer_records", new=fake_extract),
+            patch.object(legacy_runtime, "persist_connector_record", side_effect=persisted),
+        ]
+        for item in patches:
+            item.start()
+        try:
+            result = legacy_runtime.handle_legacy_fetch({
+                "store_id": str(self.store_id),
+                "external_product_id": "parent-product",
+            })
+        finally:
+            for item in reversed(patches):
+                item.stop()
+
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["offers_processed"], 4)
+        with self.sessions() as session:
+            run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
+            self.assertEqual(run.status, "partial")
+            self.assertEqual(run.offers_created, 1)
+            self.assertEqual(run.offers_updated, 0)
+            self.assertEqual(run.offers_rejected, 1)
+            self.assertEqual(len(run.errors), 3)
+
     def test_bplatz_registration_uses_dedicated_persistence_and_never_shared_fallback(self):
         from types import SimpleNamespace
 

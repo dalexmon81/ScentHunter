@@ -160,20 +160,34 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
         with notino_runtime._sessions()() as session, session.begin():
             record_connector_success(session, store_id=store_id)
             matcher = notino_runtime._matcher()
+            created = updated = rejected = 0
             for extracted in extracted_records:
                 record = dict(extracted.raw_payload)
                 record["_connector_provenance"] = extracted.provenance.as_dict()
-                results.append(_persist_record_for_store(
+                existing = session.scalar(
+                    select(Offer.id).where(
+                        Offer.store_id == store.id,
+                        Offer.external_product_id == extracted.external_product_id,
+                    ).limit(1)
+                )
+                result = _persist_record_for_store(
                     session, store=store, connector=connector,
                     raw_record=record, matcher=matcher,
-                ))
-            promoted = sum(result.status == "promoted" for result in results)
-            rejected = sum(result.status == "rejected" for result in results)
+                )
+                results.append(result)
+                if result.status == "promoted" and existing is None:
+                    created += 1
+                elif result.status == "promoted":
+                    updated += 1
+                elif result.status == "rejected":
+                    rejected += 1
             record_ingestion_progress(
                 session, run_id=run_id, products_discovered=1,
-                offers_created=promoted, offers_rejected=rejected,
+                offers_created=created, offers_updated=updated,
+                offers_rejected=rejected,
+                error=";".join(item.reason for item in results if item.reason) or None,
             )
-            all_promoted = promoted == len(results)
+            all_promoted = created + updated == len(results)
             finish_ingestion_run(
                 session, run_id=run_id,
                 status="completed" if all_promoted else "partial",
