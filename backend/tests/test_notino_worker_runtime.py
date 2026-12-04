@@ -103,9 +103,7 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
                 )
 
         connector = OpaqueCursorConnector()
-        with patch.object(notino_runtime, "_connector", return_value=connector), \\
-             patch.object(notino_runtime, "enqueue_offer_fetch") as enqueue_fetch, \\
-             patch.object(notino_runtime, "enqueue_discovery") as enqueue_next:
+        with patch.object(notino_runtime, "_connector", return_value=connector) as connector_patch, patch.object(notino_runtime, "enqueue_offer_fetch") as enqueue_fetch, patch.object(notino_runtime, "enqueue_discovery") as enqueue_next:
             result = notino_runtime.handle_notino_discovery({
                 "store_id": str(self.store_id),
                 "cursor": "opaque-start-token",
