@@ -355,10 +355,21 @@ class LegacyScraperConnector(StoreConnector):
                 raise unavailable from exc
             raise
         if isinstance(record, Mapping):
+            returned_url = self._product_url(record) or url
+            if self.store_key == "bplatz":
+                returned = urlparse(returned_url)
+                host = (returned.hostname or "").lower()
+                if (
+                    returned.scheme != "https"
+                    or not (host == "bplatz.de" or host.endswith(".bplatz.de"))
+                ):
+                    raise ValueError(
+                        "bplatz product response must remain on the canonical HTTPS retailer host"
+                    )
             enriched = dict(record)
             enriched.setdefault("external_product_id", url)
-            enriched.setdefault("product_url", self._product_url(record) or url)
-            enriched.setdefault("url", self._product_url(record) or url)
+            enriched.setdefault("product_url", returned_url)
+            enriched.setdefault("url", returned_url)
             return enriched
         return record
 
