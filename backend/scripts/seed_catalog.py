@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
 from app.db import make_engine
-from app.models import Brand, Fragrance, ProductVariant, Store, LegacyProductIdMap, LegacyVariantIdMap
+from app.models import Brand, Fragrance, ProductVariant, ProductVariantGtin, Store, LegacyProductIdMap, LegacyVariantIdMap
 from scenthunter_next_engine.catalog_repository import merge_supplemental_catalog
 
 NAMESPACE = uuid.UUID("f12f2c2b-4c1f-4f4e-9b14-67d59d4b7f21")
@@ -109,15 +109,16 @@ def _normalize_gtin(value: object) -> str:
 
 
 def extract_variant_gtin(variant: dict) -> str | None:
-    """Read the catalog's plural GTIN field without silently losing identities.
+    """Extract GTIN/EAN/barcode fields while rejecting conflicting identities.
 
-    ProductVariant currently stores one GTIN. Multiple distinct codes require
-    a dedicated variant-GTIN table and therefore block this import explicitly.
+    Retailer-specific product IDs are deliberately not inspected here. The
+    original field names and values remain available in the evidence payload.
     """
     values: list[object] = []
-    singular = variant.get("gtin")
-    if singular not in (None, ""):
-        values.append(singular)
+    for field in ("gtin", "ean", "barcode", "barcode_number"):
+        value = variant.get(field)
+        if value not in (None, ""):
+            values.append(value)
     plural = variant.get("gtins", [])
     if plural in (None, ""):
         plural = []
@@ -412,6 +413,33 @@ def main() -> int:
                                     )
                                 setattr(variant_row, field, incoming)
 
+                    if gtin:
+                        evidence = session.scalar(select(ProductVariantGtin).where(
+                            ProductVariantGtin.product_variant_id == variant_row.id,
+                            ProductVariantGtin.normalized_gtin == gtin,
+                        ))
+                        if evidence is None:
+                            session.add(ProductVariantGtin(
+                                product_variant_id=variant_row.id,
+                                gtin=gtin,
+                                normalized_gtin=gtin,
+                                market=variant.get("market"),
+                                source="backend/product_catalog.json",
+                                verification_status="pending",
+                                is_primary=True,
+                                evidence={
+                                    "source_file": str(catalog_path),
+                                    "source_variant_id": source_id,
+                                    "source_fields": {
+                                        key: variant.get(key)
+                                        for key in ("gtin", "gtins", "ean", "barcode", "barcode_number")
+                                        if variant.get(key) not in (None, "", [])
+                                    },
+                                    "checksum_valid": True,
+                                    "verification_note": "Catalog import validates format and checksum only; it does not verify product ownership.",
+                                },
+                            ))
+
                     variant_map = session.get(LegacyVariantIdMap, source_id)
                     if variant_map is None:
                         session.add(LegacyVariantIdMap(
@@ -468,6 +496,7 @@ def main() -> int:
             "brands", "fragrances", "product_variants", "stores",
             "offers", "price_history", "match_audit", "ingestion_runs",
             "ingestion_raw", "legacy_product_id_map", "legacy_variant_id_map",
+            "product_variant_gtins",
         }
         actual_tables = set(inspector.get_table_names())
         if not expected_tables.issubset(actual_tables):
