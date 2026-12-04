@@ -221,7 +221,7 @@ def extract_size_from_text(value: str | None) -> int | None:
     """Extract unambiguous metric volume; leave ounce and multipack sizes unresolved."""
     if not value:
         return None
-    if _MULTI_PACK_RE.search(value):
+    if _has_multi_pack(value):
         return None
     matches = list(_VOLUME_RE.finditer(value))
     if len(matches) != 1:
@@ -249,7 +249,7 @@ def extract_format_flags(value: str | None) -> dict[str, bool]:
         )
         for field, aliases in _FORMAT_PATTERNS.items()
     }
-    result["is_multi_pack"] = bool(_MULTI_PACK_RE.search(value or ""))
+    result["is_multi_pack"] = _has_multi_pack(value)
     return result
 
 
@@ -261,6 +261,7 @@ def normalize_fragrance_name(value: str | None) -> str:
     """
     source = str(value or "")
     source = _MULTI_PACK_RE.sub(" ", source)
+    source = _MULTI_PACK_TEXT_RE.sub(" ", source)
     source = _VOLUME_RE.sub(" ", source)
     normalized = normalize_text(source)
     if not normalized:
