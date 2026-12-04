@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import os
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -34,10 +35,7 @@ def main() -> int:
     os.environ["SCENTHUNTER_CATALOG_REQUIRE_POSTGRESQL"] = "1"
     from app.db import make_engine
     from app.api.catalog_search import router
-    from app.models import (
-        Brand, Fragrance, IngestionRaw, MatchAudit, Offer, PriceHistory,
-        ProductVariant, Store, StoreProduct,
-    )
+    from app.models import Offer
     from app.search.catalog import catalog_status, search_catalog
 
     engine = make_engine()
@@ -127,9 +125,15 @@ def main() -> int:
                     ORDER BY o.price, o.id
                     LIMIT 10
                 """), {"query": f"%{SEARCH_QUERY.casefold()}%"}).mappings().all()
-                if not rows:
+                valid_rows = []
+                for row in rows:
+                    host = (urlsplit(row["url"]).hostname or "").lower().rstrip(".")
+                    domain = (row["domain"] or "").lower().rstrip(".")
+                    if domain and (host == domain or host.endswith("." + domain)):
+                        valid_rows.append(row)
+                if not valid_rows:
                     fail(f"0006 read-only SQL search found no current publishable offer for {SEARCH_QUERY!r}")
-                print("LEGACY_0006_SEARCH_ROWS", len(rows))
+                print("LEGACY_0006_SEARCH_ROWS", len(valid_rows))
 
             elif revision == "0007_catalog_identity":
                 fk_count = conn.execute(text("""
@@ -228,6 +232,8 @@ def main() -> int:
                     for field in ("canonical_products", "canonical_variants", "published_offers"):
                         if not isinstance(status_payload.get(field), int):
                             fail(f"Catalog status missing integer field: {field}")
+                    if status_payload["canonical_products"] < 1 or status_payload["canonical_variants"] < 1:
+                        fail("Current catalog status reports an empty canonical catalog")
 
                     search = client.get("/api/catalog/search", params={"q": SEARCH_QUERY})
                     print("SEARCH_HTTP", search.status_code)
