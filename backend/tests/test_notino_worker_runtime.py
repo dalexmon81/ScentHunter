@@ -15,6 +15,7 @@ from app.workers.runtime import clear_handlers, get_handler
 
 
 class FakeNotinoConnector:
+    store_key = "notino"
     async def discover_products(self, *, cursor=None, limit=100):
         return (
             DiscoveredProduct(
@@ -110,9 +111,9 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
             })
         self.assertEqual(result["status"], "promoted")
         persisted_record = persist.call_args.kwargs["raw_record"]
-        self.assertEqual(persisted_record["_connector_provenance"]["connector_key"], "unspecified")
+        self.assertEqual(persisted_record["_connector_provenance"]["connector_key"], "notino")
         self.assertEqual(persisted_record["_connector_provenance"]["external_product_id"], "CJ-123")
-        self.assertTrue(persisted_record["_connector_provenance"]["retrieved_at")
+        self.assertTrue(persisted_record["_connector_provenance"]["retrieved_at"])
         with self.sessions() as session:
             run = session.get(IngestionRun, __import__("uuid").UUID(result["run_id"]))
             self.assertEqual(run.status, "completed")
