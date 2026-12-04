@@ -8,6 +8,15 @@ on:
       - work/ingestion-coverage-report-20261119-rebased
     paths:
       - "backend/app/connectors/notino_feed.py"
+      - "backend/app/connectors/notino_public.py"
+      - "backend/tests/test_notino_public_connector.py"
+      - "backend/app/offers/ingestion.py"
+      - "backend/app/offers/persistence.py"
+      - "backend/app/pricing/offer_refresh.py"
+      - "backend/app/search/catalog.py"
+      - "backend/scrapers/notino/scraper.py"
+      - "tests/test_notino_search_adapter.py"
+      - "tests/test_catalog_first_search.py"
       - "backend/tests/test_notino_feed_connector.py"
       - "backend/app/workers/notino_runtime.py"
       - "backend/app/workers/legacy_runtime.py"
@@ -24,6 +33,15 @@ on:
       - refactor/catalog-first-architecture
     paths:
       - "backend/app/connectors/notino_feed.py"
+      - "backend/app/connectors/notino_public.py"
+      - "backend/tests/test_notino_public_connector.py"
+      - "backend/app/offers/ingestion.py"
+      - "backend/app/offers/persistence.py"
+      - "backend/app/pricing/offer_refresh.py"
+      - "backend/app/search/catalog.py"
+      - "backend/scrapers/notino/scraper.py"
+      - "tests/test_notino_search_adapter.py"
+      - "tests/test_catalog_first_search.py"
       - "backend/tests/test_notino_feed_connector.py"
       - "backend/app/workers/notino_runtime.py"
       - "backend/app/workers/legacy_runtime.py"
@@ -56,6 +74,11 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m unittest discover -s tests -p 'test_notino_feed_connector.py' -v
+      - name: Test direct Notino storefront connector
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+        run: python -m unittest discover -s tests -p 'test_notino_public_connector.py' -v
       - name: Test Notino canonical discovery filter
         working-directory: backend
         env:
