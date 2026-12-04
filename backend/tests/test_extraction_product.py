@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import unittest
 
-from app.extraction.product import extract_price_stock_observation, extract_product_record, extract_price_stock_observation
+from app.extraction.product import (
+    extract_offer_records,
+    extract_price_stock_observation,
+    extract_product_record,
+)
 
 
 class FakeConnector:
@@ -44,6 +48,75 @@ class ExtractionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.provenance.source_reference, "https://shop.example/p/sku-3")
         self.assertEqual(result.raw_payload["source"], "retailer_jsonld")
         self.assertNotIn("_connector_provenance", result.raw_payload)
+
+
+    async def test_extracts_multiple_offers_with_distinct_retailer_identities(self):
+        class MultiOfferConnector(FakeConnector):
+            async def fetch_offers(self, product_key):
+                return (
+                    {
+                        "external_product_id": "SKU-100",
+                        "product_url": "https://shop.example/p/100",
+                        "price": "49.90",
+                    },
+                    {
+                        "external_product_id": "SKU-200",
+                        "product_url": "https://shop.example/p/200",
+                        "price": "59.90",
+                    },
+                )
+
+        records = await extract_offer_records(MultiOfferConnector(), "parent-1")
+        self.assertEqual(
+            [record.external_product_id for record in records],
+            ["SKU-100", "SKU-200"],
+        )
+        self.assertEqual(
+            [record.provenance.external_product_id for record in records],
+            ["SKU-100", "SKU-200"],
+        )
+        self.assertEqual(records[0].raw_payload["price"], "49.90")
+        self.assertEqual(records[1].raw_payload["price"], "59.90")
+
+    async def test_single_legacy_offer_inherits_requested_product_identity(self):
+        records = await extract_offer_records(FakeConnector(), "SKU-1")
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].external_product_id, "SKU-1")
+        self.assertEqual(records[0].raw_payload["external_product_id"], "SKU-1")
+
+    async def test_rejects_multiple_offers_without_distinct_external_ids(self):
+        class AmbiguousConnector(FakeConnector):
+            async def fetch_offers(self, product_key):
+                return ({"price": "10.00"}, {"price": "11.00"})
+
+        with self.assertRaisesRegex(ValueError, "distinct external_product_id"):
+            await extract_offer_records(AmbiguousConnector(), "parent-1")
+
+    async def test_rejects_duplicate_external_ids_in_multiple_offers(self):
+        class DuplicateConnector(FakeConnector):
+            async def fetch_offers(self, product_key):
+                return (
+                    {"external_product_id": "SKU-1", "price": "10.00"},
+                    {"external_product_id": "SKU-1", "price": "11.00"},
+                )
+
+        with self.assertRaisesRegex(ValueError, "duplicate external_product_id"):
+            await extract_offer_records(DuplicateConnector(), "parent-1")
+
+    async def test_rejects_malformed_offer_sequence(self):
+        class BrokenOffersConnector(FakeConnector):
+            async def fetch_offers(self, product_key):
+                return {"external_product_id": "SKU-1"}
+
+        with self.assertRaisesRegex(TypeError, "sequence of mappings"):
+            await extract_offer_records(BrokenOffersConnector(), "SKU-1")
+
+    async def test_empty_offer_sequence_is_valid(self):
+        class EmptyOffersConnector(FakeConnector):
+            async def fetch_offers(self, product_key):
+                return ()
+
+        self.assertEqual(await extract_offer_records(EmptyOffersConnector(), "SKU-1"), ())
 
     async def test_missing_product_remains_none(self):
         result = await extract_product_record(FakeConnector(), "missing")
