@@ -62,8 +62,8 @@ def _fragrance_name_from_title(title: str, brand: str | None) -> str:
     return normalized_title
 
 
-def _gtin_metadata_conflicts(session: Session, variant: ProductVariant, record: dict) -> list[str]:
-    """Reject a valid GTIN when supplied product metadata contradicts its variant."""
+def _variant_metadata_conflicts(session: Session, variant: ProductVariant, record: dict) -> list[str]:
+    """Reject an identifier match when supplied metadata contradicts its variant."""
     fragrance = session.get(Fragrance, variant.fragrance_id)
     brand = session.get(Brand, fragrance.brand_id) if fragrance is not None else None
     if fragrance is None or brand is None:
@@ -221,7 +221,7 @@ def resolve_canonical_variant(
             variant = session.get(ProductVariant, next(iter(evidence_variant_ids)))
             if variant is None:
                 return CanonicalMatchResult(None, "gtin_canonical_variant_missing")
-            conflicts = _gtin_metadata_conflicts(session, variant, record)
+            conflicts = _variant_metadata_conflicts(session, variant, record)
             if conflicts:
                 return CanonicalMatchResult(
                     None, "gtin_metadata_conflict:" + ",".join(conflicts)
@@ -257,6 +257,14 @@ def resolve_canonical_variant(
             return CanonicalMatchResult(None, "retailer_identity_conflict")
         known_variant_id = retailer_variant_id or offer_variant_id
         if known_variant_id is not None:
+            known_variant = session.get(ProductVariant, known_variant_id)
+            if known_variant is None:
+                return CanonicalMatchResult(None, "retailer_identity_target_missing")
+            conflicts = _variant_metadata_conflicts(session, known_variant, record)
+            if conflicts:
+                return CanonicalMatchResult(
+                    None, "retailer_identity_metadata_conflict:" + ",".join(conflicts)
+                )
             return CanonicalMatchResult(CanonicalMatch(
                 known_variant_id, "store_external_id",
                 Decimal("0.990"), "known_store_external_product_association"
