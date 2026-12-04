@@ -481,3 +481,24 @@ def test_product_parser_accepts_matching_concentration_from_page_slug():
     )
     assert row is not None
     assert row["url"].endswith("p-15676582/")
+
+
+def test_generic_parfum_concentration_is_distinct_from_eau_de_parfum():
+    assert scraper._query_matches_name(
+        "Dior Sauvage Parfum",
+        "Dior Sauvage Parfum",
+        evidence="https://www.notino.fr/dior/sauvage-parfum/p-123456/",
+    )
+    assert not scraper._query_matches_name(
+        "Dior Sauvage Eau de Parfum",
+        "Dior Sauvage Parfum",
+        evidence="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/",
+    )
+
+
+def test_parfum_d_empire_name_is_not_mistaken_for_concentration():
+    assert scraper._query_matches_name(
+        "Parfum d'Empire Eau de Parfum",
+        "Parfum d'Empire Eau de Parfum",
+        evidence="https://www.notino.fr/parfum-d-empire/eau-de-parfum/p-123456/",
+    )
