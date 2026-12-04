@@ -659,15 +659,20 @@ def test_public_offer_rejects_missing_concentration_evidence():
 
 def test_incomplete_page_title_can_use_url_concentration_but_not_missing_size():
     html = (
-        '<h1>Sauvage pour homme</h1>'
+        '<h1>Dior Sauvage pour homme</h1>'
         '<meta property="product:price:amount" content="89.90">'
         '<meta property="product:price:currency" content="EUR">'
     )
     url = "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/"
     row = scraper._parse_product(url, html, "Dior Sauvage Eau de Parfum")
-    # Identity can be verified, but a page-wide price without a bottle size
-    # must not become a variant-level offer.
-    assert row is None
+    # Identity and concentration can be verified, but a page-wide price
+    # without a bottle size must not become a variant-level offer.
+    assert row is not None
+    assert row["concentration"] == "Eau de Parfum"
+    assert row["size_ml"] is None
+    assert scraper._normalise_public_offer(
+        {**row, "price_num": row["price_num"]}, "Dior Sauvage Eau de Parfum"
+    ) is None
 
 
 def test_capacity_parser_converts_units_and_rejects_multiple_sizes():
