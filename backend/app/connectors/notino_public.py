@@ -18,12 +18,35 @@ from scrapers.notino import scraper
 
 class NotinoPublicStorefrontConnector(StoreConnector):
     store_key = "notino"
+    # Discovery seeds are deliberately broader than a handful of hero products.
+    # Operators can replace them per deployment with the SCENTHUNTER_DISCOVERY_QUERIES_NOTINO
+    # setting; the default still remains bounded and retailer-specific.
     DEFAULT_QUERIES = (
-        "French Avenue Liquid Brun Eau de Parfum",
-        "Dior Sauvage Eau de Parfum",
-        "Bleu de Chanel Eau de Parfum",
-        "Yves Saint Laurent Y Eau de Parfum",
-        "Acqua di Gio Profondo Eau de Parfum",
+        "parfum",
+        "eau de parfum",
+        "eau de toilette",
+        "eau de cologne",
+        "extrait de parfum",
+        "Dior parfum",
+        "Chanel parfum",
+        "Yves Saint Laurent parfum",
+        "Giorgio Armani parfum",
+        "Lancôme parfum",
+        "Guerlain parfum",
+        "Hermès parfum",
+        "Jean Paul Gaultier parfum",
+        "Prada parfum",
+        "Valentino parfum",
+        "Versace parfum",
+        "Rabanne parfum",
+        "Givenchy parfum",
+        "Burberry parfum",
+        "Maison Margiela parfum",
+        "Tom Ford parfum",
+        "Carolina Herrera parfum",
+        "Narciso Rodriguez parfum",
+        "Azzaro parfum",
+        "Montblanc parfum",
     )
 
     def __init__(self) -> None:
