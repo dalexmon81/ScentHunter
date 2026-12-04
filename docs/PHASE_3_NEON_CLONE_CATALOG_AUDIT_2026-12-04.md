@@ -1,133 +1,105 @@
-# ScentHunter — verifica catalogo sul clone Neon
+# Phase 3 — Neon clone catalog verification
 
-**Data verifica:** 2026-12-04  
-**Modalità:** esclusivamente lettura SQL (SET TRANSACTION READ ONLY)  
-**Esito:** integrità referenziale del catalogo verificata; ricerca SQL su dati canonici verificata; smoke test HTTP dell'API sul clone 0007 ancora da eseguire.
+**Date:** 2026-12-04  
+**Target:** Neon branch `phase0-restore-test-2026-12-03` (`br-orange-unit-ba8jyfps`)  
+**Database:** `scenthunter_offerfirst`  
+**Schema revision:** `0007_catalog_identity`  
+**Mode:** read-only SQL inspection; no migration, worker, seed, or write operation.
 
-## 1. Clone effettivamente ispezionato
+## Clone and catalog inventory
 
-La precedente copia `scenthunter-release-restore-check-2026-11-24` è ferma alla revisione `0006_postgres_ingestion_queue` e non è stata usata come riferimento finale.
+The clone was selected from the current Neon branch inventory. The older `scenthunter-release-restore-check-2026-11-24` branch is revision 0006 and was not used for the Phase 3 0007 verification.
 
-La copia di restore più recente attualmente presente nel progetto Neon è:
-
-| Campo | Valore |
-|---|---|
-| Progetto | Scenthunter |
-| Project ID | square-math-01119225 |
-| Branch | phase0-restore-test-2026-12-03 |
-| Branch ID | br-orange-unit-ba8jyfps |
-| Branch padre | offer-first-postgres-cutover (br-red-night-ba3reqhp) |
-| Database | scenthunter_offerfirst |
-| PostgreSQL | 18 |
-| Alembic | 0007_catalog_identity |
-| Stato branch | ready |
-| Dimensione logica | circa 524 MB |
-
-Il branch è un clone figlio del ramo operativo offer-first-postgres-cutover, non il branch predefinito production. Il clone documentato in precedenza come phase0-restore-drill-2026-12-01 (br-super-union-bazl2yhp) non compare più nell'inventario Neon attuale; per questa verifica è stata quindi usata la copia disponibile del 3 dicembre, che contiene la revisione 0007.
-
-## 2. Schema e volume del catalogo
-
-La revisione è 0007_catalog_identity e sono presenti 20 tabelle applicative, incluse store_products, brand_aliases, fragrance_aliases, product_variant_aliases e product_variant_gtins. Sono presenti 27 vincoli foreign-key.
-
-| Tabella / entità | Righe |
+| Entity | Rows |
 |---|---:|
-| brands | 65 |
-| fragrances | 1.403 |
-| product_variants | 556 |
-| stores | 13 |
-| store_products | 33.250 |
-| offers | 183 |
-| price_history | 15.214 |
-| ingestion_raw | 102.321 |
-| ingestion_runs | 105.821 |
-| match_audit | 684 |
-| product_variant_gtins | 12 |
-| brand_aliases | 0 |
-| fragrance_aliases | 0 |
-| product_variant_aliases | 0 |
-| discovery_runs | 0 |
-| extraction_runs | 0 |
+| Brands | 65 |
+| Fragrances | 1,403 |
+| Product variants | 556 |
+| Stores | 13 |
+| Store products | 33,250 |
+| Offers | 183 |
+| Price history | 15,214 |
+| Raw ingestion records | 102,321 |
+| Ingestion runs | 105,821 |
+| Match audit records | 684 |
+| Product variant GTIN records | 12 |
 
-## 3. Associazioni e integrità referenziale
+The 0007 clone contains 20 application tables and 27 foreign-key constraints.
 
-**Esito positivo sui collegamenti verificati:**
+## Referential-integrity results
 
-- Tutti i 33.250 record store_products hanno uno store valido.
-- I 167 store_products in stato active sono tutti collegati a una ProductVariant; nessun record attivo è rimasto senza variante.
-- Gli altri 33.083 record sono in stato discovered: sono riferimenti scoperti non ancora promossi a identità canoniche, non offerte pubblicate.
-- Nessun ingestion_raw ha uno store mancante, una relazione store_product_id rotta, uno store diverso da quello del relativo StoreProduct, o una variante inesistente.
-- Tutte le 183 offerte hanno store, variante e record raw esistenti.
-- Per tutte le 183 offerte il record raw è promoted, punta alla stessa variante e allo stesso store dell'offerta, e c'è un MatchAudit corrispondente.
-- Nessun record PriceHistory orfano: 0 riferimenti a offerte inesistenti.
+All the following checks returned zero violations:
 
-Le 183 offerte sono distribuite così:
+- StoreProduct records with a missing store.
+- StoreProduct records with a broken ProductVariant reference.
+- Active StoreProduct records without a canonical ProductVariant.
+- IngestionRaw records with a missing store.
+- IngestionRaw records with a broken StoreProduct reference or a store mismatch.
+- IngestionRaw records with a broken ProductVariant reference.
+- Offers with a missing store, variant, or raw-ingestion record.
+- Offers whose raw record is not promoted, whose store/variant differs from the offer, or which lack a matching MatchAudit record.
+- PriceHistory records pointing to a missing offer.
 
-| Retailer | Offerte |
-|---|---:|
-| Notino FR | 108 |
-| Bplatz | 28 |
-| Sabina ES | 24 |
-| Deloox BE | 7 |
-| Easycosmetic DE | 7 |
-| Parfumzentrum DE | 7 |
-| Orioudh | 2 |
+All 167 active StoreProduct records are linked to a canonical variant. The remaining 33,083 StoreProduct records are in `discovered` state and are not published offers.
 
-181 offerte appartengono a retailer con stato active; le 2 offerte di Orioudh sono associate a uno store in stato quarantined, quindi non devono essere pubblicate nella ricerca.
+Offer counts by retailer: Notino FR 108, Bplatz 28, Sabina ES 24, Deloox BE 7, Easycosmetic DE 7, Parfumzentrum DE 7, Orioudh 2. The two Orioudh offers belong to a quarantined store and are not eligible for public search.
 
-## 4. Verifica della ricerca e delle identità prodotto
+## Product search and variant identity
 
-Le interrogazioni sul catalogo canonico hanno trovato correttamente questi prodotti e varianti:
+Read-only canonical joins confirmed:
 
-| Ricerca | Identità canonica trovata | Risultati retailer nel controllo storico |
-|---|---|---|
-| Liquid Brun | French Avenue — Eau de Parfum — 100 ml | Bplatz €31,00; Sabina €38,49 |
-| Liquid Brun Limited Edition | French Avenue — Extrait de Parfum — 150 ml | Bplatz €38,89 (out of stock); Sabina €46,95 |
-| Vulcan Feu | French Avenue — Eau de Parfum — 100 ml | Sabina €40,37 |
+- French Avenue — Liquid Brun — Eau de Parfum — 100 ml.
+- French Avenue — Liquid Brun Limited Edition — Extrait de Parfum — 150 ml.
+- French Avenue — Vulcan Feu — Eau de Parfum — 100 ml.
 
-**Liquid Brun** e **Liquid Brun Limited Edition** sono due identità distinte: non risultano fuse nella stessa variante. Anche concentrazione e formato sono distinti.
+Liquid Brun and Liquid Brun Limited Edition are separate fragrance/variant identities; concentration and size are not conflated.
 
-Il controllo storico delle offerte è stato calcolato con riferimento al timestamp 2026-12-03T04:00:00Z, quando i campioni sopra riportati rientravano nella finestra di freschezza. È una verifica SQL di catalogo e collegamenti, non una chiamata HTTP all'API.
+At the historical snapshot time `2026-12-03T04:00:00Z`, eligible offer rows included:
 
-## 5. Limite di freschezza: ricerca pubblica al momento della verifica
+| Product | Retailer | Price | Availability |
+|---|---|---:|---|
+| Liquid Brun 100 ml EDP | Bplatz | €31.00 | In stock |
+| Liquid Brun 100 ml EDP | Sabina | €38.49 | In stock |
+| Liquid Brun Limited Edition 150 ml Extrait | Bplatz | €38.89 | Out of stock |
+| Liquid Brun Limited Edition 150 ml Extrait | Sabina | €46.95 | In stock |
+| Vulcan Feu 100 ml EDP | Sabina | €40.37 | In stock |
 
-Il database riportava:
+The updated test derives a historical search timestamp from the clone's latest captured offer plus one hour. For this clone, that is `2026-12-03T04:33:07.251Z`. A separate read-only SQL check confirmed the Vulcan Feu/Sabina offer is still valid at that time and meets the historical freshness, currency, match-audit, store, and variant requirements.
 
-- timestamp DB: 2026-12-04T08:40:17Z;
-- offerta più recente: 2026-12-03T03:33:07Z;
-- offerte catturate nelle ultime 24 ore: **0**;
-- offerte catturate nelle ultime 48 ore: 167.
+## Freshness and public search
 
-Il codice backend/app/search/catalog.py esclude dalla ricerca pubblica le offerte più vecchie di 24 ore e mostra un prodotto solo se rimane almeno un'offerta verificata e fresca. Di conseguenza, **una ricerca pubblica eseguita adesso su questo clone deve restituire zero prodotti/offerte pubblicabili**. Questo è coerente con la regola di freschezza; non dimostra un errore di associazione del catalogo.
+At the database inspection time `2026-12-04T08:40:17Z`, the newest captured offer was `2026-12-03T03:33:07Z`. There were zero offers captured in the preceding 24 hours and 167 in the preceding 48 hours.
 
-## 6. Copertura alias e GTIN
+The public catalog applies a 24-hour freshness rule. Thus, at the current inspection time, the correct public API result for this historical clone is an empty product/offer result. The test now separates two assertions:
+1. historical canonical search returns a product with nested retailer offers at a timestamp when the snapshot's offers were fresh;
+2. current HTTP status/search endpoints complete successfully and do not expose stale offers.
 
-Le tre tabelle alias sono presenti ma vuote:
+## Additional coverage limitations
 
-- brand_aliases: 0;
-- fragrance_aliases: 0;
-- product_variant_aliases: 0.
+- `brand_aliases`, `fragrance_aliases`, and `product_variant_aliases` are present but empty.
+- All 12 `product_variant_gtins` records have `legacy` verification status; none is verified.
+- Alias and verified-GTIN completeness are therefore not certified by this clone.
 
-I 12 record product_variant_gtins risultano tutti con stato legacy; non ci sono GTIN in stato verified.
+## Automation and validation
 
-Quindi la ricerca per nome canonico e le associazioni delle offerte sono state verificate, ma **la copertura di alias e GTIN verificati non è dimostrata da questo clone**.
+Updated `backend/scripts/restore_readonly_smoke.py` in PR #1069 to:
+- assert 0007 StoreProduct, ingestion, offer, match-audit, and price-history relationships;
+- run canonical search against the clone's historical offer time;
+- exercise `GET /api/catalog/status` and `GET /api/catalog/search` at current time;
+- accept an empty current search only when status confirms zero currently publishable offers;
+- retain the 0006 compatibility path and retailer URL-domain validation;
+- keep database identity, transaction-read-only, and least-privilege guards.
 
-## 7. Controllo non saltato e smoke test API
+GitHub Actions syntax-validation job for commit `4d14f813227c5a1f082f7464612bcc9bb5cc2cee` completed successfully (run `47300540365`). The manual-only job `Catalog status and search against disposable Neon clone` was skipped by design on the pull request. The live HTTP smoke against the current 0007 clone is therefore **not yet certified**; it requires a manual workflow dispatch with `RESTORE_DRILL_DATABASE_URL` pointing to this exact disposable branch and a SELECT-only database role.
 
-Le interrogazioni SQL di questa verifica sono state eseguite direttamente sul branch clone, in transazioni read-only. Non sono state eseguite migrazioni, seed, worker, retry, deploy o scritture. Il branch risultava con written_data_bytes = 0 nell'inventario Neon.
+## Final status
 
-Il workflow GitHub .github/workflows/neon-restore-readonly-smoke.yml è invece manuale (workflow_dispatch) e richiede il secret RESTORE_DRILL_DATABASE_URL con una connessione SELECT-only dedicata. Il suo ramo 0007 esegue davvero GET /api/catalog/status e GET /api/catalog/search; il controllo richiede almeno un'offerta pubblicabile.
+- **PASS:** clone 0007 schema and catalog inventory.
+- **PASS:** referential-integrity checks for StoreProduct, ingestion, Offer, MatchAudit, and PriceHistory.
+- **PASS:** historical canonical product search and nested retailer-offer matching, confirmed by read-only database queries.
+- **PASS:** public-search freshness expectation (zero current offers) is consistent with the 24-hour rule.
+- **PASS:** smoke-harness syntax validation.
+- **NOT YET CERTIFIED:** live HTTP smoke against this exact 0007 clone; the manual-only job has not been dispatched with a verified clone-specific credential.
+- **NOT COVERED:** alias and verified-GTIN completeness.
 
-La run storica 45463636458 del 24 novembre è verde, ma il relativo clone era alla revisione 0006 e il relativo script seguiva il percorso SQL compatibile con 0006. **Non è una prova dello smoke HTTP sul clone 0007 attuale.**
-
-Non è stato possibile confermare che RESTORE_DRILL_DATABASE_URL punti al branch attuale, né avviare il workflow con gli strumenti GitHub disponibili in questa sessione. Inoltre, con i dati attuali, la ricerca HTTP al tempo corrente fallirebbe correttamente per assenza di offerte fresche nelle ultime 24 ore. Per completare il gate applicativo occorre puntare il secret al branch br-orange-unit-ba8jyfps con un ruolo SELECT-only e rendere il test consapevole del timestamp dello snapshot (oppure acquisire offerte fresche sul clone, senza avviare worker operativi).
-
-## 8. Conclusione
-
-- **PASS:** clone 0007 disponibile e leggibile; schema e conteggi catalogo verificati.
-- **PASS:** relazioni StoreProduct → Store, StoreProduct → ProductVariant, Offer → Store/ProductVariant/IngestionRaw/MatchAudit e PriceHistory → Offer senza orfani nei controlli eseguiti.
-- **PASS:** ricerca SQL di prodotti canonici e distinzione Liquid Brun / Liquid Brun Limited Edition.
-- **ATTENZIONE:** nessuna offerta è fresca entro 24 ore al timestamp corrente del clone; la ricerca pubblica deve quindi restituire zero risultati.
-- **ATTENZIONE:** alias vuoti e GTIN tutti legacy.
-- **NON ANCORA CERTIFICATO:** smoke HTTP dei due endpoint sul clone 0007 corrente. La run storica 0006 non sostituisce questa prova.
-
-**Nessuna modifica è stata apportata al branch Neon operativo o al branch Neon predefinito production.**
+No production Neon branch was modified. No database writes or migrations were performed.
