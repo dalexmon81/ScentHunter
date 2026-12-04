@@ -145,6 +145,17 @@ def persist_bplatz_record(
                 retailer_product_id=external_id,
             )
 
+    currency_explicit = bool(raw_record.get("currency_explicit")) or any(
+        isinstance(raw_record.get(field), str) and raw_record[field].strip()
+        for field in ("currency", "currency_code", "currencyCode")
+    )
+    if not currency_explicit:
+        return BplatzPhase2Result(
+            raw_id, "matched", fragrance_id=resolved_fragrance_id,
+            product_variant_id=resolved_variant_id,
+            reason="currency_not_explicit_in_source",
+        )
+
     if (
         not isinstance(normalized.price, Decimal)
         or not normalized.price.is_finite()
