@@ -1568,7 +1568,8 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         if not name:
             continue
         if not _query_matches_name(
-            f"{brand} {name}".strip(), query, evidence=_record_url
+            f"{brand} {name}".strip(), query,
+            evidence=_record_url or safe_url,
         ):
             continue
         selected = record
