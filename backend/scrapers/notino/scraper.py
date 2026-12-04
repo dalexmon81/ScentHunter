@@ -1323,7 +1323,10 @@ def _reader_product(session: requests.Session, candidate: Dict[str, Any], query:
         return None
     concentration = _extract_concentration(text) or _extract_concentration(name) or _extract_concentration(candidate.get("card_text")) or _extract_concentration(candidate.get("url"))
     gender = _gender_marker(text) or _gender_marker(name) or _gender_marker(candidate.get("card_text"))
-    return result(name, price, stock, candidate["url"], size, concentration, gender, brand=structured_brand or candidate.get("brand", ""))
+    return result(
+        name, price, stock, candidate["url"], size, concentration, gender,
+        brand=structured_brand or candidate.get("brand", "") or _brand_from_product_url(candidate["url"]),
+    )
 
 
 def result(
@@ -1611,6 +1614,24 @@ def _allowed_url(raw_url: str, base: str = BASE_URL) -> Optional[str]:
     return urlunparse(("https", "www.notino.fr", path, "", "", ""))
 
 
+def _brand_from_product_url(url: Any) -> str:
+    """Use Notino's first product-path segment as a fallback brand signal."""
+    safe_url = _allowed_url(str(url or ""), BASE_URL)
+    if not safe_url:
+        return ""
+    segments = [part for part in urlparse(safe_url).path.split("/") if part]
+    if not segments:
+        return ""
+    words = re.sub(r"[-_]+", " ", segments[0]).split()
+    if not words:
+        return ""
+    minor = {"de", "di", "da", "del", "della", "van", "von", "la", "le"}
+    return " ".join(
+        word.lower() if index and word.casefold() in minor else word.capitalize()
+        for index, word in enumerate(words)
+    )
+
+
 def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
     """Parse one Notino.fr product page using destination-page identity and offer evidence."""
     safe_url = _allowed_url(url, BASE_URL)
@@ -1644,6 +1665,7 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         return None
 
     name, brand, _record_url, structured_price, structured_size = selected_evidence
+    brand = brand or _brand_from_product_url(safe_url)
     if heading_name and not _query_matches_name(
         f"{brand} {heading_name}".strip(), query, evidence=safe_url
     ):
@@ -1775,7 +1797,7 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
         return None
 
     name = _clean(item.get("name") or item.get("title") or "")
-    brand = _clean(item.get("brand") or "")
+    brand = _clean(item.get("brand") or "") or _brand_from_product_url(safe_url)
     if not name or not _query_matches_name(
         f"{brand} {name}".strip(), query,
         evidence=(
