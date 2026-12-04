@@ -221,7 +221,7 @@ class CanonicalGtinImportTests(unittest.TestCase):
     def test_seeded_dior_sauvage_edp_100ml_matches_notino_gtin_in_disposable_sqlite(self):
         from sqlalchemy import create_engine, select, func
         from sqlalchemy.orm import Session
-        from app.models import Base, Store, ProductVariant, Offer
+        from app.models import Base, Store, ProductVariant, ProductVariantGtin, Offer
         from app.matching.canonical_matching import resolve_canonical_variant
 
         with tempfile.TemporaryDirectory() as temp:
@@ -258,6 +258,30 @@ class CanonicalGtinImportTests(unittest.TestCase):
                 with Session(engine) as session:
                     store = session.scalar(select(Store).where(Store.slug == "notino-fr"))
                     self.assertIsNotNone(store)
+                    result = resolve_canonical_variant(
+                        session,
+                        store_id=store.id,
+                        external_product_id="CJ-DIOR-SAU-EDP-100",
+                        record={
+                            "gtin": "3348901368247",
+                            "title": "Dior Sauvage Eau de Parfum 100 ml",
+                            "brand": "Dior",
+                            "concentration": "Eau de Parfum",
+                            "size_ml": 100,
+                        },
+                    )
+                    self.assertIsNone(result.match)
+                    self.assertEqual(result.reason, "no_canonical_variant_match")
+                    evidence = session.scalar(select(ProductVariantGtin).where(
+                        ProductVariantGtin.normalized_gtin == "3348901368247"
+                    ))
+                    self.assertIsNotNone(evidence)
+                    self.assertEqual(evidence.verification_status, "pending")
+                    # A catalog import preserves the code but cannot approve it.
+                    evidence.verification_status = "verified"
+                    evidence.source = "manual_review_test_fixture"
+                    evidence.verified_at = datetime.now(timezone.utc)
+                    session.flush()
                     result = resolve_canonical_variant(
                         session,
                         store_id=store.id,
