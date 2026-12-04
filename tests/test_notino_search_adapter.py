@@ -502,3 +502,36 @@ def test_parfum_d_empire_name_is_not_mistaken_for_concentration():
         "Parfum d'Empire Eau de Parfum",
         evidence="https://www.notino.fr/parfum-d-empire/eau-de-parfum/p-123456/",
     )
+
+
+def test_reader_product_uses_destination_url_when_heading_omits_concentration(monkeypatch):
+    product = {
+        "@type": "Product",
+        "name": "Sauvage pour homme",
+        "brand": {"name": "Dior"},
+        "offers": {"price": "89.90", "priceCurrency": "EUR"},
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        "<h1>Sauvage pour homme</h1>"
+    )
+
+    class Response:
+        text = html
+
+    monkeypatch.setattr(scraper, "_request", lambda *args, **kwargs: Response())
+    url = "https://www.notino.fr/dior/sauvage-eau-de-parfum-pour-homme/p-15676582/"
+    candidate = {
+        "url": url,
+        "name": "Dior Sauvage",
+        "card_text": "Dior Sauvage",
+        "source": "known-product-url",
+    }
+    row = scraper._reader_product(
+        object(), candidate, "Dior Sauvage Eau de Parfum", _allow_variants=False
+    )
+    assert row is not None
+    assert row["url"] == url
+    assert scraper._normalise_public_offer(
+        row, "Dior Sauvage Eau de Parfum"
+    ) is not None
