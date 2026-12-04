@@ -20,6 +20,9 @@ class RetailerOffer:
     availability: str | None = None
     retailer_image_url: str | None = None
     raw_payload: Mapping[str, Any] = field(default_factory=dict)
+    gtin_raw: str | None = None
+    gtin_normalized: str | None = None
+    gtin_validation_reason: str | None = None
 
     def __post_init__(self) -> None:
         if not self.retailer.strip():

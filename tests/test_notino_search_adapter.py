@@ -414,3 +414,394 @@ def test_public_search_rejects_french_aftershave_titles():
         "Dior Sauvage Eau de Parfum",
         "regression-test",
     ) is None
+
+
+def test_explicit_query_concentration_must_match_destination_url():
+    query = "Dior Sauvage Eau de Parfum"
+    assert scraper._query_matches_name(
+        "DIOR Sauvage pour homme", query,
+        evidence="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/",
+    )
+    assert not scraper._query_matches_name(
+        "DIOR Sauvage pour homme", query,
+        evidence="https://www.notino.fr/dior/sauvage-eau-de-toilette/p-123456/",
+    )
+    assert not scraper._query_matches_name(
+        "DIOR Sauvage pour homme", query,
+        evidence="https://www.notino.fr/dior/sauvage/p-123456/",
+    )
+
+
+def test_public_offer_rejects_concentration_mismatch_in_url():
+    offer = {
+        "name": "DIOR Sauvage pour homme",
+        "brand": "Dior",
+        "price": "63.00 €",
+        "size_ml": 200,
+        "url": "https://www.notino.fr/dior/sauvage-eau-de-toilette-pour-homme/p-513974/",
+    }
+    assert scraper._normalise_public_offer(
+        offer, "Dior Sauvage Eau de Parfum"
+    ) is None
+
+
+def test_product_parser_rejects_concentration_mismatch_from_page_slug():
+    product = {
+        "@type": "Product",
+        "name": "Sauvage pour homme",
+        "brand": {"name": "Dior"},
+        "offers": {"price": "63.00", "priceCurrency": "EUR"},
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        "<h1>Sauvage pour homme</h1>"
+    )
+    assert scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-toilette-pour-homme/p-513974/",
+        html,
+        "Dior Sauvage Eau de Parfum",
+    ) is None
+
+
+def test_product_parser_accepts_matching_concentration_from_page_slug():
+    product = {
+        "@type": "Product",
+        "name": "Sauvage pour homme 100 ml",
+        "brand": {"name": "Dior"},
+        "offers": {"price": "89.90", "priceCurrency": "EUR"},
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        "<h1>Sauvage pour homme</h1>"
+    )
+    row = scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-parfum-pour-homme/p-15676582/",
+        html,
+        "Dior Sauvage Eau de Parfum",
+    )
+    assert row is not None
+    assert row["url"].endswith("p-15676582/")
+
+
+def test_generic_parfum_concentration_is_distinct_from_eau_de_parfum():
+    assert scraper._query_matches_name(
+        "Dior Sauvage Parfum",
+        "Dior Sauvage Parfum",
+        evidence="https://www.notino.fr/dior/sauvage-parfum/p-123456/",
+    )
+    assert not scraper._query_matches_name(
+        "Dior Sauvage Eau de Parfum",
+        "Dior Sauvage Parfum",
+        evidence="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/",
+    )
+
+
+def test_parfum_d_empire_name_is_not_mistaken_for_concentration():
+    assert scraper._query_matches_name(
+        "Parfum d'Empire Eau de Parfum",
+        "Parfum d'Empire Eau de Parfum",
+        evidence="https://www.notino.fr/parfum-d-empire/eau-de-parfum/p-123456/",
+    )
+
+
+def test_reader_product_uses_destination_url_when_heading_omits_concentration(monkeypatch):
+    product = {
+        "@type": "Product",
+        "name": "Sauvage pour homme",
+        "brand": {"name": "Dior"},
+        "offers": {"price": "89.90", "priceCurrency": "EUR"},
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        "<h1>Sauvage pour homme 100 ml</h1>"
+    )
+
+    class Response:
+        text = html
+
+    monkeypatch.setattr(scraper, "_request", lambda *args, **kwargs: Response())
+    url = "https://www.notino.fr/dior/sauvage-eau-de-parfum-pour-homme/p-15676582/"
+    candidate = {
+        "url": url,
+        "name": "Dior Sauvage",
+        "card_text": "Dior Sauvage",
+        "source": "known-product-url",
+    }
+    row = scraper._reader_product(
+        object(), candidate, "Dior Sauvage Eau de Parfum", _allow_variants=False
+    )
+    assert row is not None
+    assert row["url"] == url
+    normalized = scraper._normalise_public_offer(
+        row, "Dior Sauvage Eau de Parfum 100 ml"
+    )
+    assert normalized is not None
+    assert normalized["size_ml"] == 100
+    assert normalized["concentration"] == "Eau de Parfum"
+
+
+def test_public_offer_rejects_price_without_specific_bottle_size():
+    offer = {
+        "name": "Dior Sauvage Eau de Parfum",
+        "brand": "Dior",
+        "price": "89.90 €",
+        "size_ml": None,
+        "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/",
+    }
+    assert scraper._normalise_public_offer(
+        offer, "Dior Sauvage Eau de Parfum"
+    ) is None
+
+
+def test_public_offer_rejects_explicit_size_conflict():
+    offer = {
+        "name": "Dior Sauvage Eau de Parfum 100 ml",
+        "brand": "Dior",
+        "price": "89.90 €",
+        "size_ml": 100,
+        "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/",
+    }
+    assert scraper._normalise_public_offer(
+        offer, "Dior Sauvage Eau de Parfum 50 ml"
+    ) is None
+
+
+def test_reader_product_does_not_infer_size_from_multiple_variant_options(monkeypatch):
+    product = {
+        "@type": "Product",
+        "name": "Sauvage pour homme",
+        "brand": {"name": "Dior"},
+        "offers": {"price": "89.90", "priceCurrency": "EUR"},
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        "<h1>Sauvage pour homme</h1><div>50 ml 100 ml</div>"
+    )
+
+    class Response:
+        text = html
+
+    monkeypatch.setattr(scraper, "_request", lambda *args, **kwargs: Response())
+    url = "https://www.notino.fr/dior/sauvage-eau-de-parfum-pour-homme/p-15676582/"
+    candidate = {"url": url, "name": "Dior Sauvage", "source": "known-product-url"}
+    row = scraper._reader_product(
+        object(), candidate, "Dior Sauvage Eau de Parfum", _allow_variants=False
+    )
+    assert row is not None
+    assert row["size_ml"] is None
+    assert scraper._normalise_public_offer(
+        row, "Dior Sauvage Eau de Parfum"
+    ) is None
+
+
+def test_destination_url_identifies_all_supported_concentration_classes():
+    cases = [
+        ("Eau de Parfum", "eau-de-parfum", "Eau de Parfum"),
+        ("Eau de Toilette", "eau-de-toilette", "Eau de Toilette"),
+        ("Eau de Cologne", "eau-de-cologne", "Eau de Cologne"),
+        ("Parfum", "parfum", "Parfum"),
+        ("Extrait", "extrait-de-parfum", "Extrait"),
+    ]
+    for requested, slug, expected in cases:
+        url = f"https://www.notino.fr/dior/sauvage-{slug}/p-123456/"
+        assert scraper._query_matches_name(
+            "Dior Sauvage pour homme", f"Dior Sauvage {requested}", evidence=url
+        )
+        assert scraper._extract_concentration(url) == expected
+
+
+def test_destination_url_rejects_each_conflicting_concentration_class():
+    cases = [
+        ("Eau de Parfum", "eau-de-toilette"),
+        ("Eau de Toilette", "eau-de-cologne"),
+        ("Eau de Cologne", "eau-de-parfum"),
+        ("Parfum", "eau-de-parfum"),
+        ("Extrait", "parfum"),
+    ]
+    for requested, actual_slug in cases:
+        url = f"https://www.notino.fr/dior/sauvage-{actual_slug}/p-123456/"
+        assert not scraper._query_matches_name(
+            "Dior Sauvage pour homme", f"Dior Sauvage {requested}", evidence=url
+        )
+
+
+def test_public_offer_uses_url_concentration_and_keeps_exact_size_variant():
+    item = {
+        "name": "Dior Sauvage pour homme",
+        "brand": "Dior",
+        "price_num": 89.90,
+        "size_ml": 100,
+        "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/",
+    }
+    normalized = scraper._normalise_public_offer(
+        item, "Dior Sauvage Eau de Parfum 100 ml"
+    )
+    assert normalized is not None
+    assert normalized["size_ml"] == 100
+    assert normalized["concentration"] == "Eau de Parfum"
+    assert scraper._normalise_public_offer(
+        {**item, "size_ml": 50}, "Dior Sauvage Eau de Parfum 100 ml"
+    ) is None
+
+
+def test_public_offer_rejects_missing_concentration_evidence():
+    item = {
+        "name": "Dior Sauvage pour homme",
+        "brand": "Dior",
+        "price_num": 89.90,
+        "size_ml": 100,
+        "url": "https://www.notino.fr/dior/sauvage/p-123456/",
+    }
+    assert scraper._normalise_public_offer(
+        item, "Dior Sauvage Eau de Parfum 100 ml"
+    ) is None
+
+
+def test_incomplete_page_title_can_use_url_concentration_but_not_missing_size():
+    html = (
+        '<h1>Dior Sauvage pour homme</h1>'
+        '<meta property="product:price:amount" content="89.90">'
+        '<meta property="product:price:currency" content="EUR">'
+    )
+    url = "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/"
+    row = scraper._parse_product(url, html, "Dior Sauvage Eau de Parfum")
+    # Identity and concentration can be verified, but a page-wide price
+    # without a bottle size must not become a variant-level offer.
+    assert row is not None
+    assert row["concentration"] == "Eau de Parfum"
+    assert row["size_ml"] is None
+    assert scraper._normalise_public_offer(
+        {**row, "price_num": row["price_num"]}, "Dior Sauvage Eau de Parfum"
+    ) is None
+
+
+def test_capacity_parser_converts_units_and_rejects_multiple_sizes():
+    assert scraper._extract_unique_size("Flacon 5 cl") == 50
+    assert scraper._extract_unique_size("Flacon 50 ml") == 50
+    assert scraper._extract_unique_size("Choisir 50 ml ou 100 ml") is None
+    assert scraper._extract_unique_size("Choisir 1.7 fl oz ou 3.4 fl oz") is None
+
+
+def test_public_offer_does_not_merge_distinct_capacity_variants():
+    base = {
+        "name": "Dior Sauvage Eau de Parfum",
+        "brand": "Dior",
+        "price_num": 89.90,
+        "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-123456/",
+    }
+    fifty = scraper._normalise_public_offer(
+        {**base, "size_ml": 50}, "Dior Sauvage Eau de Parfum 50 ml"
+    )
+    hundred = scraper._normalise_public_offer(
+        {**base, "size_ml": 100}, "Dior Sauvage Eau de Parfum 100 ml"
+    )
+    assert fifty is not None and fifty["size_ml"] == 50
+    assert hundred is not None and hundred["size_ml"] == 100
+    assert scraper._normalise_public_offer(
+        {**base, "size_ml": 50}, "Dior Sauvage Eau de Parfum 100 ml"
+    ) is None
+
+
+def test_clean_name_removes_notino_variant_count_and_campaign_suffix():
+    raw = (
+        "Yves Saint Laurent Y rechargeable pour homme 4 variantes de 63,40€ "
+        "La reduction s’applique a une selection de variantes du produit. "
+        "Code de reduction cyber"
+    )
+    assert scraper._clean_name(raw) == "Yves Saint Laurent Y rechargeable pour homme"
+
+
+def test_missing_notino_brand_is_recovered_from_product_url_path():
+    assert scraper._brand_from_product_url(
+        "https://www.notino.fr/yves-saint-laurent/y-eau-de-parfum-pour-homme/p-15775664/"
+    ) == "Yves Saint Laurent"
+    item = {
+        "name": "Yves Saint Laurent Y rechargeable pour homme",
+        "price_num": 63.40,
+        "size_ml": 60,
+        "url": "https://www.notino.fr/yves-saint-laurent/y-eau-de-parfum-pour-homme/p-15775664/",
+    }
+    normalized = scraper._normalise_public_offer(
+        item, "Yves Saint Laurent Y Eau de Parfum"
+    )
+    assert normalized is not None
+    assert normalized["brand"] == "Yves Saint Laurent"
+
+def test_reader_product_prefers_destination_url_over_unrelated_page_concentration(monkeypatch):
+    product = {
+        "@type": "Product",
+        "name": "Sauvage pour homme 100 ml",
+        "brand": {"name": "Dior"},
+        "offers": {"price": "89.90", "priceCurrency": "EUR"},
+    }
+    html = (
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        "<h1>Sauvage pour homme 100 ml</h1>"
+        "<section>Découvrez aussi Eau de Cologne dans nos recommandations.</section>"
+    )
+
+    class Response:
+        text = html
+
+    monkeypatch.setattr(scraper, "_request", lambda *args, **kwargs: Response())
+    url = "https://www.notino.fr/dior/sauvage-eau-de-parfum-pour-homme/p-15676582/"
+    candidate = {
+        "url": url,
+        "name": "Dior Sauvage",
+        "card_text": "Dior Sauvage",
+        "source": "known-product-url",
+    }
+    row = scraper._reader_product(
+        object(), candidate, "Dior Sauvage Eau de Parfum", _allow_variants=False
+    )
+    assert row is not None
+    assert row["concentration"] == "Eau de Parfum"
+    normalized = scraper._normalise_public_offer(
+        row, "Dior Sauvage Eau de Parfum 100 ml"
+    )
+    assert normalized is not None
+    assert normalized["concentration"] == "Eau de Parfum"
+
+def test_apish_smoke_call_cap_limits_provider_to_one_search_and_one_detail(monkeypatch):
+    monkeypatch.setenv("APISH_API_KEY", "test-secret")
+    calls = []
+
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return self.payload
+
+    def fake_get(url, params, headers, timeout):
+        calls.append((url, params))
+        if url.endswith("/search"):
+            return Response({"items": [
+                {"id": "15676518", "brand": "DIOR", "name": "Sauvage",
+                 "annotation": "Eau de Parfum",
+                 "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/"},
+                {"id": "15676519", "brand": "DIOR", "name": "Sauvage",
+                 "annotation": "Eau de Parfum",
+                 "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676519/"},
+            ]})
+        return Response({
+            "is_perfume": True, "brand": "DIOR", "name": "Sauvage",
+            "annotation": "Eau de Parfum",
+            "variants": [{
+                "id": "15676518", "size": "100 ml",
+                "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+                "price": {"value": 89.9, "currency": "EUR"}, "in_stock": True,
+            }],
+        })
+
+    monkeypatch.setattr(scraper.requests, "get", fake_get)
+    rows, diagnostics = scraper._search_apish(
+        "Dior Sauvage Eau de Parfum", max_product_details=1
+    )
+    assert len(calls) == 2
+    assert calls[0][0].endswith("/search")
+    assert calls[1][0].endswith("/product")
+    assert diagnostics["search_calls"] == 1
+    assert diagnostics["product_calls"] == 1
+    assert len(rows) == 1
