@@ -709,3 +709,20 @@ def test_clean_name_removes_notino_variant_count_and_campaign_suffix():
         "Code de reduction cyber"
     )
     assert scraper._clean_name(raw) == "Yves Saint Laurent Y rechargeable pour homme"
+
+
+def test_missing_notino_brand_is_recovered_from_product_url_path():
+    assert scraper._brand_from_product_url(
+        "https://www.notino.fr/yves-saint-laurent/y-eau-de-parfum-pour-homme/p-15775664/"
+    ) == "Yves Saint Laurent"
+    item = {
+        "name": "Yves Saint Laurent Y rechargeable pour homme",
+        "price_num": 63.40,
+        "size_ml": 60,
+        "url": "https://www.notino.fr/yves-saint-laurent/y-eau-de-parfum-pour-homme/p-15775664/",
+    }
+    normalized = scraper._normalise_public_offer(
+        item, "Yves Saint Laurent Y Eau de Parfum"
+    )
+    assert normalized is not None
+    assert normalized["brand"] == "Yves Saint Laurent"
