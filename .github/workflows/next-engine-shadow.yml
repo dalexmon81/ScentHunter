@@ -3,6 +3,7 @@ name: Next Engine Shadow Integration
 on:
   push:
     branches:
+      - main
       - integration/next-engine-shadow
   pull_request:
     branches:
