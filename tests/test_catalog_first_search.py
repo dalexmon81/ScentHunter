@@ -2,7 +2,6 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
 from types import SimpleNamespace
-from urllib.parse import quote
 
 import pytest
 import requests
@@ -261,38 +260,18 @@ def test_browser_demo_route_is_registered_and_uses_catalog_api():
 
 
 
-def test_notino_catalog_link_preserves_only_exact_validated_cj_destination():
+def test_notino_catalog_link_is_the_exact_product_destination():
     product_url = "https://www.notino.fr/french-avenue/liquid-brun/"
-    click_url = (
-        "https://anrdoezrs.net/click-123-456?url="
-        + quote(product_url, safe="")
-    )
-    assert validated_cj_offer_url(click_url, product_url) == click_url
-
     offer = SimpleNamespace(url=product_url)
-    raw = SimpleNamespace(raw_payload={"affiliate_url": click_url})
+    raw = SimpleNamespace(raw_payload={})
     for slug in ("notino", "notino-fr"):
         store = SimpleNamespace(slug=slug)
-        assert _display_offer_url(offer, store, raw) == click_url
-
-    wrong_destination = click_url.replace("liquid-brun", "other-product")
-    raw.raw_payload = {"affiliate_url": wrong_destination}
-    assert _display_offer_url(offer, store, raw) == product_url
-
-    raw.raw_payload = {
-        "affiliate_url": "https://evil.example/click?url=" + quote(product_url, safe="")
-    }
-    assert _display_offer_url(offer, store, raw) == product_url
+        assert _display_offer_url(offer, store, raw) == product_url
 
 
-
-def test_notino_affiliate_link_is_returned_by_catalog_search_api(pilot, monkeypatch):
+def test_notino_catalog_search_returns_direct_product_destination(pilot, monkeypatch):
     engine, result = pilot
     product_url = "https://www.notino.fr/french-avenue/liquid-brun/"
-    click_url = (
-        "https://anrdoezrs.net/click-123-456?url="
-        + quote(product_url, safe="")
-    )
     with Session(engine) as session:
         offer = session.get(Offer, result.offer_id)
         store = session.get(Store, offer.store_id)
@@ -304,8 +283,7 @@ def test_notino_affiliate_link_is_returned_by_catalog_search_api(pilot, monkeypa
         raw.raw_payload = {
             **dict(raw.raw_payload),
             "currency_explicit": True,
-            "source_updated_at": datetime.now(timezone.utc).isoformat(),
-            "affiliate_url": click_url,
+            "source": "notino_public_storefront",
         }
         session.commit()
 
@@ -321,7 +299,7 @@ def test_notino_affiliate_link_is_returned_by_catalog_search_api(pilot, monkeypa
     data = response.json()
     assert data["offer_count"] == 1
     returned_offer = data["results"][0]["offers"][0]
-    assert returned_offer["url"] == click_url
+    assert returned_offer["url"] == product_url
     assert returned_offer["product_url"] == product_url
 
 
