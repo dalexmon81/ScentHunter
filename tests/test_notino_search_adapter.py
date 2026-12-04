@@ -737,6 +737,29 @@ def test_missing_notino_brand_is_recovered_from_product_url_path():
     assert normalized is not None
     assert normalized["brand"] == "Yves Saint Laurent"
 
+def test_product_parser_does_not_infer_brand_from_url_when_title_disagrees():
+    product = {
+        "@type": "Product",
+        "name": "Sauvage Eau de Parfum 100 ml",
+        "offers": {
+            "@type": "Offer",
+            "price": "89.90",
+            "priceCurrency": "EUR",
+            "availability": "https://schema.org/InStock",
+        },
+    }
+    html = (
+        '<script type="application/ld+json">'
+        + json.dumps(product)
+        + '</script><h1>Sauvage Eau de Parfum 100 ml</h1>'
+    )
+    assert scraper._parse_product(
+        "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+        html,
+        "Dior Sauvage Eau de Parfum",
+    ) is None
+
+
 def test_reader_product_prefers_destination_url_over_unrelated_page_concentration(monkeypatch):
     product = {
         "@type": "Product",
