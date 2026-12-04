@@ -166,6 +166,16 @@ def record_match(session: Session, *, ingestion_raw_id: UUID,
         row.match_method = method
         row.match_confidence = confidence
         row.rejection_reason = None
+        if row.store_product_id is not None:
+            store_product = session.get(StoreProduct, row.store_product_id)
+            if store_product is None or store_product.store_id != row.store_id:
+                raise ValueError("store product identity does not belong to ingestion store")
+            if (
+                store_product.product_variant_id is not None
+                and store_product.product_variant_id != variant.id
+            ):
+                raise ValueError("retailer product is already linked to a different canonical variant")
+            store_product.product_variant_id = variant.id
     session.flush()
     return row.status
 
