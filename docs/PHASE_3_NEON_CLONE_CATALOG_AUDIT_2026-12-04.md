@@ -115,11 +115,17 @@ Quindi la ricerca per nome canonico e le associazioni delle offerte sono state v
 
 Le interrogazioni SQL di questa verifica sono state eseguite direttamente sul branch clone, in transazioni read-only. Non sono state eseguite migrazioni, seed, worker, retry, deploy o scritture. Il branch risultava con written_data_bytes = 0 nell'inventario Neon.
 
-Il workflow GitHub .github/workflows/neon-restore-readonly-smoke.yml è invece manuale (workflow_dispatch) e richiede il secret RESTORE_DRILL_DATABASE_URL con una connessione SELECT-only dedicata. Il suo ramo 0007 esegue davvero GET /api/catalog/status e GET /api/catalog/search; il controllo richiede almeno un'offerta pubblicabile.
+Il workflow GitHub .github/workflows/neon-restore-readonly-smoke.yml è stato aggiornato nella PR #1068. Nelle pull request esegue soltanto la validazione statica, senza esporre segreti. Dopo il merge su main, un push sulle relative path attiva lo smoke API con il secret RESTORE_DRILL_DATABASE_URL.
 
-La run storica 45463636458 del 24 novembre è verde, ma il relativo clone era alla revisione 0006 e il relativo script seguiva il percorso SQL compatibile con 0006. **Non è una prova dello smoke HTTP sul clone 0007 attuale.**
+Il nuovo harness:
+- richiede la revisione 0007_catalog_identity;
+- verifica current_setting('neon.branch_id') contro l'ID esatto br-orange-unit-ba8jyfps;
+- verifica database scenthunter_offerfirst, transaction_read_only=on e un ruolo senza privilegi elevati;
+- verifica conteggi canonici e collegamenti StoreProduct, Offer, MatchAudit e PriceHistory;
+- invoca realmente GET /api/catalog/status e GET /api/catalog/search;
+- accetta una risposta di ricerca completata e vuota solo quando lo status API segnala zero offerte pubblicabili, come previsto per questo snapshot storico senza offerte fresche.
 
-Non è stato possibile confermare che RESTORE_DRILL_DATABASE_URL punti al branch attuale, né avviare il workflow con gli strumenti GitHub disponibili in questa sessione. Inoltre, con i dati attuali, la ricerca HTTP al tempo corrente fallirebbe correttamente per assenza di offerte fresche nelle ultime 24 ore. Per completare il gate applicativo occorre puntare il secret al branch br-orange-unit-ba8jyfps con un ruolo SELECT-only e rendere il test consapevole del timestamp dello snapshot (oppure acquisire offerte fresche sul clone, senza avviare worker operativi).
+La run storica 45463636458 del 24 novembre è verde, ma il relativo clone era alla revisione 0006 e non certifica il clone 0007 attuale. Il check API live sulla PR #1068 risulta skipped intenzionalmente, perché il secret non viene esposto al codice della PR. **La certificazione API live resta subordinata alla run automatica post-merge su main.** Se il secret manca o punta a un altro branch, il job fallirà esplicitamente prima di eseguire le API.
 
 ## 8. Conclusione
 
@@ -128,6 +134,6 @@ Non è stato possibile confermare che RESTORE_DRILL_DATABASE_URL punti al branch
 - **PASS:** ricerca SQL di prodotti canonici e distinzione Liquid Brun / Liquid Brun Limited Edition.
 - **ATTENZIONE:** nessuna offerta è fresca entro 24 ore al timestamp corrente del clone; la ricerca pubblica deve quindi restituire zero risultati.
 - **ATTENZIONE:** alias vuoti e GTIN tutti legacy.
-- **NON ANCORA CERTIFICATO:** smoke HTTP dei due endpoint sul clone 0007 corrente. La run storica 0006 non sostituisce questa prova.
+- **IN PREPARAZIONE:** harness API aggiornato nella PR #1068; smoke API live previsto al push su main e non ancora eseguito. La run storica 0006 non sostituisce questa prova.
 
 **Nessuna modifica è stata apportata al branch Neon operativo o al branch Neon predefinito production.**
