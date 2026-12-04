@@ -120,7 +120,7 @@ class NotinoApiShConnector(StoreConnector):
         self.api_key = (api_key if api_key is not None else os.environ.get("APISH_API_KEY", "")).strip()
         self.discovery_query = (
             discovery_query if discovery_query is not None
-            else os.environ.get(f"SCENTHUNTER_NOTINO_APISH_QUERY_{self.country.upper()}", "")
+            else os.environ.get(f"SCENTHUNTER_NOTINO_APISH_QUERY_{self.country.upper()}", "parfum")
         ).strip()
         if not self.api_key:
             raise ValueError("APISH_API_KEY is required; connector remains disabled without it")
@@ -161,7 +161,7 @@ class NotinoApiShConnector(StoreConnector):
         item_id = str(item.get("id") or "").strip()
         return ({"id": item_id, "size": item.get("annotation"), "url": item.get("url")},) if item_id else ()
 
-    async def discover_products(
+    async def discover_page(
         self, *, cursor: str | None = None, limit: int = PAGE_SIZE
     ) -> DiscoveryPage:
         if limit != PAGE_SIZE:
@@ -216,9 +216,16 @@ class NotinoApiShConnector(StoreConnector):
         else:
             raise ConnectorUnavailable("API.SH Notino search returned an invalid next_page cursor")
         return DiscoveryPage(
-            products=tuple(discovered.values()),
+            items=tuple(discovered.values()),
             next_cursor=next_cursor,
+            has_more=next_cursor is not None,
         )
+
+    async def discover_products(
+        self, *, cursor: str | None = None, limit: int = PAGE_SIZE
+    ) -> Sequence[DiscoveredProduct]:
+        page = await self.discover_page(cursor=cursor, limit=limit)
+        return tuple(page.items)
 
     def _variant_record(self, detail: Mapping[str, Any], external_id: str) -> dict[str, Any] | None:
         variants = detail.get("variants")
