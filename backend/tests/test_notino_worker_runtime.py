@@ -162,15 +162,15 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
         statuses = ("promoted", "promoted", "pending", "matched", "rejected")
         with self.sessions() as session, session.begin():
             session.add(Offer(
-                store_id=self.store_id, external_product_id="CJ-1",
-                url="https://www.notino.fr/product/existing", price=20,
+                store_id=self.store_id, external_product_id="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-existing/",
+                url="https://www.notino.fr/dior/sauvage-eau-de-parfum/p-existing/", price=20,
                 currency="EUR", availability="in_stock", source="fixture", status="active",
             ))
         extracted = tuple(
             SimpleNamespace(
-                external_product_id=f"CJ-{index}",
-                raw_payload={"external_product_id": f"CJ-{index}"},
-                provenance=SimpleNamespace(as_dict=lambda key=f"CJ-{index}": {
+                external_product_id=f"https://www.notino.fr/dior/sauvage-eau-de-parfum/p-{index}/",
+                raw_payload={"external_product_id": f"https://www.notino.fr/dior/sauvage-eau-de-parfum/p-{index}/"},
+                provenance=SimpleNamespace(as_dict=lambda key=f"https://www.notino.fr/dior/sauvage-eau-de-parfum/p-{index}/": {
                     "connector_key": "notino",
                     "external_product_id": key,
                     "retrieved_at": "2026-12-04T00:00:00+00:00",
@@ -196,7 +196,7 @@ class NotinoWorkerRuntimeTests(unittest.TestCase):
         ):
             result = notino_runtime.handle_notino_fetch({
                 "store_id": str(self.store_id),
-                "external_product_id": "CJ-parent",
+                "external_product_id": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-parent/",
             })
 
         self.assertEqual(result["status"], "partial")
