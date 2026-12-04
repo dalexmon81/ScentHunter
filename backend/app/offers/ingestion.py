@@ -64,7 +64,17 @@ def persist_connector_record(
     )
 
     source_store = session.get(Store, store_id)
-    if connector.store_key == "notino" and source_store is not None and source_store.slug == "notino-fr" and not raw_record.get("source_updated_at"):
+    is_direct_notino = (
+        connector.store_key == "notino"
+        and source_store is not None
+        and source_store.slug == "notino-fr"
+        and raw_record.get("source") == "notino_public_storefront"
+    )
+    if (
+        connector.store_key == "notino" and source_store is not None
+        and source_store.slug == "notino-fr"
+        and not is_direct_notino and not raw_record.get("source_updated_at")
+    ):
         reason = "missing_retailer_source_updated_at"
         record_match(
             session, ingestion_raw_id=raw_id, product_variant_id=None,
