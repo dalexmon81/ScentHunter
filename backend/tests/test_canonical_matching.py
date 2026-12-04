@@ -635,6 +635,24 @@ class CanonicalMatchingTests(unittest.TestCase):
                 verification_status="verified",
             ),
         ])
+        # One reviewed locale-tagged alias per target market. Belgium is
+        # represented in Dutch here; its French locale is covered above.
+        for market, locale in (
+            ("LU", "lb-LU"), ("BE", "nl-BE"), ("FR", "fr-FR"),
+            ("DE", "de-DE"), ("IT", "it-IT"), ("NL", "nl-NL"),
+        ):
+            brand_alias = f"brand alias {market.lower()}"
+            fragrance_alias = f"fragrance alias {market.lower()}"
+            self.session.add(BrandAlias(
+                brand_id=self.brand.id, alias_text=brand_alias,
+                normalized_alias=brand_alias, locale=locale,
+                verification_status="verified",
+            ))
+            self.session.add(FragranceAlias(
+                fragrance_id=self.fragrance.id, alias_text=fragrance_alias,
+                normalized_alias=fragrance_alias, locale=locale,
+                verification_status="verified",
+            ))
         self.session.commit()
 
         self.assertEqual(
@@ -659,6 +677,25 @@ class CanonicalMatchingTests(unittest.TestCase):
             ),
             set(),
         )
+        for market, _locale in (
+            ("LU", "lb-LU"), ("BE", "nl-BE"), ("FR", "fr-FR"),
+            ("DE", "de-DE"), ("IT", "it-IT"), ("NL", "nl-NL"),
+        ):
+            with self.subTest(market=market):
+                self.assertEqual(
+                    _brand_ids_for_alias(
+                        self.session, f"brand alias {market.lower()}", market=market,
+                    ),
+                    {self.brand.id},
+                )
+                self.assertEqual(
+                    _fragrance_ids_for_alias(
+                        self.session, brand_ids={self.brand.id},
+                        fragrance_value=f"fragrance alias {market.lower()}",
+                        market=market,
+                    ),
+                    {self.fragrance.id},
+                )
 
 
 if __name__ == "__main__":
