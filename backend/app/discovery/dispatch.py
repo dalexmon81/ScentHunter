@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Sequence
 from uuid import UUID
 
-from app.connectors.base import DiscoveredProduct
+from app.connectors.base import DiscoveredProduct, DiscoveryPage
 
 
 @dataclass(frozen=True)
@@ -21,7 +21,7 @@ class DiscoveryDispatchResult:
 
 def dispatch_discovered_products(
     store_id: UUID,
-    products: Sequence[DiscoveredProduct],
+    products: Sequence[DiscoveredProduct] | DiscoveryPage,
     *,
     cursor: str | None,
     limit: int,
@@ -35,12 +35,23 @@ def dispatch_discovered_products(
     """
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
         raise ValueError("limit must be between 1 and 1000")
-    if cursor is not None and not str(cursor).isdigit():
-        raise ValueError("cursor must be a non-negative integer")
+    if isinstance(products, DiscoveryPage):
+        page = products
+        items = page.items
+        next_cursor = page.next_cursor if page.has_more else None
+    else:
+        items = tuple(products)
+        if cursor is not None and not str(cursor).isdigit():
+            raise ValueError("opaque cursors require DiscoveryPage")
+        next_cursor = str(int(cursor or 0) + len(items)) if len(items) == limit else None
+
+    repeated_cursor = next_cursor is not None and next_cursor == cursor
+    if repeated_cursor:
+        next_cursor = None
 
     queued = 0
     errors: list[str] = []
-    for product in products:
+    for product in items:
         try:
             enqueue_fetch(store_id, product.external_product_id)
             queued += 1
@@ -49,9 +60,9 @@ def dispatch_discovered_products(
                 f"enqueue_fetch:{product.external_product_id}:{type(exc).__name__}:{exc}"
             )
 
-    next_cursor = None
-    if len(products) == limit:
-        next_cursor = str(int(cursor or 0) + len(products))
+    if repeated_cursor:
+        errors.append("repeated_next_cursor")
+    elif next_cursor is not None:
         try:
             enqueue_next_page(store_id, cursor=next_cursor, limit=limit)
         except Exception as exc:
