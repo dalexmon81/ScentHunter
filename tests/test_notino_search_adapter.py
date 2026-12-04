@@ -761,3 +761,47 @@ def test_reader_product_prefers_destination_url_over_unrelated_page_concentratio
     )
     assert normalized is not None
     assert normalized["concentration"] == "Eau de Parfum"
+
+def test_apish_smoke_call_cap_limits_provider_to_one_search_and_one_detail(monkeypatch):
+    monkeypatch.setenv("APISH_API_KEY", "test-secret")
+    calls = []
+
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return self.payload
+
+    def fake_get(url, params, headers, timeout):
+        calls.append((url, params))
+        if url.endswith("/search"):
+            return Response({"items": [
+                {"id": "15676518", "brand": "DIOR", "name": "Sauvage",
+                 "annotation": "Eau de Parfum",
+                 "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/"},
+                {"id": "15676519", "brand": "DIOR", "name": "Sauvage",
+                 "annotation": "Eau de Parfum",
+                 "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676519/"},
+            ]})
+        return Response({
+            "is_perfume": True, "brand": "DIOR", "name": "Sauvage",
+            "annotation": "Eau de Parfum",
+            "variants": [{
+                "id": "15676518", "size": "100 ml",
+                "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
+                "price": {"value": 89.9, "currency": "EUR"}, "in_stock": True,
+            }],
+        })
+
+    monkeypatch.setattr(scraper.requests, "get", fake_get)
+    rows, diagnostics = scraper._search_apish(
+        "Dior Sauvage Eau de Parfum", max_product_details=1
+    )
+    assert len(calls) == 2
+    assert calls[0][0].endswith("/search")
+    assert calls[1][0].endswith("/product")
+    assert diagnostics["search_calls"] == 1
+    assert diagnostics["product_calls"] == 1
+    assert len(rows) == 1
