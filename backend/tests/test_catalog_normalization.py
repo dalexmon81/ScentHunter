@@ -109,8 +109,9 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(extract_size_from_text("Sauvage 100ml"), 100)
         self.assertEqual(extract_size_from_text("Sauvage 10 cl"), 100)
         self.assertEqual(extract_size_from_text("Sauvage 0.1 L"), 100)
-        self.assertEqual(extract_size_from_text("Sauvage 3.4 fl oz"), 101)
+        self.assertEqual(extract_size_from_text("Sauvage 3.4 fl oz"), 100)
         self.assertEqual(extract_size_from_text("Sauvage 1.7 fluid ounces"), 50)
+        self.assertEqual(extract_size_from_text("Sauvage 1 fl oz"), 30)
         self.assertIsNone(extract_size_from_text("Sauvage 3.4 oz"))
         self.assertIsNone(extract_size_from_text("Sauvage 50 ml + 50 ml"))
 
@@ -176,7 +177,7 @@ class NormalizationTests(unittest.TestCase):
         ):
             with self.subTest(volume=source):
                 self.assertEqual(extract_size_from_text(source), expected)
-        for source, expected in (("3.4 fl oz", 101), ("3,4 fl oz", 101), ("1.7 fluid ounces", 50)):
+        for source, expected in (("3.4 fl oz", 100), ("3,4 fl oz", 100), ("1.7 fluid ounces", 50), ("1 fl oz", 30)):
             with self.subTest(volume=source):
                 self.assertEqual(extract_size_from_text(source), expected)
         self.assertIsNone(extract_size_from_text("3.4 oz"))
