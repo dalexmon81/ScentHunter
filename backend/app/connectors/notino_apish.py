@@ -29,33 +29,29 @@ COUNTRIES = {"fr", "be", "de", "it", "nl"}
 PAGE_SIZE = 24
 PRODUCT_ID_RE = re.compile(r"/p-(\d+)(?:/|$)", re.I)
 
-_RESTRICTED_CONTENT_KEYS = {"description", "descriptions", "review", "reviews", "reviewtext", "reviewtexts"}
+_EVIDENCE_TOP_FIELDS = {
+    "id", "master_id", "catalog_master_id", "country", "shop", "brand", "name",
+    "annotation", "url", "is_perfume", "price", "in_stock", "availability",
+    "fetched_at", "cached", "credits_used",
+}
+_EVIDENCE_VARIANT_FIELDS = {
+    "id", "size", "url", "price", "in_stock", "availability", "ean", "gtin",
+    "product_code",
+}
 
 
-def _is_restricted_content_key(key: Any) -> bool:
-    normalized = re.sub(r"[^a-z0-9]", "", str(key).lower())
-    return (
-        normalized in _RESTRICTED_CONTENT_KEYS
-        or "image" in normalized
-        or normalized.startswith(("thumbnail", "picture", "gallery", "photo"))
-    )
-
-
-def _without_restricted_content(value: Any) -> Any:
-    """Return provider facts while excluding image, description and review content."""
-    if isinstance(value, Mapping):
-        cleaned: dict[str, Any] = {}
-        for key, item in value.items():
-            if _is_restricted_content_key(key):
-                continue
-            cleaned[str(key)] = _without_restricted_content(item)
-        return cleaned
-    if isinstance(value, list):
-        return [_without_restricted_content(item) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_without_restricted_content(item) for item in value)
-    return value
-
+def _provider_evidence(value: Any) -> dict[str, Any]:
+    """Keep only product identity, variant, price, stock and provider provenance."""
+    if not isinstance(value, Mapping):
+        return {}
+    cleaned = {key: value[key] for key in _EVIDENCE_TOP_FIELDS if key in value}
+    variants = value.get("variants")
+    if isinstance(variants, list):
+        cleaned["variants"] = [
+            {key: variant[key] for key in _EVIDENCE_VARIANT_FIELDS if key in variant}
+            for variant in variants if isinstance(variant, Mapping)
+        ]
+    return cleaned
 
 
 def _positive_decimal(value: Any) -> Decimal | None:
@@ -112,7 +108,7 @@ class NotinoApiShConnector(StoreConnector):
         country: str = "fr",
         api_key: str | None = None,
         discovery_query: str | None = None,
-        timeout_seconds: int = 30,
+        timeout_seconds: int = 120,
         session: Any | None = None,
     ) -> None:
         self.country = str(country).strip().lower()
@@ -200,8 +196,8 @@ class NotinoApiShConnector(StoreConnector):
                         "provider": "api_sh_notino",
                         "country": self.country,
                         "parent_product_id": str(item.get("id") or ""),
-                        "search_item": _without_restricted_content(item),
-                        "variant_hint": _without_restricted_content(variant),
+                        "search_item": _provider_evidence(item),
+                        "variant_hint": {key: variant[key] for key in _EVIDENCE_VARIANT_FIELDS if key in variant},
                         "credits_used": payload.get("credits_used"),
                         "fetched_at": payload.get("fetched_at"),
                     },
@@ -281,7 +277,7 @@ class NotinoApiShConnector(StoreConnector):
             "provider_fetched_at": detail.get("fetched_at"),
             "provider_cached": detail.get("cached"),
             "provider_credits_used": detail.get("credits_used"),
-            "raw_payload": _without_restricted_content(detail),
+            "raw_payload": _provider_evidence(detail),
         }
 
     async def fetch_product(self, external_product_id: str) -> Mapping[str, Any] | None:
