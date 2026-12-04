@@ -15,7 +15,6 @@ from sqlalchemy import or_, select
 from app.connectors.base import ConnectorUnavailable
 from app.discovery.dispatch import dispatch_discovered_products
 from app.extraction.product import extract_product_record, extract_price_stock_observation
-from app.connectors.legacy_scrapers import build_legacy_connector
 from app.connectors.registry import (
     PersistenceStrategy,
     build_store_connector,
@@ -149,7 +148,7 @@ def handle_legacy_fetch(payload: Mapping[str, Any]) -> dict[str, Any]:
     with notino_runtime._sessions()() as session, session.begin():
         run_id = start_ingestion_run(session, store_id=store_id)
 
-    connector = build_legacy_connector(connector_key)
+    connector = _connector_for(store.slug)
     try:
         extracted = asyncio.run(extract_product_record(connector, external_id))
         record = extracted.raw_payload if extracted is not None else None
@@ -200,7 +199,7 @@ def handle_legacy_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
     with notino_runtime._sessions()() as session, session.begin():
         run_id = start_ingestion_run(session, store_id=store_id)
 
-    connector = build_legacy_connector(connector_key)
+    connector = _connector_for(store.slug)
     try:
         observation = asyncio.run(extract_price_stock_observation(connector, external_id))
         raw_record = observation.get("raw_record")
