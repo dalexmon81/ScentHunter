@@ -197,7 +197,37 @@ def _gender_compatible(name: str, query: str) -> bool:
     return not n_gender or n_gender == q_gender
 
 
-def _query_matches_name(name: str, query: str) -> bool:
+def _concentration_classes(value: Any) -> set[str]:
+    """Return explicit concentration classes present in source text or URL slugs."""
+    low = _norm(value)
+    classes: set[str] = set()
+    if re.search(r"\\bextrait(?: de parfum)?\\b|\\bparfum extrait\\b", low):
+        classes.add("extrait")
+    if re.search(r"\\bparfum intense\\b", low):
+        classes.add("parfum_intense")
+    if re.search(r"\\beau de parfum\\b|\\bedp\\b", low):
+        classes.add("edp")
+    if re.search(r"\\beau de toilette\\b|\\bedt\\b", low):
+        classes.add("edt")
+    if re.search(r"\\beau de cologne\\b|\\bedc\\b", low):
+        classes.add("edc")
+    if re.search(r"\\beau fraiche\\b", low):
+        classes.add("eau_fraiche")
+    if not classes and re.search(r"\\bparfum\\b", low):
+        classes.add("parfum")
+    return classes
+
+
+def _query_matches_name(name: str, query: str, evidence: Any = "") -> bool:
+    requested_concentrations = _concentration_classes(query)
+    if requested_concentrations:
+        candidate_concentrations = _concentration_classes(
+            " ".join(filter(None, [str(name or ""), str(evidence or "")]))
+        )
+        # An explicit concentration in the query must be evidenced by the
+        # destination product itself. Missing or conflicting evidence fails closed.
+        if len(requested_concentrations) != 1 or candidate_concentrations != requested_concentrations:
+            return False
     name_norm = _norm(name)
     query_norm = _norm(query)
     required = [
@@ -575,7 +605,7 @@ def _candidate_from_evidence(
         return None
     if not name:
         return None
-    if not _query_matches_name(name, query):
+    if not _query_matches_name(name, query, evidence=f"{url} {card}"):
         return None
     if _has_non_perfume_marker(name) or _has_non_perfume_marker(url):
         return None
@@ -1537,7 +1567,9 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         name, brand, _record_url, price, size = evidence
         if not name:
             continue
-        if not _query_matches_name(f"{brand} {name}".strip(), query):
+        if not _query_matches_name(
+            f"{brand} {name}".strip(), query, evidence=_record_url
+        ):
             continue
         selected = record
         selected_evidence = evidence
@@ -1551,7 +1583,9 @@ def _parse_product(url: str, html: str, query: str) -> Optional[Dict[str, Any]]:
         return None
 
     name, brand, _record_url, structured_price, structured_size = selected_evidence
-    if heading_name and not _query_matches_name(f"{brand} {heading_name}".strip(), query):
+    if heading_name and not _query_matches_name(
+        f"{brand} {heading_name}".strip(), query, evidence=safe_url
+    ):
         return None
     display_name = heading_name or name
     meta_values = {}
@@ -1681,7 +1715,13 @@ def _normalise_public_offer(item: Dict[str, Any], query: str) -> Optional[Dict[s
 
     name = _clean(item.get("name") or item.get("title") or "")
     brand = _clean(item.get("brand") or "")
-    if not name or not _query_matches_name(f"{brand} {name}".strip(), query):
+    if not name or not _query_matches_name(
+        f"{brand} {name}".strip(), query,
+        evidence=" ".join(filter(None, [
+            raw_url, str(item.get("concentration") or ""),
+            str(item.get("annotation") or ""),
+        ])),
+    ):
         return None
 
     price_num = _price(item.get("price_num") or item.get("price"))
