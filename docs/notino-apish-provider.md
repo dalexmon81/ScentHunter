@@ -23,3 +23,12 @@ The provider is disabled when the variable is absent. ScentHunter then continues
 API.SH is an independent third-party provider, not an official Notino API. Returned prices and stock are public storefront data and may change. Affiliate attribution is not supplied by this provider; do not label these URLs as CJ affiliate links.
 
 Documentation: https://api.sh/docs/notino-search and https://api.sh/docs/notino-product.
+
+## Bounded live probe harness
+
+The isolated live smoke script now performs exactly one search request and at
+most one product-detail request (maximum two endpoint calls/credits under the
+documented one-credit-per-call model). It is read-only and does not connect to
+PostgreSQL, start workers, or invoke CJ/VIV. A manual-only GitHub Actions
+workflow can run it using the repository secret `APISH_API_KEY`; no live call
+is made by normal pushes or pull requests.
