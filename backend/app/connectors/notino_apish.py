@@ -101,6 +101,7 @@ class NotinoApiShConnector(StoreConnector):
     """API.SH Notino adapter; all network I/O runs outside the event loop."""
 
     store_key = "notino"
+    page_size = PAGE_SIZE
 
     def __init__(
         self,
