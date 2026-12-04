@@ -14,11 +14,12 @@ any technical restrictions. The direct connector does not use login, proxies,
 or anti-bot workarounds and fails closed on blocked requests. Written
 commercial/technical approval and live end-to-end acceptance remain open.
 
-**Coverage limitation:** the direct connector currently starts from five bounded
-seed queries and indexes the product results exposed by those search pages.
-This proves the direct acquisition path, not exhaustive Notino.fr catalog
-coverage. Broader curated seeds and confirmed search-page pagination/coverage
-are still required before declaring Notino production-complete.
+**Coverage limitation:** the direct connector currently starts from 25 bounded
+category/brand seed queries and indexes the product results exposed by those
+search pages. This is broader than the initial five-query pilot, but it does
+not prove exhaustive Notino.fr catalog coverage. Confirmed search-page
+pagination, repeatable market coverage and live freshness checks are still
+required before declaring Notino production-complete.
 
 ---
 
