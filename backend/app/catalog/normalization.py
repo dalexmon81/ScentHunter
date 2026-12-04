@@ -32,6 +32,22 @@ _MULTI_PACK_RE = re.compile(
     re.I,
 )
 
+_MULTI_PACK_TEXT_RE = re.compile(
+    r"(?<!\\w)(?:(?:pack|set|bundle|lot)\\s+(?:of|de|di|von|van)\\s+\\d+"
+    r"|\\d+\\s*(?:pack|packs|set|sets|er\\s+pack|pieces|pcs|pezzi|flaschen|"
+    r"flacons|flaconi|flesjes))(?!\\w)",
+    re.I,
+)
+
+
+def _has_multi_pack(value: str | None) -> bool:
+    normalized = normalize_text(value)
+    return bool(
+        _MULTI_PACK_RE.search(value or "")
+        or _MULTI_PACK_TEXT_RE.search(normalized)
+    )
+
+
 # These are lexical aliases, not fuzzy or substring matches. Database aliases
 # remain the source of truth for retailer-specific and newly reviewed names.
 _BRAND_ALIASES = {
