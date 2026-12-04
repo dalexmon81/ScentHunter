@@ -1911,8 +1911,12 @@ def _apish_price(value: Any) -> Tuple[Optional[float], str]:
     return numeric, currency
 
 
-def _search_apish(query: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Search Notino through API.SH when APISH_API_KEY is configured."""
+def _search_apish(
+    query: str, *, max_product_details: int = 3
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Search Notino through API.SH with an explicit product-detail call cap."""
+    if isinstance(max_product_details, bool) or not isinstance(max_product_details, int) or not 1 <= max_product_details <= 3:
+        raise ValueError("max_product_details must be between 1 and 3")
     import os
 
     api_key = str(os.environ.get("APISH_API_KEY") or "").strip()
@@ -1964,7 +1968,7 @@ def _search_apish(query: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         diagnostics["candidate_count"] = len(candidates)
 
         offers: List[Dict[str, Any]] = []
-        for item, product_id in candidates[:3]:
+        for item, product_id in candidates[:max_product_details]:
             detail_response = requests.get(
                 base + "/product", params={"id": product_id, "country": "fr"},
                 headers=headers, timeout=15,
