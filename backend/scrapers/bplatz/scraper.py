@@ -317,7 +317,6 @@ def discover(session, query):
         record("shopify_search_json", exc)
 
     try:
-        before = len(candidates)
         _discover_products_json(session, query, candidates, seen)
         discovery_verified = True
         if len(candidates) >= MAX_CANDIDATES:
