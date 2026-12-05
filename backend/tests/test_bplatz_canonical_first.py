@@ -125,6 +125,31 @@ class BplatzCanonicalFirstTests(unittest.TestCase):
         self.assertEqual(product.external_product_id, url)
         matcher.match.assert_not_called()
 
+    def test_long_product_url_uses_stable_bounded_store_identity(self):
+        matcher = Mock()
+        matcher.match.side_effect = AssertionError("legacy fallback must not run")
+        long_path = "x" * 300
+        url = "https://bplatz.de/products/" + long_path
+        result = persist_bplatz_record(
+            self.session, store_id=self.store.id,
+            raw_record={
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "brand": "Dior", "size_ml": 100, "price": "89.90",
+                "currency": "EUR", "availability": "in_stock",
+                "product_url": url,
+            },
+            matcher=matcher,
+        )
+        from app.models import IngestionRaw, StoreProduct
+        raw = self.session.get(IngestionRaw, result.ingestion_raw_id)
+        product = self.session.get(StoreProduct, raw.store_product_id)
+        self.assertEqual(result.status, "promoted")
+        self.assertLessEqual(len(raw.external_product_id), 240)
+        self.assertEqual(raw.external_product_id, product.external_product_id)
+        self.assertTrue(raw.external_product_id.startswith("bplatz:url:sha256:"))
+        self.assertEqual(product.canonical_url, url)
+        matcher.match.assert_not_called()
+
     def test_bplatz_multipack_is_quarantined_before_legacy_fallback(self):
         matcher = Mock()
         matcher.match.side_effect = AssertionError("ambiguous pack must not fall back")
