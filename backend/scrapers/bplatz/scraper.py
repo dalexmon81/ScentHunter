@@ -227,6 +227,7 @@ def _discover_from_sitemap(session, query, candidates, seen):
     """Generic Shopify sitemap fallback, including nested sitemap indexes."""
     pending = [BASE_URL + "/sitemap.xml"]
     visited = set()
+    fetch_errors = []
 
     while pending and len(visited) < 20 and len(candidates) < MAX_CANDIDATES:
         sitemap_url = pending.pop(0)
@@ -237,11 +238,13 @@ def _discover_from_sitemap(session, query, candidates, seen):
         try:
             response = request_bplatz(session, sitemap_url, headers=HEADERS, timeout=TIMEOUT)
             if response.status_code >= 400:
+                fetch_errors.append(f"HTTP {response.status_code}: {sitemap_url}")
                 response.close()
                 continue
             text = response.text or ""
             response.close()
-        except requests.RequestException:
+        except requests.RequestException as exc:
+            fetch_errors.append(f"{type(exc).__name__}: {sitemap_url}")
             continue
 
         for raw_url in re.findall(r"<loc>\s*([^<]+)\s*</loc>", text, re.I):
@@ -256,9 +259,10 @@ def _discover_from_sitemap(session, query, candidates, seen):
             add_candidate(url, query, candidates, seen)
             if len(candidates) >= MAX_CANDIDATES:
                 return
+    if fetch_errors:
+        raise RuntimeError("incomplete: sitemap_fetch_failed: " + "; ".join(fetch_errors[:3]))
     if pending and (len(visited) >= 20 or len(candidates) >= MAX_CANDIDATES):
         raise RuntimeError("incomplete: sitemap_or_candidate_cap_reached")
-
 
 def discover(session, query):
     """Generic multi-channel discovery; one channel failure never aborts fallbacks."""
