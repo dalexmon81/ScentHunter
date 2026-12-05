@@ -150,6 +150,37 @@ class BplatzCanonicalFirstTests(unittest.TestCase):
         self.assertEqual(product.canonical_url, url)
         matcher.match.assert_not_called()
 
+    def test_distinct_retailer_urls_keep_distinct_store_products_for_same_variant(self):
+        matcher = Mock()
+        matcher.match.side_effect = AssertionError("legacy fallback must not run")
+        base = {
+            "title": "Dior Sauvage Eau de Parfum 100 ml",
+            "brand": "Dior", "size_ml": 100, "price": "89.90",
+            "currency": "EUR", "availability": "in_stock",
+        }
+        first_url = "https://bplatz.de/products/dior-sauvage-edp-100ml"
+        second_url = "https://bplatz.de/products/dior-sauvage-edp-100ml-special"
+        first = persist_bplatz_record(
+            self.session, store_id=self.store.id,
+            raw_record={**base, "product_url": first_url}, matcher=matcher,
+        )
+        second = persist_bplatz_record(
+            self.session, store_id=self.store.id,
+            raw_record={**base, "product_url": second_url}, matcher=matcher,
+        )
+        from app.models import IngestionRaw, StoreProduct
+        first_raw = self.session.get(IngestionRaw, first.ingestion_raw_id)
+        second_raw = self.session.get(IngestionRaw, second.ingestion_raw_id)
+        first_product = self.session.get(StoreProduct, first_raw.store_product_id)
+        second_product = self.session.get(StoreProduct, second_raw.store_product_id)
+        self.assertEqual(first.status, "promoted")
+        self.assertEqual(second.status, "promoted")
+        self.assertNotEqual(first_product.id, second_product.id)
+        self.assertNotEqual(first_product.external_product_id, second_product.external_product_id)
+        self.assertEqual(first_product.product_variant_id, self.variant.id)
+        self.assertEqual(second_product.product_variant_id, self.variant.id)
+        matcher.match.assert_not_called()
+
     def test_bplatz_multipack_is_quarantined_before_legacy_fallback(self):
         matcher = Mock()
         matcher.match.side_effect = AssertionError("ambiguous pack must not fall back")
