@@ -3,7 +3,10 @@ from __future__ import annotations
 import unittest
 from unittest.mock import Mock, patch
 
-from scrapers.bplatz.scraper import add_candidate, is_allowed_bplatz_url, request_bplatz, _search_report
+from scrapers.bplatz.scraper import (
+    _discover_from_sitemap, _search_report, add_candidate,
+    is_allowed_bplatz_url, request_bplatz,
+)
 
 
 class BplatzHostSecurityTests(unittest.TestCase):
@@ -47,6 +50,15 @@ class BplatzHostSecurityTests(unittest.TestCase):
         self.assertFalse(report["verified"])
         self.assertFalse(report["details"]["verified_empty"])
         self.assertFalse(report["details"]["discovery_complete"])
+
+    def test_sitemap_http_failure_is_reported_as_incomplete(self):
+        response = Mock(status_code=403)
+        response.close = Mock()
+        session = Mock()
+        session.get.return_value = response
+        with self.assertRaisesRegex(RuntimeError, "incomplete: sitemap_fetch_failed"):
+            _discover_from_sitemap(session, "Liquid Brun", [], set())
+        response.close.assert_called_once()
 
     def test_discovery_drops_external_product_links(self):
         candidates, seen = [], set()
