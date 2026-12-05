@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.models import IngestionRaw, Offer, PriceHistory, Store
+from app.connectors.notino_provider_freshness import apish_observed_at
 
 
 def refresh_offer_observation(
@@ -47,10 +48,18 @@ def refresh_offer_observation(
         raise ValueError("refresh currency must be explicit in retailer source")
 
     source_updated_at = observation.get("source_updated_at")
-    if store.slug == "notino-fr" and not source_updated_at:
-        raise ValueError("Notino refresh missing retailer source_updated_at")
     captured_at = datetime.now(timezone.utc)
-    if source_updated_at:
+    if store.slug == "notino-fr" and source == "api_sh_notino":
+        captured_at = apish_observed_at({
+            "source": source,
+            "provider_fetched_at": observation.get("provider_fetched_at"),
+            "provider_cached": observation.get("provider_cached"),
+        })
+        if captured_at is None:
+            raise ValueError("Notino API.SH refresh is stale, cached or missing provider timestamp")
+    elif store.slug == "notino-fr" and not source_updated_at:
+        raise ValueError("Notino refresh missing retailer source_updated_at")
+    elif source_updated_at:
         try:
             parsed_source_time = datetime.fromisoformat(str(source_updated_at).replace("Z", "+00:00"))
         except ValueError:

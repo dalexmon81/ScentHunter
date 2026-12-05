@@ -22,6 +22,7 @@ from app.offers.persistence import (
 )
 from app.matching.legacy_fallback import LegacyOfferMatcher, resolve_legacy_catalog_match
 from app.offers.normalization import normalize_offer
+from app.connectors.notino_provider_freshness import apish_observed_at
 
 
 @dataclass(frozen=True)
@@ -64,14 +65,21 @@ def persist_connector_record(
     )
 
     source_store = session.get(Store, store_id)
-    if connector.store_key == "notino" and source_store is not None and source_store.slug == "notino-fr" and not raw_record.get("source_updated_at"):
-        reason = "missing_retailer_source_updated_at"
-        record_match(
-            session, ingestion_raw_id=raw_id, product_variant_id=None,
-            method="notino_source_freshness_gate", reason=reason,
-            unresolved_status="pending",
-        )
-        return ConnectorIngestionResult(raw_id, "pending", reason=reason)
+    if connector.store_key == "notino" and source_store is not None and source_store.slug == "notino-fr":
+        source = str(raw_record.get("source") or "")
+        if source == "api_sh_notino":
+            freshness_valid = apish_observed_at(raw_record) is not None
+            reason = "api_sh_provider_observation_stale_or_cached"
+        else:
+            freshness_valid = bool(raw_record.get("source_updated_at"))
+            reason = "missing_retailer_source_updated_at"
+        if not freshness_valid:
+            record_match(
+                session, ingestion_raw_id=raw_id, product_variant_id=None,
+                method="notino_source_freshness_gate", reason=reason,
+                unresolved_status="pending",
+            )
+            return ConnectorIngestionResult(raw_id, "pending", reason=reason)
 
     try:
         parsed = connector.parse_raw(raw_record)
