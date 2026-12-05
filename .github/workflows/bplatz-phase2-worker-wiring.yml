@@ -11,6 +11,8 @@ on:
       - backend/app/services/ingestion_persistence.py
       - backend/app/offers/bplatz_adapter.py
       - backend/tests/test_bplatz_canonical_first.py
+      - backend/tests/test_bplatz_host_security.py
+      - backend/tests/test_bplatz_product_identity_parsing.py
       - backend/app/models/**
       - backend/app/db.py
       - backend/scenthunter_next_engine/**
