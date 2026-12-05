@@ -6,7 +6,7 @@ from unittest.mock import Mock
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.models import Base, Brand, Fragrance, ProductVariant, Store
+from app.models import Base, Brand, Fragrance, Offer, PriceHistory, ProductVariant, Store
 from app.offers.bplatz_adapter import persist_bplatz_record
 
 
@@ -64,6 +64,39 @@ class BplatzCanonicalFirstTests(unittest.TestCase):
         self.assertIsNotNone(result.offer_id)
         matcher.match.assert_not_called()
 
+
+    def test_repeated_refresh_updates_one_offer_and_appends_price_history(self):
+        matcher = Mock()
+        matcher.match.side_effect = AssertionError("legacy fallback must not run")
+        record = {
+            "title": "Dior Sauvage Eau de Parfum 100 ml",
+            "brand": "Dior",
+            "sku": "BPL-REFRESH-001",
+            "size_ml": 100,
+            "currency": "EUR",
+            "availability": "in_stock",
+            "product_url": "https://bplatz.de/products/bpl-refresh-001",
+        }
+        first = persist_bplatz_record(
+            self.session, store_id=self.store.id,
+            raw_record={**record, "price": "89.90"}, matcher=matcher,
+        )
+        second = persist_bplatz_record(
+            self.session, store_id=self.store.id,
+            raw_record={**record, "price": "84.90"}, matcher=matcher,
+        )
+        self.assertEqual(first.status, "promoted")
+        self.assertEqual(second.status, "promoted")
+        self.assertEqual(first.offer_id, second.offer_id)
+        self.assertEqual(self.session.query(Offer).filter_by(
+            store_id=self.store.id, external_product_id="BPL-REFRESH-001",
+        ).count(), 1)
+        offer = self.session.get(Offer, first.offer_id)
+        self.assertEqual(str(offer.price), "84.90")
+        self.assertEqual(self.session.query(PriceHistory).filter_by(
+            offer_id=first.offer_id,
+        ).count(), 2)
+        matcher.match.assert_not_called()
 
     def test_bplatz_uses_product_url_as_store_identity_when_sku_is_missing(self):
         matcher = Mock()
