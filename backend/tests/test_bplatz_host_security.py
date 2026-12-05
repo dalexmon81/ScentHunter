@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from scrapers.bplatz.scraper import add_candidate, is_allowed_bplatz_url, request_bplatz
+from scrapers.bplatz.scraper import add_candidate, is_allowed_bplatz_url, request_bplatz, _search_report
 
 
 class BplatzHostSecurityTests(unittest.TestCase):
@@ -36,6 +36,17 @@ class BplatzHostSecurityTests(unittest.TestCase):
         self.assertIs(request_bplatz(session, "https://bplatz.de/products/item"), final)
         self.assertEqual(session.get.call_count, 2)
         self.assertFalse(session.get.call_args.kwargs["allow_redirects"])
+
+    def test_empty_result_is_not_verified_when_any_discovery_source_is_incomplete(self):
+        with patch("scrapers.bplatz.scraper.discover", return_value=(
+            [], [{"source": "shopify_products_json", "status": "incomplete",
+                  "error": "incomplete: products_json_page_cap_reached"}], True
+        )):
+            report = _search_report("Liquid Brun")
+        self.assertEqual(report["status"], "incomplete")
+        self.assertFalse(report["verified"])
+        self.assertFalse(report["details"]["verified_empty"])
+        self.assertFalse(report["details"]["discovery_complete"])
 
     def test_discovery_drops_external_product_links(self):
         candidates, seen = [], set()
