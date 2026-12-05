@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
 
 STORE = "Bplatz"
 BASE_URL = "https://bplatz.de"
+ALLOWED_HOSTS = frozenset({"bplatz.de", "www.bplatz.de", "en.bplatz.de"})
+MAX_REDIRECTS = 5
 TIMEOUT = (2.5, 6.0)
 MAX_CANDIDATES = 40
 MAX_CATALOG_PAGES = 12
@@ -113,9 +115,46 @@ def availability_from_text(text):
     return "unknown"
 
 
+
+def is_allowed_bplatz_url(url):
+    """Accept only HTTPS URLs on explicitly approved Bplatz hosts."""
+    try:
+        parsed = urlsplit(str(url or ""))
+        host = (parsed.hostname or "").lower().rstrip(".")
+        return (parsed.scheme.lower() == "https" and host in ALLOWED_HOSTS
+                and parsed.username is None and parsed.password is None
+                and parsed.port in (None, 443))
+    except ValueError:
+        return False
+
+
+def request_bplatz(session, url, *, params=None, headers=None, timeout=TIMEOUT):
+    """Validate every redirect target before issuing the next HTTP request."""
+    current_url = str(url)
+    for redirect_count in range(MAX_REDIRECTS + 1):
+        if not is_allowed_bplatz_url(current_url):
+            raise RuntimeError(f"blocked: URL outside approved Bplatz hosts: {current_url}")
+        response = session.get(
+            current_url, params=params if redirect_count == 0 else None,
+            headers=headers or HEADERS, timeout=timeout, allow_redirects=False,
+        )
+        if response.status_code not in {301, 302, 303, 307, 308}:
+            return response
+        location = response.headers.get("Location")
+        response.close()
+        if not location:
+            raise RuntimeError(f"error: Bplatz redirect missing Location: {current_url}")
+        if redirect_count >= MAX_REDIRECTS:
+            raise RuntimeError(f"error: too many Bplatz redirects: {url}")
+        current_url = urljoin(current_url, location)
+        if not is_allowed_bplatz_url(current_url):
+            raise RuntimeError(f"blocked: redirect outside approved Bplatz hosts: {current_url}")
+    raise RuntimeError(f"error: too many Bplatz redirects: {url}")
+
+
 def request_json(session, url, params=None):
     try:
-        response = session.get(url, params=params, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True)
+        response = request_bplatz(session, url, params=params, headers=HEADERS, timeout=TIMEOUT)
     except requests.Timeout as exc:
         raise RuntimeError(f"timeout: {url}") from exc
     except requests.RequestException as exc:
@@ -138,7 +177,7 @@ def add_candidate(url, query, candidates, seen):
     if not url:
         return
     absolute = urljoin(BASE_URL, str(url)).split("#", 1)[0].rstrip("/")
-    if "/products/" not in absolute.lower():
+    if not is_allowed_bplatz_url(absolute) or "/products/" not in urlsplit(absolute).path.lower():
         return
     if not matches(absolute, query):
         return
@@ -180,12 +219,15 @@ def _discover_products_json(session, query, candidates, seen):
 
         if len(products) < 250:
             return
+        if page == MAX_CATALOG_PAGES:
+            raise RuntimeError("incomplete: products_json_page_cap_reached")
 
 
 def _discover_from_sitemap(session, query, candidates, seen):
     """Generic Shopify sitemap fallback, including nested sitemap indexes."""
     pending = [BASE_URL + "/sitemap.xml"]
     visited = set()
+    fetch_errors = []
 
     while pending and len(visited) < 20 and len(candidates) < MAX_CANDIDATES:
         sitemap_url = pending.pop(0)
@@ -194,19 +236,21 @@ def _discover_from_sitemap(session, query, candidates, seen):
         visited.add(sitemap_url)
 
         try:
-            response = session.get(
-                sitemap_url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True
-            )
+            response = request_bplatz(session, sitemap_url, headers=HEADERS, timeout=TIMEOUT)
             if response.status_code >= 400:
+                fetch_errors.append(f"HTTP {response.status_code}: {sitemap_url}")
                 response.close()
                 continue
             text = response.text or ""
             response.close()
-        except requests.RequestException:
+        except requests.RequestException as exc:
+            fetch_errors.append(f"{type(exc).__name__}: {sitemap_url}")
             continue
 
         for raw_url in re.findall(r"<loc>\s*([^<]+)\s*</loc>", text, re.I):
             url = urljoin(BASE_URL, clean(raw_url)).split("#", 1)[0]
+            if not is_allowed_bplatz_url(url):
+                continue
             low = url.lower()
             if low.endswith(".xml") or "sitemap" in low:
                 if url not in visited:
@@ -215,7 +259,10 @@ def _discover_from_sitemap(session, query, candidates, seen):
             add_candidate(url, query, candidates, seen)
             if len(candidates) >= MAX_CANDIDATES:
                 return
-
+    if fetch_errors:
+        raise RuntimeError("incomplete: sitemap_fetch_failed: " + "; ".join(fetch_errors[:3]))
+    if pending and (len(visited) >= 20 or len(candidates) >= MAX_CANDIDATES):
+        raise RuntimeError("incomplete: sitemap_or_candidate_cap_reached")
 
 def discover(session, query):
     """Generic multi-channel discovery; one channel failure never aborts fallbacks."""
@@ -225,7 +272,7 @@ def discover(session, query):
     def record(source, exc):
         text = str(exc)
         status = next(
-            (x for x in ("timeout", "blocked", "unavailable", "error")
+            (x for x in ("timeout", "blocked", "unavailable", "incomplete", "error")
              if text.startswith(x + ":")),
             "error",
         )
@@ -240,6 +287,8 @@ def discover(session, query):
             data = request_json(session, BASE_URL + "/search/suggest.json", params)
             discovery_verified = True
             products = (((data or {}).get("resources") or {}).get("results") or {}).get("products") or []
+            if len(products) >= 50:
+                record("shopify_predictive_search", RuntimeError("incomplete: predictive_search_result_cap_reached"))
             for product in products:
                 if not isinstance(product, dict):
                     continue
@@ -255,7 +304,10 @@ def discover(session, query):
         data = request_json(session, BASE_URL + "/search.json",
                             {"q": query, "type": "product", "limit": 50})
         discovery_verified = True
-        for product in (data or {}).get("products") or []:
+        products = (data or {}).get("products") or []
+        if len(products) >= 50:
+            record("shopify_search_json", RuntimeError("incomplete: search_json_result_cap_reached"))
+        for product in products:
             if not isinstance(product, dict):
                 continue
             url = product.get("url") or product.get("handle")
@@ -271,18 +323,22 @@ def discover(session, query):
     try:
         _discover_products_json(session, query, candidates, seen)
         discovery_verified = True
+        if len(candidates) >= MAX_CANDIDATES:
+            record("shopify_products_json", RuntimeError("incomplete: candidate_cap_reached"))
     except Exception as exc:
         record("shopify_products_json", exc)
 
     try:
         _discover_from_sitemap(session, query, candidates, seen)
         discovery_verified = True
+        if len(candidates) >= MAX_CANDIDATES:
+            record("shopify_sitemap", RuntimeError("incomplete: candidate_cap_reached"))
     except Exception as exc:
         record("shopify_sitemap", exc)
 
     try:
-        response = session.get(
-            BASE_URL + "/search",
+        response = request_bplatz(
+            session, BASE_URL + "/search",
             params={"q": query, "type": "product"},
             headers=HEADERS, timeout=TIMEOUT,
         )
@@ -304,6 +360,9 @@ def discover(session, query):
             pass
         record("html_search", exc)
 
+    if len(candidates) >= MAX_CANDIDATES:
+        if not any(item["status"] == "incomplete" for item in errors):
+            record("discovery", RuntimeError("incomplete: global_candidate_cap_reached"))
     return candidates[:MAX_CANDIDATES], errors, discovery_verified
 
 def jsonld_product(soup):
@@ -346,6 +405,8 @@ def parse_product_html(html, final_url, query):
     SKU and GTIN are copied only from the structured Product JSON-LD. Missing
     identifiers remain None; they are never inferred from one another.
     """
+    if not is_allowed_bplatz_url(final_url):
+        return None
     soup = BeautifulSoup(html, "html.parser")
     data = jsonld_product(soup)
     h1 = soup.find("h1")
@@ -449,9 +510,7 @@ def extract_product_page(session, url, query, html=None):
     final_url = url
     if html is None:
         try:
-            response = session.get(
-                url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True,
-            )
+            response = request_bplatz(session, url, headers=HEADERS, timeout=TIMEOUT)
             if response.status_code >= 400:
                 response.close()
                 return None
@@ -471,7 +530,7 @@ def extract_product_page(session, url, query, html=None):
 
 def product_from_page(session, url, query):
     try:
-        response = session.get(url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True)
+        response = request_bplatz(session, url, headers=HEADERS, timeout=TIMEOUT)
         if response.status_code >= 400:
             response.close()
             return None
@@ -498,11 +557,28 @@ def _search_report(query):
             status = next((x for x in ("timeout", "blocked", "unavailable", "error") if text.startswith(x + ":")), "error")
             return {"status": status, "verified": False, "results": [], "error": text, "details": {"verified_empty": False}}
 
+        fetch_errors = []
         for url in candidates:
+            response = None
             try:
-                item = product_from_page(session, url, query)
-            except Exception:
-                item = None
+                response = request_bplatz(session, url, headers=HEADERS, timeout=TIMEOUT)
+                if response.status_code >= 400:
+                    status = ("blocked" if response.status_code in (401, 403, 429)
+                              else "unavailable" if response.status_code >= 500 else "error")
+                    fetch_errors.append({"url": url, "status": status,
+                                         "error": f"HTTP {response.status_code}: {url}"})
+                    continue
+                item = parse_product_html(response.text, response.url or url, query)
+            except Exception as exc:
+                message = str(exc)
+                status = next((x for x in ("timeout", "blocked", "unavailable", "error")
+                               if message.startswith(x + ":")), "unavailable")
+                fetch_errors.append({"url": url, "status": status,
+                                     "error": f"{type(exc).__name__}: {message}"})
+                continue
+            finally:
+                if response is not None:
+                    response.close()
             if not item:
                 continue
             key = (item.get("url"), item.get("size_ml"))
@@ -512,19 +588,30 @@ def _search_report(query):
             results.append(item)
 
         results.sort(key=lambda x: (x.get("available") is not True, x.get("price_num") is None, x.get("price_num") or 999999))
+        all_errors = discovery_errors + fetch_errors
         if results:
-            return {"status": "partial" if discovery_errors else "success", "verified": True,
+            return {"status": "partial" if all_errors else "success", "verified": True,
                     "results": results, "error": None,
                     "details": {"verified_empty": False, "candidate_count": len(candidates),
-                                "discovery_verified": discovery_verified, "discovery_errors": discovery_errors}}
-        if discovery_verified:
+                                "discovery_verified": discovery_verified,
+                                "discovery_complete": not discovery_errors,
+                                "discovery_errors": discovery_errors,
+                                "product_fetch_complete": not fetch_errors,
+                                "product_fetch_errors": fetch_errors}}
+        if discovery_verified and not all_errors:
             return {"status": "success", "verified": True, "results": [], "error": None,
                     "details": {"verified_empty": True, "candidate_count": len(candidates),
-                                "discovery_verified": True, "discovery_errors": discovery_errors}}
-        first = discovery_errors[0] if discovery_errors else {"status": "unavailable", "error": "discovery_not_verified"}
+                                "discovery_verified": True, "discovery_complete": True,
+                                "product_fetch_complete": True,
+                                "discovery_errors": [], "product_fetch_errors": []}}
+        first = all_errors[0] if all_errors else {"status": "unavailable", "error": "discovery_not_verified"}
         return {"status": first["status"], "verified": False, "results": [], "error": first["error"],
                 "details": {"verified_empty": False, "candidate_count": len(candidates),
-                            "discovery_verified": False, "discovery_errors": discovery_errors}}
+                            "discovery_verified": discovery_verified,
+                            "discovery_complete": not discovery_errors,
+                            "product_fetch_complete": not fetch_errors,
+                            "discovery_errors": discovery_errors,
+                            "product_fetch_errors": fetch_errors}}
     finally:
         session.close()
 

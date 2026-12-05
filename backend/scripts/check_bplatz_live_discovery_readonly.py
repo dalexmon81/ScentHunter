@@ -12,7 +12,7 @@ BACKEND = ROOT / "backend"
 sys.path.insert(0, str(BACKEND))
 
 import requests  # noqa: E402
-from scrapers.bplatz.scraper import HEADERS, discover, parse_product_html  # noqa: E402
+from scrapers.bplatz.scraper import HEADERS, discover, parse_product_html, request_bplatz  # noqa: E402
 from scenthunter_next_engine.next_engine_service import NextEngineService  # noqa: E402
 from scenthunter_next_engine.offer_normalizer import normalize_offer  # noqa: E402
 
@@ -49,9 +49,7 @@ def fetch_candidate(session: requests.Session, url: str, query: str = QUERY) -> 
         "parsed": None,
     }
     try:
-        response = session.get(
-            url, headers=HEADERS, timeout=FETCH_TIMEOUT, allow_redirects=True
-        )
+        response = request_bplatz(session, url, headers=HEADERS, timeout=FETCH_TIMEOUT)
     except requests.Timeout as exc:
         result.update(fetch_status="timeout", fetch_error=f"{type(exc).__name__}: {exc}")
         return result
@@ -127,7 +125,7 @@ def main() -> int:
         parsed_url = urlsplit(str(url or ""))
         host = (parsed_url.hostname or "").lower().rstrip(".")
         valid = (
-            parsed_url.scheme in {"http", "https"}
+            parsed_url.scheme == "https"
             and host in {"en.bplatz.de", "bplatz.de", "www.bplatz.de"}
             and "/products/" in parsed_url.path.lower()
         )
