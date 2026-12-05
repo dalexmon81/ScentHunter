@@ -19,8 +19,7 @@ from app.repositories.ingestion_runs import (
 )
 from app.workers.queueing import enqueue_discovery, enqueue_offer_fetch
 from app.workers.runtime import register_handler
-from app.connectors.notino_feed import NotinoAffiliateFeedConnector
-from app.discovery.dispatch import dispatch_discovered_products
+from app.connectors.notino_apish import NotinoApiShConnector
 from app.extraction.product import extract_product_record, extract_price_stock_observation
 from app.offers.ingestion import persist_connector_record
 from app.matching.legacy_fallback import LegacyOfferMatcher, build_legacy_matcher
@@ -28,7 +27,7 @@ from app.monitoring.connector_health import record_connector_failure, record_con
 from app.pricing.offer_refresh import refresh_offer_observation
 
 _SESSION_FACTORY = None
-_CONNECTOR: NotinoAffiliateFeedConnector | None = None
+_CONNECTOR: NotinoApiShConnector | None = None
 _MATCHER: LegacyOfferMatcher | None = None
 
 
@@ -39,10 +38,13 @@ def _sessions():
     return _SESSION_FACTORY
 
 
-def _connector() -> NotinoAffiliateFeedConnector:
+def _connector() -> NotinoApiShConnector:
+    """Use API.SH as the sole Notino provider; never fall back to CJ/VIV."""
     global _CONNECTOR
     if _CONNECTOR is None:
-        _CONNECTOR = NotinoAffiliateFeedConnector()
+        import os
+        country = os.environ.get("SCENTHUNTER_NOTINO_APISH_COUNTRY", "fr").strip().lower()
+        _CONNECTOR = NotinoApiShConnector(country=country)
     return _CONNECTOR
 
 
@@ -72,11 +74,11 @@ def _active_notino_store(session, store_id: UUID) -> Store:
 def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
     store_id = _store_id(payload)
     limit = int(payload.get("limit", 500))
-    if limit < 1 or limit > 1000:
-        raise ValueError("limit must be between 1 and 1000")
+    if limit != NotinoApiShConnector.page_size:
+        raise ValueError(f"API.SH Notino limit must be {NotinoApiShConnector.page_size}")
     cursor = payload.get("cursor")
-    if cursor is not None and not str(cursor).isdigit():
-        raise ValueError("cursor must be a non-negative integer")
+    if cursor is not None and (not str(cursor).isdigit() or int(cursor) < 1):
+        raise ValueError("cursor must be a positive API.SH page number")
 
     with _sessions()() as session, session.begin():
         _active_notino_store(session, store_id)
@@ -84,24 +86,36 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     try:
         connector = _connector()
-        products = asyncio.run(
-            connector.discover_products(
+        page = asyncio.run(
+            connector.discover_page(
                 cursor=str(cursor) if cursor is not None else None,
                 limit=limit,
             )
         )
+        products = tuple(page.items)
         with _sessions()() as session, session.begin():
             record_connector_success(session, store_id=store_id)
-        # Discovery dispatch never filters on canonical matching. Every
-        # reference reaches the shared fetch/offer gate for a consistent decision.
-        dispatch = dispatch_discovered_products(
-            store_id, products, cursor=str(cursor) if cursor is not None else None,
-            limit=limit, enqueue_fetch=enqueue_offer_fetch,
-            enqueue_next_page=enqueue_discovery,
-        )
-        queued = dispatch.fetch_jobs_queued
-        next_cursor = dispatch.next_cursor
-        errors = list(dispatch.errors)
+        # API.SH uses provider page numbers, not main's offset cursor. Queue
+        # each retailer variant independently and preserve the provider cursor.
+        queued = 0
+        errors: list[str] = []
+        for product in products:
+            try:
+                enqueue_offer_fetch(store_id, product.external_product_id)
+                queued += 1
+            except Exception as enqueue_error:
+                errors.append(
+                    f"fetch_enqueue_failed:{product.external_product_id}:"
+                    f"{type(enqueue_error).__name__}:{enqueue_error}"
+                )
+        next_cursor = page.next_cursor
+        if page.has_more and next_cursor:
+            try:
+                enqueue_discovery(store_id, cursor=next_cursor, limit=limit)
+            except Exception as enqueue_error:
+                errors.append(
+                    f"next_page_enqueue_failed:{type(enqueue_error).__name__}:{enqueue_error}"
+                )
 
         with _sessions()() as session, session.begin():
             record_ingestion_progress(
@@ -252,8 +266,10 @@ def handle_notino_refresh(payload: Mapping[str, Any]) -> dict[str, Any]:
                     "url": parsed.get("url"),
                     "captured_at": observation.get("captured_at"),
                     "source_updated_at": observation.get("source_updated_at"),
-                    "raw_xml": observation.get("raw_xml"),
-                }, source=str(parsed.get("source") or "notino_authorized_cj_viv_xml_feed"),
+                    "provider_fetched_at": observation.get("provider_fetched_at"),
+                    "provider_cached": observation.get("provider_cached"),
+                    "raw_payload": observation.get("raw_payload"),
+                }, source=str(parsed.get("source") or "api_sh_notino"),
                 currency_explicit=parsed.get("currency_explicit") is True,
             )
             record_ingestion_progress(session, run_id=run_id, offers_updated=1)
