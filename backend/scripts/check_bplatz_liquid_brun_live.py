@@ -99,7 +99,7 @@ def build_report(parsed: dict, worker_item: dict, captured_at: datetime) -> dict
 
 def fetch_live_offer() -> dict:
     with requests.Session() as session:
-        response = session.get(PRODUCT_URL, headers=HEADERS, timeout=(5, 20))
+        response = request_bplatz(session, PRODUCT_URL, headers=HEADERS, timeout=(5, 20))
         response.raise_for_status()
         html = response.content
         final_url = response.url

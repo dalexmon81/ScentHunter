@@ -55,7 +55,7 @@ class BplatzCanonicalFirstTests(unittest.TestCase):
                 "price": "89.90",
                 "currency": "EUR",
                 "availability": "in_stock",
-                "product_url": "https://shop.example/bpl-0001",
+                "product_url": "https://bplatz.de/products/bpl-0001",
             },
             matcher=matcher,
         )
@@ -78,7 +78,7 @@ class BplatzCanonicalFirstTests(unittest.TestCase):
                 "price": "89.90",
                 "currency": "EUR",
                 "availability": "in_stock",
-                "product_url": "https://shop.example/bpl-pack-2",
+                "product_url": "https://bplatz.de/products/bpl-pack-2",
             },
             matcher=matcher,
         )
@@ -99,7 +99,7 @@ class BplatzCanonicalFirstTests(unittest.TestCase):
                 "size_ml": 100,
                 "price": "89.90",
                 "availability": "in_stock",
-                "product_url": "https://shop.example/bpl-no-currency",
+                "product_url": "https://bplatz.de/products/bpl-no-currency",
             },
             matcher=matcher,
         )

@@ -19,6 +19,23 @@ from app.offers.persistence import (
 )
 
 
+
+def _is_valid_bplatz_product_url(value: str | None) -> bool:
+    try:
+        parsed = urlparse(str(value or ""))
+        host = (parsed.hostname or "").lower().rstrip(".")
+        return (
+            parsed.scheme == "https"
+            and host in {"bplatz.de", "www.bplatz.de", "en.bplatz.de"}
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
+            and parsed.path.lower().startswith("/products/")
+        )
+    except ValueError:
+        return False
+
+
 @dataclass(frozen=True)
 class BplatzPhase2Result:
     ingestion_raw_id: UUID
@@ -166,10 +183,10 @@ def persist_bplatz_record(
             product_variant_id=resolved_variant_id, reason="missing_or_invalid_price",
         )
     parsed_url = urlparse(normalized.product_url or "")
-    if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+    if not _is_valid_bplatz_product_url(normalized.product_url):
         return BplatzPhase2Result(
             raw_id, "matched", fragrance_id=resolved_fragrance_id,
-            product_variant_id=resolved_variant_id, reason="missing_or_invalid_url",
+            product_variant_id=resolved_variant_id, reason="url_outside_approved_bplatz_hosts",
         )
     if normalized.availability not in {"in_stock", "out_of_stock"}:
         return BplatzPhase2Result(
