@@ -62,7 +62,7 @@ def build_report(parsed: dict, worker_item: dict, captured_at: datetime) -> dict
     host = (parsed_url.hostname or "").lower().rstrip(".")
     if (
         parsed_url.scheme != "https"
-        or not (host == "bplatz.de" or host.endswith(".bplatz.de"))
+        or not host in {"bplatz.de", "www.bplatz.de", "en.bplatz.de"}
         or parsed_url.username is not None
         or parsed_url.password is not None
     ):
