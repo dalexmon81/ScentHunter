@@ -19,18 +19,28 @@ def test_postgres_homepage_redirects_to_catalog_first_demo():
     assert "/api/catalog/search?q=" in demo.text
 
 
-def test_health_checks_database_connection_and_returns_healthy(monkeypatch):
+def test_postgres_health_endpoint_is_database_independent():
+    response = TestClient(postgres_main.app).get("/health")
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "healthy",
+        "architecture": "postgresql-catalog-only",
+        "public_search": "/api/catalog/search",
+    }
+
+
+def test_readiness_checks_database_connection_and_returns_ready(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     monkeypatch.setattr(postgres_main, "make_engine", lambda: engine)
 
-    response = TestClient(postgres_main.app).get("/health")
+    response = TestClient(postgres_main.app).get("/ready")
 
     assert response.status_code == 200
-    assert response.json()["status"] == "healthy"
+    assert response.json()["status"] == "ready"
     assert response.json()["database"] == "connected"
 
 
-def test_health_returns_503_without_exposing_database_error(monkeypatch):
+def test_readiness_returns_503_without_exposing_database_error(monkeypatch):
     class UnavailableEngine:
         def connect(self):
             raise RuntimeError("postgresql://user:secret@example.invalid/catalog")
@@ -40,10 +50,10 @@ def test_health_returns_503_without_exposing_database_error(monkeypatch):
 
     monkeypatch.setattr(postgres_main, "make_engine", UnavailableEngine)
 
-    response = TestClient(postgres_main.app).get("/health")
+    response = TestClient(postgres_main.app).get("/ready")
 
     assert response.status_code == 503
-    assert response.json()["status"] == "unhealthy"
+    assert response.json()["status"] == "not_ready"
     assert response.json()["database"] == "unavailable"
     assert "secret" not in response.text
     assert "example.invalid" not in response.text
