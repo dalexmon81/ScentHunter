@@ -14,23 +14,32 @@ app.include_router(phase0_baseline_router)
 
 @app.get("/health")
 def health():
-    """Report healthy only when the configured catalog database answers."""
+    """Lightweight liveness check; deliberately does not depend on the database."""
+    return JSONResponse({
+        "status": "healthy",
+        "architecture": "postgresql-catalog-only",
+        "public_search": "/api/catalog/search",
+    })
+
+
+@app.get("/ready")
+def readiness():
+    """Report ready only when the configured canonical catalog database answers."""
     engine = None
     try:
         engine = make_engine()
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
         return JSONResponse({
-            "status": "healthy",
+            "status": "ready",
             "database": "connected",
             "architecture": "postgresql-catalog-only",
-            "public_search": "/api/catalog/search",
         })
     except Exception:
-        # Do not expose connection strings, hostnames, or credentials in health output.
+        # Do not expose connection strings, hostnames, or credentials in readiness output.
         return JSONResponse(
             {
-                "status": "unhealthy",
+                "status": "not_ready",
                 "database": "unavailable",
                 "architecture": "postgresql-catalog-only",
             },
