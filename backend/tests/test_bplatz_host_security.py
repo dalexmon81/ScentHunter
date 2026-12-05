@@ -51,6 +51,23 @@ class BplatzHostSecurityTests(unittest.TestCase):
         self.assertFalse(report["details"]["verified_empty"])
         self.assertFalse(report["details"]["discovery_complete"])
 
+    def test_product_fetch_http_failure_is_not_reported_as_verified_empty(self):
+        response = Mock(status_code=503, headers={})
+        response.close = Mock()
+        session = Mock()
+        session.get.return_value = response
+        with patch("scrapers.bplatz.scraper.requests.Session", return_value=session), \
+             patch("scrapers.bplatz.scraper.discover", return_value=(
+                 ["https://bplatz.de/products/liquid-brun"], [], True
+             )):
+            report = _search_report("Liquid Brun")
+        self.assertEqual(report["status"], "unavailable")
+        self.assertFalse(report["verified"])
+        self.assertFalse(report["details"]["verified_empty"])
+        self.assertFalse(report["details"]["product_fetch_complete"])
+        self.assertEqual(report["details"]["product_fetch_errors"][0]["status"], "unavailable")
+        session.close.assert_called_once()
+
     def test_sitemap_http_failure_is_reported_as_incomplete(self):
         response = Mock(status_code=403)
         response.close = Mock()
