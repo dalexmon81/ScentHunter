@@ -125,7 +125,7 @@ def main() -> int:
         parsed_url = urlsplit(str(url or ""))
         host = (parsed_url.hostname or "").lower().rstrip(".")
         valid = (
-            parsed_url.scheme in {"http", "https"}
+            parsed_url.scheme == "https"
             and host in {"en.bplatz.de", "bplatz.de", "www.bplatz.de"}
             and "/products/" in parsed_url.path.lower()
         )
