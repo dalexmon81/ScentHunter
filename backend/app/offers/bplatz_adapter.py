@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from decimal import Decimal
 from urllib.parse import urlparse
 from uuid import UUID
@@ -18,6 +19,33 @@ from app.offers.persistence import (
     promote_offer, record_legacy_match, record_match, stage_raw_offer,
 )
 
+
+
+def _bplatz_external_product_id(raw_record: dict) -> str | None:
+    """Return a stable retailer-local ID that fits the catalog's 240-char column."""
+    value = (
+        raw_record.get("external_product_id")
+        or raw_record.get("retailer_product_id")
+        or raw_record.get("sku")
+        or raw_record.get("product_id")
+        or raw_record.get("productId")
+        or raw_record.get("id")
+    )
+    normalized = normalize_retailer_product_id(value)
+    if normalized:
+        return normalized if len(normalized) <= 240 else None
+
+    # A product URL is a safe fallback only when no retailer ID exists.
+    url_value = raw_record.get("product_url") or raw_record.get("url")
+    url = normalize_retailer_product_id(url_value)
+    if not url:
+        return None
+    if len(url) <= 240:
+        return url
+    if not _is_valid_bplatz_product_url(url):
+        return None
+    digest = hashlib.sha256(url.encode("utf-8")).hexdigest()
+    return "bplatz:url:sha256:" + digest
 
 
 def _is_valid_bplatz_product_url(value: str | None) -> bool:
@@ -58,17 +86,7 @@ def persist_bplatz_record(
     if not isinstance(raw_record, dict):
         raise TypeError("raw_record must be a dict")
 
-    retailer_id_value = (
-        raw_record.get("external_product_id")
-        or raw_record.get("retailer_product_id")
-        or raw_record.get("sku")
-        or raw_record.get("product_id")
-        or raw_record.get("productId")
-        or raw_record.get("id")
-        or raw_record.get("product_url")
-        or raw_record.get("url")
-    )
-    external_id = normalize_retailer_product_id(retailer_id_value)
+    external_id = _bplatz_external_product_id(raw_record)
 
     try:
         normalized = normalize_offer(
