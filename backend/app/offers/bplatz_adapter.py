@@ -65,6 +65,8 @@ def persist_bplatz_record(
         or raw_record.get("product_id")
         or raw_record.get("productId")
         or raw_record.get("id")
+        or raw_record.get("product_url")
+        or raw_record.get("url")
     )
     external_id = normalize_retailer_product_id(retailer_id_value)
 

@@ -64,6 +64,34 @@ class BplatzCanonicalFirstTests(unittest.TestCase):
         self.assertIsNotNone(result.offer_id)
         matcher.match.assert_not_called()
 
+
+    def test_bplatz_uses_product_url_as_store_identity_when_sku_is_missing(self):
+        matcher = Mock()
+        matcher.match.side_effect = AssertionError("legacy fallback must not run")
+        url = "https://bplatz.de/products/dior-sauvage-edp-100ml"
+        result = persist_bplatz_record(
+            self.session,
+            store_id=self.store.id,
+            raw_record={
+                "title": "Dior Sauvage Eau de Parfum 100 ml",
+                "brand": "Dior",
+                "size_ml": 100,
+                "price": "89.90",
+                "currency": "EUR",
+                "availability": "in_stock",
+                "product_url": url,
+            },
+            matcher=matcher,
+        )
+        self.assertEqual(result.status, "promoted")
+        from app.models import IngestionRaw, StoreProduct
+        raw = self.session.get(IngestionRaw, result.ingestion_raw_id)
+        self.assertEqual(raw.external_product_id, url)
+        self.assertIsNotNone(raw.store_product_id)
+        product = self.session.get(StoreProduct, raw.store_product_id)
+        self.assertEqual(product.external_product_id, url)
+        matcher.match.assert_not_called()
+
     def test_bplatz_multipack_is_quarantined_before_legacy_fallback(self):
         matcher = Mock()
         matcher.match.side_effect = AssertionError("ambiguous pack must not fall back")
