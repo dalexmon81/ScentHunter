@@ -43,8 +43,7 @@ def _connector() -> NotinoApiShConnector:
     global _CONNECTOR
     if _CONNECTOR is None:
         import os
-        country = os.environ.get("SCENTHUNTER_NOTINO_APISH_COUNTRY", "fr").strip().lower()
-        _CONNECTOR = NotinoApiShConnector(country=country)
+        _CONNECTOR = NotinoApiShConnector(country="fr")
     return _CONNECTOR
 
 
@@ -73,9 +72,7 @@ def _active_notino_store(session, store_id: UUID) -> Store:
 
 def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
     store_id = _store_id(payload)
-    limit = int(payload.get("limit", 500))
-    if limit != NotinoApiShConnector.page_size:
-        raise ValueError(f"API.SH Notino limit must be {NotinoApiShConnector.page_size}")
+    limit = NotinoApiShConnector.page_size
     cursor = payload.get("cursor")
     if cursor is not None and (not str(cursor).isdigit() or int(cursor) < 1):
         raise ValueError("cursor must be a positive API.SH page number")
