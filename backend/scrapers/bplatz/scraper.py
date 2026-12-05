@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
 
 STORE = "Bplatz"
 BASE_URL = "https://bplatz.de"
+ALLOWED_HOSTS = frozenset({"bplatz.de", "www.bplatz.de", "en.bplatz.de"})
+MAX_REDIRECTS = 5
 TIMEOUT = (2.5, 6.0)
 MAX_CANDIDATES = 40
 MAX_CATALOG_PAGES = 12
@@ -113,9 +115,46 @@ def availability_from_text(text):
     return "unknown"
 
 
+
+def is_allowed_bplatz_url(url):
+    """Accept only HTTPS URLs on explicitly approved Bplatz hosts."""
+    try:
+        parsed = urlsplit(str(url or ""))
+        host = (parsed.hostname or "").lower().rstrip(".")
+        return (parsed.scheme.lower() == "https" and host in ALLOWED_HOSTS
+                and parsed.username is None and parsed.password is None
+                and parsed.port in (None, 443))
+    except ValueError:
+        return False
+
+
+def request_bplatz(session, url, *, params=None, headers=None, timeout=TIMEOUT):
+    """Validate every redirect target before issuing the next HTTP request."""
+    current_url = str(url)
+    for redirect_count in range(MAX_REDIRECTS + 1):
+        if not is_allowed_bplatz_url(current_url):
+            raise RuntimeError(f"blocked: URL outside approved Bplatz hosts: {current_url}")
+        response = session.get(
+            current_url, params=params if redirect_count == 0 else None,
+            headers=headers or HEADERS, timeout=timeout, allow_redirects=False,
+        )
+        if response.status_code not in {301, 302, 303, 307, 308}:
+            return response
+        location = response.headers.get("Location")
+        response.close()
+        if not location:
+            raise RuntimeError(f"error: Bplatz redirect missing Location: {current_url}")
+        if redirect_count >= MAX_REDIRECTS:
+            raise RuntimeError(f"error: too many Bplatz redirects: {url}")
+        current_url = urljoin(current_url, location)
+        if not is_allowed_bplatz_url(current_url):
+            raise RuntimeError(f"blocked: redirect outside approved Bplatz hosts: {current_url}")
+    raise RuntimeError(f"error: too many Bplatz redirects: {url}")
+
+
 def request_json(session, url, params=None):
     try:
-        response = session.get(url, params=params, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True)
+        response = request_bplatz(session, url, params=params, headers=HEADERS, timeout=TIMEOUT)
     except requests.Timeout as exc:
         raise RuntimeError(f"timeout: {url}") from exc
     except requests.RequestException as exc:
@@ -138,7 +177,7 @@ def add_candidate(url, query, candidates, seen):
     if not url:
         return
     absolute = urljoin(BASE_URL, str(url)).split("#", 1)[0].rstrip("/")
-    if "/products/" not in absolute.lower():
+    if not is_allowed_bplatz_url(absolute) or "/products/" not in urlsplit(absolute).path.lower():
         return
     if not matches(absolute, query):
         return
@@ -194,9 +233,7 @@ def _discover_from_sitemap(session, query, candidates, seen):
         visited.add(sitemap_url)
 
         try:
-            response = session.get(
-                sitemap_url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True
-            )
+            response = request_bplatz(session, sitemap_url, headers=HEADERS, timeout=TIMEOUT)
             if response.status_code >= 400:
                 response.close()
                 continue
@@ -207,6 +244,8 @@ def _discover_from_sitemap(session, query, candidates, seen):
 
         for raw_url in re.findall(r"<loc>\s*([^<]+)\s*</loc>", text, re.I):
             url = urljoin(BASE_URL, clean(raw_url)).split("#", 1)[0]
+            if not is_allowed_bplatz_url(url):
+                continue
             low = url.lower()
             if low.endswith(".xml") or "sitemap" in low:
                 if url not in visited:
@@ -281,8 +320,8 @@ def discover(session, query):
         record("shopify_sitemap", exc)
 
     try:
-        response = session.get(
-            BASE_URL + "/search",
+        response = request_bplatz(
+            session, BASE_URL + "/search",
             params={"q": query, "type": "product"},
             headers=HEADERS, timeout=TIMEOUT,
         )
@@ -451,9 +490,7 @@ def extract_product_page(session, url, query, html=None):
     final_url = url
     if html is None:
         try:
-            response = session.get(
-                url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True,
-            )
+            response = request_bplatz(session, url, headers=HEADERS, timeout=TIMEOUT)
             if response.status_code >= 400:
                 response.close()
                 return None
@@ -473,7 +510,7 @@ def extract_product_page(session, url, query, html=None):
 
 def product_from_page(session, url, query):
     try:
-        response = session.get(url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True)
+        response = request_bplatz(session, url, headers=HEADERS, timeout=TIMEOUT)
         if response.status_code >= 400:
             response.close()
             return None
