@@ -1,10 +1,8 @@
-"""Independent API.SH-backed Notino connector for isolated Catalog-First validation.
+"""API.SH-backed Notino connector for the Catalog-First worker.
 
-This adapter is deliberately NOT registered in the production runtime. It uses
-API.SH as a third-party provider, never CJ/VIV, and never writes to PostgreSQL.
-Discovery is query-seeded and carries API.SH's provider page cursor through the
-shared dispatcher. Runtime activation still requires separate configuration
-and acceptance. Use only operator-approved query seeds.
+API.SH is a third-party provider, not an official Notino API. This connector
+never uses CJ/VIV. It performs network reads only; worker persistence remains
+behind the shared canonical matching and offer-validation gates.
 """
 from __future__ import annotations
 
