@@ -219,6 +219,8 @@ def _discover_products_json(session, query, candidates, seen):
 
         if len(products) < 250:
             return
+        if page == MAX_CATALOG_PAGES:
+            raise RuntimeError("incomplete: products_json_page_cap_reached")
 
 
 def _discover_from_sitemap(session, query, candidates, seen):
@@ -254,6 +256,8 @@ def _discover_from_sitemap(session, query, candidates, seen):
             add_candidate(url, query, candidates, seen)
             if len(candidates) >= MAX_CANDIDATES:
                 return
+    if pending and (len(visited) >= 20 or len(candidates) >= MAX_CANDIDATES):
+        raise RuntimeError("incomplete: sitemap_or_candidate_cap_reached")
 
 
 def discover(session, query):
@@ -264,7 +268,7 @@ def discover(session, query):
     def record(source, exc):
         text = str(exc)
         status = next(
-            (x for x in ("timeout", "blocked", "unavailable", "error")
+            (x for x in ("timeout", "blocked", "unavailable", "incomplete", "error")
              if text.startswith(x + ":")),
             "error",
         )
@@ -279,6 +283,8 @@ def discover(session, query):
             data = request_json(session, BASE_URL + "/search/suggest.json", params)
             discovery_verified = True
             products = (((data or {}).get("resources") or {}).get("results") or {}).get("products") or []
+            if len(products) >= 50:
+                record("shopify_predictive_search", RuntimeError("incomplete: predictive_search_result_cap_reached"))
             for product in products:
                 if not isinstance(product, dict):
                     continue
@@ -294,7 +300,10 @@ def discover(session, query):
         data = request_json(session, BASE_URL + "/search.json",
                             {"q": query, "type": "product", "limit": 50})
         discovery_verified = True
-        for product in (data or {}).get("products") or []:
+        products = (data or {}).get("products") or []
+        if len(products) >= 50:
+            record("shopify_search_json", RuntimeError("incomplete: search_json_result_cap_reached"))
+        for product in products:
             if not isinstance(product, dict):
                 continue
             url = product.get("url") or product.get("handle")
@@ -308,14 +317,19 @@ def discover(session, query):
         record("shopify_search_json", exc)
 
     try:
+        before = len(candidates)
         _discover_products_json(session, query, candidates, seen)
         discovery_verified = True
+        if len(candidates) >= MAX_CANDIDATES:
+            record("shopify_products_json", RuntimeError("incomplete: candidate_cap_reached"))
     except Exception as exc:
         record("shopify_products_json", exc)
 
     try:
         _discover_from_sitemap(session, query, candidates, seen)
         discovery_verified = True
+        if len(candidates) >= MAX_CANDIDATES:
+            record("shopify_sitemap", RuntimeError("incomplete: candidate_cap_reached"))
     except Exception as exc:
         record("shopify_sitemap", exc)
 
@@ -343,6 +357,9 @@ def discover(session, query):
             pass
         record("html_search", exc)
 
+    if len(candidates) >= MAX_CANDIDATES:
+        if not any(item["status"] == "incomplete" for item in errors):
+            record("discovery", RuntimeError("incomplete: global_candidate_cap_reached"))
     return candidates[:MAX_CANDIDATES], errors, discovery_verified
 
 def jsonld_product(soup):
@@ -555,15 +572,19 @@ def _search_report(query):
             return {"status": "partial" if discovery_errors else "success", "verified": True,
                     "results": results, "error": None,
                     "details": {"verified_empty": False, "candidate_count": len(candidates),
-                                "discovery_verified": discovery_verified, "discovery_errors": discovery_errors}}
-        if discovery_verified:
+                                "discovery_verified": discovery_verified,
+                                "discovery_complete": not discovery_errors,
+                                "discovery_errors": discovery_errors}}
+        if discovery_verified and not discovery_errors:
             return {"status": "success", "verified": True, "results": [], "error": None,
                     "details": {"verified_empty": True, "candidate_count": len(candidates),
-                                "discovery_verified": True, "discovery_errors": discovery_errors}}
+                                "discovery_verified": True, "discovery_complete": True,
+                                "discovery_errors": []}}
         first = discovery_errors[0] if discovery_errors else {"status": "unavailable", "error": "discovery_not_verified"}
         return {"status": first["status"], "verified": False, "results": [], "error": first["error"],
                 "details": {"verified_empty": False, "candidate_count": len(candidates),
-                            "discovery_verified": False, "discovery_errors": discovery_errors}}
+                            "discovery_verified": discovery_verified, "discovery_complete": False,
+                            "discovery_errors": discovery_errors}}
     finally:
         session.close()
 
