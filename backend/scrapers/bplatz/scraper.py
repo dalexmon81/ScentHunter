@@ -557,11 +557,28 @@ def _search_report(query):
             status = next((x for x in ("timeout", "blocked", "unavailable", "error") if text.startswith(x + ":")), "error")
             return {"status": status, "verified": False, "results": [], "error": text, "details": {"verified_empty": False}}
 
+        fetch_errors = []
         for url in candidates:
+            response = None
             try:
-                item = product_from_page(session, url, query)
-            except Exception:
-                item = None
+                response = request_bplatz(session, url, headers=HEADERS, timeout=TIMEOUT)
+                if response.status_code >= 400:
+                    status = ("blocked" if response.status_code in (401, 403, 429)
+                              else "unavailable" if response.status_code >= 500 else "error")
+                    fetch_errors.append({"url": url, "status": status,
+                                         "error": f"HTTP {response.status_code}: {url}"})
+                    continue
+                item = parse_product_html(response.text, response.url or url, query)
+            except Exception as exc:
+                message = str(exc)
+                status = next((x for x in ("timeout", "blocked", "unavailable", "error")
+                               if message.startswith(x + ":")), "unavailable")
+                fetch_errors.append({"url": url, "status": status,
+                                     "error": f"{type(exc).__name__}: {message}"})
+                continue
+            finally:
+                if response is not None:
+                    response.close()
             if not item:
                 continue
             key = (item.get("url"), item.get("size_ml"))
@@ -571,23 +588,30 @@ def _search_report(query):
             results.append(item)
 
         results.sort(key=lambda x: (x.get("available") is not True, x.get("price_num") is None, x.get("price_num") or 999999))
+        all_errors = discovery_errors + fetch_errors
         if results:
-            return {"status": "partial" if discovery_errors else "success", "verified": True,
+            return {"status": "partial" if all_errors else "success", "verified": True,
                     "results": results, "error": None,
                     "details": {"verified_empty": False, "candidate_count": len(candidates),
                                 "discovery_verified": discovery_verified,
                                 "discovery_complete": not discovery_errors,
-                                "discovery_errors": discovery_errors}}
-        if discovery_verified and not discovery_errors:
+                                "discovery_errors": discovery_errors,
+                                "product_fetch_complete": not fetch_errors,
+                                "product_fetch_errors": fetch_errors}}
+        if discovery_verified and not all_errors:
             return {"status": "success", "verified": True, "results": [], "error": None,
                     "details": {"verified_empty": True, "candidate_count": len(candidates),
                                 "discovery_verified": True, "discovery_complete": True,
-                                "discovery_errors": []}}
-        first = discovery_errors[0] if discovery_errors else {"status": "unavailable", "error": "discovery_not_verified"}
+                                "product_fetch_complete": True,
+                                "discovery_errors": [], "product_fetch_errors": []}}
+        first = all_errors[0] if all_errors else {"status": "unavailable", "error": "discovery_not_verified"}
         return {"status": first["status"], "verified": False, "results": [], "error": first["error"],
                 "details": {"verified_empty": False, "candidate_count": len(candidates),
-                            "discovery_verified": discovery_verified, "discovery_complete": False,
-                            "discovery_errors": discovery_errors}}
+                            "discovery_verified": discovery_verified,
+                            "discovery_complete": not discovery_errors,
+                            "product_fetch_complete": not fetch_errors,
+                            "discovery_errors": discovery_errors,
+                            "product_fetch_errors": fetch_errors}}
     finally:
         session.close()
 
