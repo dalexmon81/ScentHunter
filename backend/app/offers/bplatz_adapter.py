@@ -32,8 +32,8 @@ def _bplatz_external_product_id(raw_record: dict) -> str | None:
         or raw_record.get("id")
     )
     normalized = normalize_retailer_product_id(value)
-    if normalized:
-        return normalized if len(normalized) <= 240 else None
+    if normalized and len(normalized) <= 240:
+        return normalized
 
     # A product URL is a safe fallback only when no retailer ID exists.
     url_value = raw_record.get("product_url") or raw_record.get("url")
