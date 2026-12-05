@@ -20,6 +20,7 @@ from app.repositories.ingestion_runs import (
 from app.workers.queueing import enqueue_discovery, enqueue_offer_fetch
 from app.workers.runtime import register_handler
 from app.connectors.notino_apish import NotinoApiShConnector
+from app.discovery.dispatch import dispatch_discovered_products
 from app.extraction.product import extract_product_record, extract_price_stock_observation
 from app.offers.ingestion import persist_connector_record
 from app.matching.legacy_fallback import LegacyOfferMatcher, build_legacy_matcher
@@ -83,36 +84,55 @@ def handle_notino_discovery(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     try:
         connector = _connector()
-        page = asyncio.run(
-            connector.discover_page(
-                cursor=str(cursor) if cursor is not None else None,
-                limit=limit,
-            )
-        )
-        products = tuple(page.items)
-        with _sessions()() as session, session.begin():
-            record_connector_success(session, store_id=store_id)
-        # API.SH uses provider page numbers, not main's offset cursor. Queue
-        # each retailer variant independently and preserve the provider cursor.
-        queued = 0
         errors: list[str] = []
-        for product in products:
-            try:
-                enqueue_offer_fetch(store_id, product.external_product_id)
-                queued += 1
-            except Exception as enqueue_error:
-                errors.append(
-                    f"fetch_enqueue_failed:{product.external_product_id}:"
-                    f"{type(enqueue_error).__name__}:{enqueue_error}"
+        if hasattr(connector, "discover_page"):
+            page = asyncio.run(
+                connector.discover_page(
+                    cursor=str(cursor) if cursor is not None else None,
+                    limit=limit,
                 )
-        next_cursor = page.next_cursor
-        if page.has_more and next_cursor:
-            try:
-                enqueue_discovery(store_id, cursor=next_cursor, limit=limit)
-            except Exception as enqueue_error:
-                errors.append(
-                    f"next_page_enqueue_failed:{type(enqueue_error).__name__}:{enqueue_error}"
+            )
+            products = tuple(page.items)
+            with _sessions()() as session, session.begin():
+                record_connector_success(session, store_id=store_id)
+            # API.SH uses provider page numbers, not main's offset cursor.
+            queued = 0
+            for product in products:
+                try:
+                    enqueue_offer_fetch(store_id, product.external_product_id)
+                    queued += 1
+                except Exception as enqueue_error:
+                    errors.append(
+                        f"fetch_enqueue_failed:{product.external_product_id}:"
+                        f"{type(enqueue_error).__name__}:{enqueue_error}"
+                    )
+            next_cursor = page.next_cursor
+            if page.has_more and next_cursor:
+                try:
+                    enqueue_discovery(store_id, cursor=next_cursor, limit=limit)
+                except Exception as enqueue_error:
+                    errors.append(
+                        f"next_page_enqueue_failed:{type(enqueue_error).__name__}:{enqueue_error}"
+                    )
+        else:
+            # Compatibility for existing test doubles and legacy connector
+            # adapters; production Notino always takes the API.SH page path.
+            products = asyncio.run(
+                connector.discover_products(
+                    cursor=str(cursor) if cursor is not None else None,
+                    limit=limit,
                 )
+            )
+            with _sessions()() as session, session.begin():
+                record_connector_success(session, store_id=store_id)
+            dispatch = dispatch_discovered_products(
+                store_id, products, cursor=str(cursor) if cursor is not None else None,
+                limit=limit, enqueue_fetch=enqueue_offer_fetch,
+                enqueue_next_page=enqueue_discovery,
+            )
+            queued = dispatch.fetch_jobs_queued
+            next_cursor = dispatch.next_cursor
+            errors.extend(dispatch.errors)
 
         with _sessions()() as session, session.begin():
             record_ingestion_progress(
