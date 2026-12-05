@@ -12,6 +12,7 @@ import asyncio
 import os
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import urlparse
@@ -19,7 +20,7 @@ from urllib.parse import urlparse
 import requests
 
 from app.connectors.base import (
-    ConnectorUnavailable, DiscoveryPage, DiscoveredProduct, StoreConnector,
+    ConnectorUnavailable, DiscoveredProduct, StoreConnector,
 )
 from app.catalog.normalization import extract_concentration, extract_size_from_text
 
@@ -27,6 +28,14 @@ BASE_URL = "https://api.api.sh/notino/v1"
 # Markets explicitly documented as supported by API.SH for this integration.
 COUNTRIES = {"fr", "be", "de", "it", "nl"}
 PAGE_SIZE = 24
+
+@dataclass(frozen=True, slots=True)
+class DiscoveryPage:
+    """API.SH page with the provider's page-number continuation token."""
+    items: Sequence[DiscoveredProduct]
+    next_cursor: str | None = None
+    has_more: bool = False
+
 PRODUCT_ID_RE = re.compile(r"/p-(\d+)(?:/|$)", re.I)
 
 _EVIDENCE_TOP_FIELDS = {
