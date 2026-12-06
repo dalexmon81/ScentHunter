@@ -257,6 +257,10 @@ def _discover_from_sitemap(session, query, candidates, seen):
 
         try:
             response = request_bplatz(session, sitemap_url, headers=HEADERS, timeout=TIMEOUT)
+            if response.status_code == 429:
+                retry_after = _retry_after_seconds(response)
+                response.close()
+                raise BplatzRateLimited(f"blocked: HTTP 429: {sitemap_url}", retry_after)
             if response.status_code >= 400:
                 fetch_errors.append(f"HTTP {response.status_code}: {sitemap_url}")
                 response.close()
@@ -368,8 +372,11 @@ def discover(session, query):
             params={"q": query, "type": "product"},
             headers=HEADERS, timeout=TIMEOUT,
         )
+        if response.status_code == 429:
+            retry_after = _retry_after_seconds(response)
+            raise BplatzRateLimited(f"blocked: HTTP 429: {BASE_URL}/search", retry_after)
         if response.status_code >= 400:
-            status = ("blocked" if response.status_code in (401, 403, 429)
+            status = ("blocked" if response.status_code in (401, 403)
                       else "unavailable" if response.status_code >= 500 else "error")
             raise RuntimeError(f"{status}: HTTP {response.status_code}: {BASE_URL}/search")
         discovery_verified = True
