@@ -89,13 +89,15 @@ def _finish(payload: dict) -> dict:
 
 
 def _submit(endpoint: str, url: str) -> dict:
-    return _finish(_request("POST", "/requests", body={
+    body = {
         "capability": "endpoint" if endpoint != PRODUCT_ENDPOINT else "product",
         **({"endpoint": endpoint} if endpoint != PRODUCT_ENDPOINT else {}),
         "url": url,
-        "max_pages": 1,
         "format": "structured",
-    }))
+    }
+    if endpoint != PRODUCT_ENDPOINT:
+        body["max_pages"] = 1
+    return _finish(_request("POST", "/requests", body=body))
 
 
 def _stock(value) -> str:
@@ -146,12 +148,10 @@ def _raw(product: dict) -> dict:
     variants = details.get("variants") if isinstance(details.get("variants"), list) else []
     # Do not guess which size/price to publish when the source exposes multiple variants.
     if len(variants) > 1:
-        prices = {
-            _amount({"amount": row.get("final_price")})
-            for row in variants if isinstance(row, dict) and row.get("final_price") is not None
-        }
-        if len(prices) > 1:
-            amount = None
+        # The catalog identity currently represents one retailer variant per
+        # StoreProduct. Until the provider exposes a stable variant selector,
+        # never publish a parent-level price for a multi-variant product.
+        amount = None
     size_match = __import__("re").search(r"(?<!\d)(\d+(?:[.,]\d+)?)\s*(ml|cl)\b", name, __import__("re").I)
     size = None
     if size_match:
