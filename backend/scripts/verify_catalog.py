@@ -144,12 +144,18 @@ def main() -> int:
     parser.add_argument("--worker-ingestion-raw-id", help="raw UUID from the normal-worker correlation log")
     parser.add_argument("--worker-offer-id", help="offer UUID from the normal-worker correlation log")
     parser.add_argument("--worker-sku", help="SKU from the normal-worker correlation log")
+    parser.add_argument(
+        "--catalog-only", action="store_true",
+        help="verify schema and catalog integrity without requiring retailer offers to exist yet",
+    )
     args = parser.parse_args()
     worker_args = (args.worker_ingestion_raw_id, args.worker_offer_id, args.worker_sku)
     if any(worker_args) and not all(worker_args):
         raise ValueError("worker proof requires raw ID, offer ID, and SKU together")
     if any(worker_args) and not args.baseline:
         raise ValueError("worker proof must be compared with a pre-hydration baseline")
+    if args.catalog_only and (args.snapshot or args.baseline or any(worker_args)):
+        raise ValueError("--catalog-only cannot be combined with snapshot, baseline, or worker-proof modes")
 
     engine = make_engine()
     try:
@@ -169,13 +175,14 @@ def main() -> int:
                 else report["integrity_check"] == "ok"
             ),
             "INVALID_ACTIVE_OFFERS": report["invalid_active_offers"] == 0,
-            "BPLATZ_ACTIVE_OFFER": report["bplatz"]["active_offers"] > 0,
-            "BPLATZ_CURRENT_PROMOTION": report["bplatz"]["current_offer_linked_to_promoted_raw"] > 0,
             "DUPLICATES": (
                 report["bplatz"]["duplicate_external_product_ids"] == 0
                 and report["bplatz"]["duplicate_product_variant_pairs"] == 0
             ),
         }
+        if not args.catalog_only:
+            checks["BPLATZ_ACTIVE_OFFER"] = report["bplatz"]["active_offers"] > 0
+            checks["BPLATZ_CURRENT_PROMOTION"] = report["bplatz"]["current_offer_linked_to_promoted_raw"] > 0
 
         if args.snapshot:
             failed = [name for name, passed in checks.items() if not passed]
