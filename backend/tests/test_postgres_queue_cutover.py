@@ -95,7 +95,7 @@ def test_claim_next_skips_legacy_fetch_but_allows_existing_offer_refresh(monkeyp
                     "id": new_id, "stage": "discover", "payload": {"store_id": "notino-fr"},
                     "dedupe_key": "new", "status": "queued", "attempts": 0,
                     "max_attempts": 5, "available_at": now - timedelta(days=1),
-                    "created_at": now,
+                    "created_at": now - timedelta(hours=2),
                 },
             ])
 
