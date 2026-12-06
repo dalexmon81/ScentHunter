@@ -12,6 +12,7 @@ from uuid import UUID
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from app.models import Offer, Store
 from app.connectors.legacy_scrapers import STORE_SLUGS
 from app.workers.queueing import enqueue_offer_refresh
@@ -97,6 +98,7 @@ def main() -> None:
     last_recovery = 0.0
     last_schedule = 0.0
     last_refresh_schedule = 0.0
+    db_failure_streak = 0
     while not _STOP:
         now = time.monotonic()
         if now - last_recovery >= 30:
@@ -116,6 +118,7 @@ def main() -> None:
         job = None
         try:
             job = claim_next(worker_id)
+            db_failure_streak = 0
             if job is None:
                 time.sleep(2)
                 continue
@@ -129,6 +132,15 @@ def main() -> None:
             log.info("Completed PostgreSQL job=%s stage=%s result=%s",
                      job["id"], job["stage"], result)
         except Exception as exc:
+            if job is None and isinstance(exc, SQLAlchemyError):
+                db_failure_streak += 1
+                retry_delay = min(300, 30 * (2 ** min(db_failure_streak - 1, 4)))
+                log.error(
+                    "PostgreSQL unavailable; pausing worker retries for %s seconds (failure_streak=%s, error=%s)",
+                    retry_delay, db_failure_streak, type(exc).__name__,
+                )
+                time.sleep(retry_delay)
+                continue
             if job is not None:
                 retry_after_seconds = getattr(exc, "retry_after_seconds", None)
                 cooldown_store_id = None
