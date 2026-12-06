@@ -252,8 +252,11 @@ jobs:
           machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
           test -n "$machine_id" || { echo "No started app machine found for Bplatz hydration wait." >&2; exit 1; }
 
+          # Fly Machine Exec has a short foreground request deadline. Never keep
+          # one remote exec open while sleeping/polling for worker activity.
+          # Each invocation below performs one bounded PostgreSQL snapshot;
+          # the GitHub runner owns the wait loop and retries transient Fly 408s.
           python_script="$(cat <<'PY'
-          import time
           from datetime import datetime, timezone
           from sqlalchemy import text
           from app.db import make_session_factory
@@ -261,59 +264,79 @@ jobs:
 
           factory = make_session_factory()
           minimum_created_at = queue_min_created_at() or datetime(1970, 1, 1, tzinfo=timezone.utc)
-          deadline = time.monotonic() + 8 * 60
-          last = None
-          while time.monotonic() < deadline:
-              with factory() as session:
-                  store_id = session.execute(text(
-                      "SELECT id::text FROM stores WHERE slug='bplatz' AND status='active'"
-                  )).scalar_one()
-                  promoted = session.execute(text("""
-                      SELECT count(*) FROM offers o
-                      JOIN ingestion_raw ir ON ir.id = o.ingestion_raw_id
-                      WHERE o.store_id = :store_id
-                        AND o.status = 'active'
-                        AND ir.status = 'promoted'
-                  """), {"store_id": store_id}).scalar_one()
-                  pending = session.execute(text("""
-                      SELECT count(*) FROM ingestion_queue_jobs
-                      WHERE payload->>'store_id' = :store_id
-                        AND stage IN ('discover','fetch')
-                        AND status IN ('queued','running')
-                        AND created_at >= :minimum_created_at
-                  """), {"store_id": store_id, "minimum_created_at": minimum_created_at}).scalar_one()
-                  failed = session.execute(text("""
-                      SELECT stage, last_error FROM ingestion_queue_jobs
-                      WHERE payload->>'store_id' = :store_id
-                        AND stage IN ('discover','fetch')
-                        AND status = 'failed'
-                        AND created_at >= :minimum_created_at
-                      ORDER BY finished_at DESC NULLS LAST LIMIT 5
-                  """), {"store_id": store_id, "minimum_created_at": minimum_created_at}).mappings().all()
-              state = (int(promoted), int(pending), tuple((r["stage"], r["last_error"]) for r in failed))
-              if state != last:
-                  print(f"BPLATZ_PROMOTED_OFFERS={promoted} PENDING_DISCOVERY_FETCH={pending}")
-                  for row in failed:
-                      print("BPLATZ_FAILED_JOB=" + str(row["stage"]) + " " + str(row["last_error"]))
-                  last = state
-              if promoted > 0:
-                  print("BPLATZ_FIRST_OFFER_PROMOTION=PASS")
-                  break
-              if pending == 0:
-                  raise RuntimeError("Bplatz discovery/fetch queue drained without promoting an active offer")
-              time.sleep(10)
-          else:
-              raise TimeoutError("Timed out waiting for Bplatz discovery/fetch worker to promote the first active offer")
+          with factory() as session:
+              store_id = session.execute(text(
+                  "SELECT id::text FROM stores WHERE slug='bplatz' AND status='active'"
+              )).scalar_one()
+              promoted = session.execute(text("""
+                  SELECT count(*) FROM offers o
+                  JOIN ingestion_raw ir ON ir.id = o.ingestion_raw_id
+                  WHERE o.store_id = :store_id
+                    AND o.status = 'active'
+                    AND ir.status = 'promoted'
+              """), {"store_id": store_id}).scalar_one()
+              pending = session.execute(text("""
+                  SELECT count(*) FROM ingestion_queue_jobs
+                  WHERE payload->>'store_id' = :store_id
+                    AND stage IN ('discover','fetch')
+                    AND status IN ('queued','running')
+                    AND created_at >= :minimum_created_at
+              """), {"store_id": store_id, "minimum_created_at": minimum_created_at}).scalar_one()
+              failed = session.execute(text("""
+                  SELECT stage, last_error FROM ingestion_queue_jobs
+                  WHERE payload->>'store_id' = :store_id
+                    AND stage IN ('discover','fetch')
+                    AND status = 'failed'
+                    AND created_at >= :minimum_created_at
+                  ORDER BY finished_at DESC NULLS LAST LIMIT 3
+              """), {"store_id": store_id, "minimum_created_at": minimum_created_at}).mappings().all()
+
+          print(f"BPLATZ_PROMOTED_OFFERS={int(promoted)}")
+          print(f"BPLATZ_PENDING_DISCOVERY_FETCH={int(pending)}")
+          for row in failed:
+              error = str(row["last_error"] or "").replace("\n", " ")[:500]
+              print(f"BPLATZ_FAILED_JOB={row['stage']} {error}")
           PY
           )"
           encoded="$(printf '%s' "$python_script" | base64 -w0)"
           remote_command="sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'"
-          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 540 2>&1)" || {
-            printf '%s\n' "$remote_output" >&2
-            exit 1
-          }
-          printf '%s\n' "$remote_output"
-          grep -Fq "BPLATZ_FIRST_OFFER_PROMOTION=PASS" <<< "$remote_output"
+
+          empty_streak=0
+          for attempt in $(seq 1 48); do
+            echo "Bplatz promotion check $attempt/48"
+            poll="$(timeout 45s flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 30 2>&1)" || {
+              printf '%s\n' "$poll" >&2
+              if grep -Eqi '408|503|temporarily unavailable|connection reset|i/o timeout|deadline exceeded|timed out' <<< "$poll"; then
+                echo "Transient Fly exec failure; retrying with a fresh short query."
+                sleep 5
+                continue
+              fi
+              echo "Bplatz status query failed for a non-transient reason." >&2
+              exit 1
+            }
+            printf '%s\n' "$poll"
+
+            promoted="$(sed -n 's/^BPLATZ_PROMOTED_OFFERS=//p' <<< "$poll" | tail -n1)"
+            pending="$(sed -n 's/^BPLATZ_PENDING_DISCOVERY_FETCH=//p' <<< "$poll" | tail -n1)"
+            if [[ "$promoted" =~ ^[0-9]+$ ]] && [ "$promoted" -gt 0 ]; then
+              echo "BPLATZ_FIRST_OFFER_PROMOTION=PASS"
+              break
+            fi
+            if [[ "$pending" =~ ^[0-9]+$ ]] && [ "$pending" -eq 0 ]; then
+              empty_streak=$((empty_streak + 1))
+              if [ "$empty_streak" -ge 3 ]; then
+                echo "Bplatz discovery/fetch queue drained without an active promoted offer." >&2
+                exit 1
+              fi
+            else
+              empty_streak=0
+            fi
+            if [ "$attempt" -eq 48 ]; then
+              echo "Timed out waiting for Bplatz discovery/fetch worker to promote the first active offer." >&2
+              exit 1
+            fi
+            sleep 10
+          done
 
       - name: Verify catalog after Bplatz first promotion
         if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
