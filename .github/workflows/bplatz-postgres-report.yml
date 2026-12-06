@@ -1,0 +1,86 @@
+name: Bplatz PostgreSQL publication report
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/bplatz-postgres-report.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    outputs:
+      report: ${{ steps.audit.outputs.report }}
+    steps:
+      - name: Install flyctl
+        uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Read-only PostgreSQL audit
+        id: audit
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          machines="$(flyctl machine list --app scenthunter --json)"
+          app_id="$(python -c 'import json,sys; rows=json.loads(sys.stdin.read()); rows=[m for m in rows if m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app" and m.get("state")=="started"]; print(rows[0]["id"] if rows else "")' <<< "$machines")"
+          if [ -z "$app_id" ]; then
+            echo "report=APP_MACHINE_NOT_STARTED" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python_script="$(cat <<'PY'
+          from sqlalchemy import text
+          from app.db import make_session_factory
+
+          factory = make_session_factory()
+          with factory() as session:
+              store_id = session.execute(text(
+                  "SELECT id::text FROM stores WHERE slug='bplatz' AND status='active'"
+              )).scalar_one_or_none()
+              if not store_id:
+                  print("STORE=missing_or_inactive")
+                  raise SystemExit(0)
+              print("STORE=active")
+              queries = [
+                  ("RAW_TOTAL", "SELECT count(*) FROM ingestion_raw WHERE store_id=:sid"),
+                  ("RAW_PENDING", "SELECT count(*) FROM ingestion_raw WHERE store_id=:sid AND status='pending'"),
+                  ("RAW_UNMATCHED", "SELECT count(*) FROM ingestion_raw WHERE store_id=:sid AND status='unmatched'"),
+                  ("RAW_MATCHED", "SELECT count(*) FROM ingestion_raw WHERE store_id=:sid AND status='matched'"),
+                  ("RAW_PROMOTED", "SELECT count(*) FROM ingestion_raw WHERE store_id=:sid AND status='promoted'"),
+                  ("RAW_REJECTED", "SELECT count(*) FROM ingestion_raw WHERE store_id=:sid AND status='rejected'"),
+                  ("OFFERS_TOTAL", "SELECT count(*) FROM offers WHERE store_id=:sid"),
+                  ("OFFERS_ACTIVE", "SELECT count(*) FROM offers WHERE store_id=:sid AND status='active'"),
+                  ("OFFERS_WITH_CANONICAL_VARIANT", "SELECT count(*) FROM offers WHERE store_id=:sid AND product_variant_id IS NOT NULL"),
+                  ("QUEUE_QUEUED", "SELECT count(*) FROM ingestion_queue_jobs WHERE payload->>'store_id'=:sid AND status='queued'"),
+                  ("QUEUE_RUNNING", "SELECT count(*) FROM ingestion_queue_jobs WHERE payload->>'store_id'=:sid AND status='running'"),
+                  ("QUEUE_FAILED", "SELECT count(*) FROM ingestion_queue_jobs WHERE payload->>'store_id'=:sid AND status='failed'"),
+              ]
+              values = []
+              for label, query in queries:
+                  value = session.execute(text(query), {"sid": store_id}).scalar_one()
+                  values.append(f"{label}={value}")
+              rows = session.execute(text("""
+                  SELECT stage, status, attempts, left(coalesce(last_error,''),120) AS error
+                  FROM ingestion_queue_jobs
+                  WHERE payload->>'store_id'=:sid
+                  ORDER BY created_at DESC LIMIT 3
+              """), {"sid": store_id}).mappings().all()
+              for row in rows:
+                  values.append("QUEUE_LAST=" + str(dict(row)).replace("\n"," ")[:180])
+              print(";".join(values))
+          PY
+          )"
+          encoded="$(printf '%s' "$python_script" | base64 -w0)"
+          report="$(flyctl machine exec "$app_id" "sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'" --app scenthunter --timeout 45 | tail -n 1)"
+          safe_report="$(printf '%s' "$report" | tr '\n' ' ' | cut -c1-1800)"
+          echo "report=$safe_report" >> "$GITHUB_OUTPUT"
+  report:
+    needs: audit
+    runs-on: ubuntu-latest
+    name: "Bplatz audit result: ${{ needs.audit.outputs.report }}"
+    steps:
+      - name: Report available
+        run: echo "Read-only Bplatz database audit completed."
