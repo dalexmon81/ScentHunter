@@ -59,7 +59,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          remote_command="/bin/sh -lc 'cd /app/backend && /app/.venv/bin/python -c \"from sqlalchemy import text; from sqlalchemy.engine import make_url; from app.db import database_url, make_engine; u=make_url(database_url()); print(\\\"DB_CONFIG_USERNAME:\\\",u.username); print(\\\"DB_CONFIG_HOST:\\\",u.host); print(\\\"DB_CONFIG_PORT:\\\",u.port); e=make_engine(); c=e.connect(); c.execute(text(\\\"SELECT 1\\\")); print(\\\"DB_AUTH_SELECT1:\\",\\\"OK\\\"); c.close(); e.dispose()\"'"
+          remote_command="/bin/sh -lc 'cd /app/backend && /app/.venv/bin/python -c \"from sqlalchemy import text; from sqlalchemy.engine import make_url; from app.db import database_url, make_engine; u=make_url(database_url()); print(\\\"DB_CONFIG_USERNAME:\\\",u.username); print(\\\"DB_CONFIG_HOST:\\\",u.host); print(\\\"DB_CONFIG_PORT:\\\",u.port); e=make_engine(); c=e.connect(); c.execute(text(\\\"SELECT 1\\\")); print(\\\"DB_AUTH_SELECT1:\\\",\\\"OK\\\"); c.close(); e.dispose()\"'"
           flyctl ssh console --app scenthunter --select=false -C "$remote_command"
 
       - name: Record diagnostic boundary
