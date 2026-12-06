@@ -599,8 +599,35 @@ def _search_report(query):
             response = None
             try:
                 response = request_bplatz(session, url, headers=HEADERS, timeout=TIMEOUT)
+                if response.status_code == 429:
+                    retry_after = _retry_after_seconds(response)
+                    fetch_errors.append({
+                        "url": url,
+                        "status": "blocked",
+                        "error": f"HTTP 429: {url}",
+                        "retry_after_seconds": retry_after,
+                    })
+                    response.close()
+                    response = None
+                    # HTTP 429 is retailer-wide: do not fetch further product
+                    # pages. Surface Retry-After so the PostgreSQL queue can
+                    # cool down every pending Bplatz discovery/fetch job.
+                    return {
+                        "status": "blocked",
+                        "verified": False,
+                        "results": [],
+                        "error": f"blocked: HTTP 429: {url}",
+                        "details": {
+                            "verified_empty": False,
+                            "candidate_count": len(candidates),
+                            "discovery_verified": discovery_verified,
+                            "retry_after_seconds": retry_after,
+                            "discovery_errors": discovery_errors,
+                            "fetch_errors": fetch_errors,
+                        },
+                    }
                 if response.status_code >= 400:
-                    status = ("blocked" if response.status_code in (401, 403, 429)
+                    status = ("blocked" if response.status_code in (401, 403)
                               else "unavailable" if response.status_code >= 500 else "error")
                     fetch_errors.append({"url": url, "status": status,
                                          "error": f"HTTP {response.status_code}: {url}"})
