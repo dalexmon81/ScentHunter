@@ -534,10 +534,17 @@ def parse_product_html(html, final_url, query):
 
 
 def extract_product_page(session, url, query, html=None):
-    """Fetch the authoritative product record through Datawebot when configured."""
+    """Fetch product details, falling back to the first-party page on credit exhaustion."""
     if __import__("os").environ.get("DATAWEBOT_API_KEY", "").strip():
-        from scrapers.bplatz.datawebot_provider import fetch_product
-        return fetch_product(url)
+        from scrapers.bplatz.datawebot_provider import DatawebotError, fetch_product
+        try:
+            return fetch_product(url)
+        except DatawebotError as exc:
+            if exc.http_status != 402:
+                raise
+            # A depleted Datawebot balance must not block the existing
+            # first-party Shopify/JSON-LD parser. Other provider failures
+            # remain visible and are not silently masked.
 
     final_url = url
     if html is None:
@@ -690,12 +697,21 @@ def search_stream(query, emit=None):
             report = datawebot_search(query)
         except DatawebotError as exc:
             message = str(exc)
-            status = next((name for name in ("timeout", "blocked", "unavailable", "error")
-                           if message.startswith(name + ":")), "unavailable")
-            report = {"status": status, "verified": False, "results": [],
-                      "error": message,
-                      "details": {"verified_empty": False, "provider": "datawebot",
-                                  "retry_after_seconds": exc.retry_after_seconds}}
+            if exc.http_status == 402:
+                # Datawebot credit exhaustion is a billing limitation, not a
+                # Bplatz outage. Retry this query through the existing
+                # first-party Shopify/search and product-page parsers.
+                report = _search_report(query)
+                details = report.setdefault("details", {})
+                details["provider"] = "first_party_fallback"
+                details["fallback_reason"] = "datawebot_credit_exhausted"
+            else:
+                status = next((name for name in ("timeout", "blocked", "unavailable", "error")
+                               if message.startswith(name + ":")), "unavailable")
+                report = {"status": status, "verified": False, "results": [],
+                          "error": message,
+                          "details": {"verified_empty": False, "provider": "datawebot",
+                                      "retry_after_seconds": exc.retry_after_seconds}}
     else:
         report = _search_report(query)
     if callable(emit):
