@@ -90,6 +90,33 @@ class DatawebotBplatzProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "canonical product URL"):
             provider.fetch_product("https://example.com/products/item")
 
+    def test_search_no_results_is_a_verified_empty_result_not_an_outage(self):
+        payload = {
+            "status": "failed",
+            "error": {
+                "code": "no_results",
+                "message": 'Nothing found for "Givenchy Gentleman Society". Try other words.',
+            },
+        }
+        with patch.object(provider, "_request", return_value=payload):
+            report = provider.search("Givenchy Gentleman Society")
+        self.assertEqual(report["status"], "success")
+        self.assertTrue(report["verified"])
+        self.assertEqual(report["results"], [])
+        self.assertTrue(report["details"]["verified_empty"])
+
+    def test_product_details_no_results_remains_an_extraction_error(self):
+        payload = {
+            "status": "failed",
+            "error": {"code": "no_results", "message": "Product not found"},
+        }
+        with patch.object(provider, "_request", return_value=payload):
+            with self.assertRaisesRegex(provider.DatawebotError, "no_results"):
+                provider._submit(
+                    provider.PRODUCT_ENDPOINT,
+                    "https://bplatz.de/products/missing-product",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

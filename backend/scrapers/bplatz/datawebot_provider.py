@@ -64,7 +64,7 @@ def _request(method: str, path: str, *, body: dict | None = None) -> dict:
     return payload
 
 
-def _finish(payload: dict) -> dict:
+def _finish(payload: dict, *, allow_no_results: bool = False) -> dict:
     status = str(payload.get("status") or "").lower()
     request_id = payload.get("request_id") or payload.get("id")
     for _ in range(MAX_POLLS):
@@ -84,6 +84,13 @@ def _finish(payload: dict) -> dict:
         raise DatawebotError("unavailable: Datawebot request exceeded the bounded polling window")
     if status in {"failed", "unavailable", "error"}:
         error = payload.get("error") or payload.get("message") or status
+        error_code = error.get("code") if isinstance(error, dict) else None
+        # Datawebot reports a valid empty search as a failed request with
+        # code=no_results. It is not an API outage and must not quarantine
+        # the retailer. Restrict this interpretation to search endpoints;
+        # a missing product-details response remains an extraction failure.
+        if allow_no_results and error_code == "no_results":
+            return {**payload, "status": "done", "products": []}
         raise DatawebotError(f"unavailable: Datawebot job {status}: {error}")
     return payload
 
@@ -97,7 +104,7 @@ def _submit(endpoint: str, url: str) -> dict:
     }
     if endpoint != PRODUCT_ENDPOINT:
         body["max_pages"] = 1
-    return _finish(_request("POST", "/requests", body=body))
+    return _finish(_request("POST", "/requests", body=body), allow_no_results=endpoint == SEARCH_ENDPOINT)
 
 
 def _stock(value) -> str:
