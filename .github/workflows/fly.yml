@@ -241,6 +241,47 @@ jobs:
             exit 1
           }
 
+      - name: Capture Bplatz worker and queue diagnostics
+        if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          machines_json="$(flyctl machine list --app scenthunter --json)"
+          worker_id="$(printf '%s' "$machines_json" | python -c 'import json,sys; rows=json.load(sys.stdin); xs=[m for m in rows if m.get("config",{}).get("metadata",{}).get("fly_process_group")=="worker"]; xs.sort(key=lambda m: 0 if m.get("state")=="started" else 1); print(xs[0]["id"] if xs else "")')"
+          test -n "$worker_id" || { echo "No worker machine found." >&2; exit 1; }
+          echo "=== BPLATZ WORKER MACHINE ==="
+          flyctl machine status "$worker_id" --app scenthunter
+          echo "=== BPLATZ WORKER LOGS ==="
+          timeout 35s flyctl logs --app scenthunter --instance "$worker_id" --no-tail || true
+
+          app_id="$(printf '%s' "$machines_json" | python -c 'import json,sys; rows=json.load(sys.stdin); xs=[m for m in rows if m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app" and m.get("state")=="started"]; print(xs[0]["id"] if xs else "")')"
+          test -n "$app_id" || { echo "No started app machine for read-only queue snapshot." >&2; exit 1; }
+          diagnostic_script="$(cat <<'PY'
+          from sqlalchemy import text
+          from app.db import make_session_factory
+          from app.workers.postgres_queue import queue_min_created_at
+          factory = make_session_factory()
+          with factory() as session:
+              row = session.execute(text("""
+                  SELECT id::text, stage, status, created_at, available_at, started_at,
+                         finished_at, attempts, last_error
+                  FROM ingestion_queue_jobs
+                  WHERE payload->>'store_id' = (
+                      SELECT id::text FROM stores WHERE slug='bplatz' AND status='active'
+                  )
+                  ORDER BY created_at DESC LIMIT 10
+              """)).mappings().all()
+              print("QUEUE_MIN_CREATED_AT=" + str(queue_min_created_at()))
+              for r in row:
+                  print("BPLATZ_QUEUE_ROW=" + repr(dict(r)))
+          PY
+          )"
+          encoded="$(printf '%s' "$diagnostic_script" | base64 -w0)"
+          flyctl machine exec "$app_id" "sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'" --app scenthunter --timeout 45
+
       - name: Wait for Bplatz first canonical offer promotion
         if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
         env:
@@ -302,9 +343,21 @@ jobs:
             machine_id="$(printf '%s' "$machines_json" | python -c 'import json,sys; rows=json.load(sys.stdin); app=[m for m in rows if m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; app.sort(key=lambda m: 0 if m.get("state")=="started" else 1); print(app[0]["id"] if app else "")')"
             test -n "$machine_id" || { echo "No app machine exists for Bplatz status query." >&2; exit 1; }
             machine_state="$(printf '%s' "$machines_json" | MACHINE_ID="$machine_id" python -c 'import json,sys,os; rows=json.load(sys.stdin); row=next((m for m in rows if m.get("id")==os.environ["MACHINE_ID"]),{}); print(row.get("state","unknown"))')"
-            if [ "$machine_state" != "started" ]; then
-              echo "Starting stopped app machine $machine_id (state=$machine_state)."
+            if [ "$machine_state" = "stopping" ] || [ "$machine_state" = "starting" ]; then
+              echo "App machine is transitioning (state=$machine_state); rediscovering after a short wait."
+              sleep 5
+              continue
+            fi
+            if [ "$machine_state" = "stopped" ]; then
+              echo "Starting stopped app machine $machine_id."
               flyctl machine start "$machine_id" --app scenthunter
+              sleep 3
+              continue
+            fi
+            if [ "$machine_state" != "started" ]; then
+              echo "App machine is unavailable (state=$machine_state); retrying."
+              sleep 5
+              continue
             fi
             poll="$(timeout 45s flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 30 2>&1)" || {
               printf '%s\n' "$poll" >&2
