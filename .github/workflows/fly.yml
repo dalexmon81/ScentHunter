@@ -317,15 +317,6 @@ jobs:
               exit 1
             }
             printf '%s\n' "$poll" >&2
-              if grep -Eqi '408|503|temporarily unavailable|connection reset|i/o timeout|deadline exceeded|timed out' <<< "$poll"; then
-                echo "Transient Fly exec failure; retrying with a fresh short query."
-                sleep 5
-                continue
-              fi
-              echo "Bplatz status query failed for a non-transient reason." >&2
-              exit 1
-            }
-            printf '%s\n' "$poll"
 
             promoted="$(sed -n 's/^BPLATZ_PROMOTED_OFFERS=//p' <<< "$poll" | tail -n1)"
             pending="$(sed -n 's/^BPLATZ_PENDING_DISCOVERY_FETCH=//p' <<< "$poll" | tail -n1)"
