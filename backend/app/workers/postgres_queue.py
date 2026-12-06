@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
-from sqlalchemy import Column, DateTime, Integer, JSON, MetaData, String, Table, Text, Uuid, or_, select, text
+from sqlalchemy import Column, DateTime, Integer, JSON, MetaData, String, Table, Text, Uuid, case, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.db import database_url, make_engine
@@ -171,9 +171,28 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
                     _jobs.c.created_at >= minimum_created_at,
                     _jobs.c.stage == "refresh",
                 ))
-            row = conn.execute(select(_jobs).where(*conditions)
-                .order_by(_jobs.c.available_at, _jobs.c.created_at, _jobs.c.id)
-                .with_for_update(skip_locked=True).limit(1)).mappings().first()
+            # The existing schedule table also stores per-retailer claim times.
+            # Missing timestamps sort first, so a retailer that has not recently
+            # received work gets its turn before one with a large backlog.
+            fairness = _schedule.alias("queue_store_fairness")
+            store_key = func.concat("queue-store:", func.json_extract_path_text(_jobs.c.payload, "store_id"))
+            row = conn.execute(
+                select(_jobs)
+                .select_from(_jobs.outerjoin(
+                    fairness, fairness.c.schedule_key == store_key
+                ))
+                .where(*conditions)
+                .order_by(
+                    case(
+                        (_jobs.c.stage == "discover", 0),
+                        (_jobs.c.stage == "refresh", 1),
+                        else_=2,
+                    ),
+                    fairness.c.updated_at.asc().nulls_first(),
+                    _jobs.c.available_at, _jobs.c.created_at, _jobs.c.id,
+                )
+                .with_for_update(of=_jobs, skip_locked=True).limit(1)
+            ).mappings().first()
             if row is None:
                 return None
             now = _now()
@@ -181,6 +200,18 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
                 status="running", attempts=_jobs.c.attempts + 1,
                 started_at=now, finished_at=None, worker_id=worker_id, last_error=None,
             ))
+            store_id = str((row["payload"] or {}).get("store_id") or "").strip()
+            if store_id:
+                # Reuse the already-migrated schedule ledger; no schema change
+                # or production migration is required for fair retailer turns.
+                conn.execute(pg_insert(_schedule).values(
+                    schedule_key=f"queue-store:{store_id}",
+                    scheduled_day="fairness",
+                    updated_at=now,
+                ).on_conflict_do_update(
+                    index_elements=[_schedule.c.schedule_key],
+                    set_={"scheduled_day": "fairness", "updated_at": now},
+                ))
             result = dict(row)
             result.update(status="running", attempts=int(row["attempts"]) + 1,
                           started_at=now, worker_id=worker_id)
@@ -188,6 +219,26 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
     finally:
         engine.dispose()
 
+
+
+def heartbeat(job_id: str, worker_id: str) -> bool:
+    """Extend a running job lease while its synchronous handler is still active.
+
+    The queue's existing started_at column is the lease timestamp for running
+    rows. Ingestion run records retain the actual business-operation start time.
+    """
+    _require_postgresql()
+    engine = make_engine()
+    try:
+        with engine.begin() as conn:
+            result = conn.execute(_jobs.update().where(
+                _jobs.c.id == uuid.UUID(str(job_id)),
+                _jobs.c.status == "running",
+                _jobs.c.worker_id == worker_id,
+            ).values(started_at=_now()))
+            return result.rowcount == 1
+    finally:
+        engine.dispose()
 
 def finish(job_id: str) -> None:
     _require_postgresql()

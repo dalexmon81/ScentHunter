@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import signal
 import socket
 import time
@@ -21,7 +22,7 @@ from app.workers.postgres_queue import enqueue_daily_once
 from app.db import make_session_factory
 from app.workers import tasks as _registered_tasks  # noqa: F401
 from app.workers.runtime import get_handler
-from app.workers.postgres_queue import claim_next, fail_or_retry, finish, recover_stale
+from app.workers.postgres_queue import claim_next, fail_or_retry, finish, heartbeat, recover_stale
 
 logging.basicConfig(level=os.environ.get("SCENTHUNTER_WORKER_LOG_LEVEL", "INFO"))
 log = logging.getLogger("scenthunter.postgres_worker")
@@ -88,6 +89,26 @@ def _schedule_active_offer_refresh(session_factory) -> None:
         log.exception("Unable to schedule PostgreSQL active-offer refresh")
 
 
+def _heartbeat_job(job_id: str, worker_id: str, stop_event: threading.Event) -> None:
+    """Keep the PostgreSQL lease alive while a synchronous connector runs."""
+    while not stop_event.wait(60):
+        try:
+            if not heartbeat(job_id, worker_id):
+                log.warning("Lost PostgreSQL job lease job=%s worker=%s", job_id, worker_id)
+                return
+        except Exception:
+            # A transient database outage should not kill the handler thread;
+            # stale recovery remains the fallback if heartbeats cannot resume.
+            log.exception("Unable to extend PostgreSQL job lease job=%s", job_id)
+
+
+def _stop_heartbeat(stop_event, heartbeat_thread) -> None:
+    if stop_event is not None:
+        stop_event.set()
+    if heartbeat_thread is not None:
+        heartbeat_thread.join(timeout=5)
+
+
 def main() -> None:
     global _STOP
     signal.signal(signal.SIGTERM, _stop)
@@ -116,6 +137,8 @@ def main() -> None:
             _schedule_active_offer_refresh(session_factory)
             last_refresh_schedule = now
         job = None
+        heartbeat_stop = None
+        heartbeat_thread = None
         try:
             job = claim_next(worker_id)
             db_failure_streak = 0
@@ -127,11 +150,23 @@ def main() -> None:
                 raise RuntimeError(f"no registered handler for stage={job['stage']}")
             log.info("Claimed PostgreSQL job=%s stage=%s attempt=%s",
                      job["id"], job["stage"], job["attempts"])
-            result = handler(job["payload"])
+            heartbeat_stop = threading.Event()
+            heartbeat_thread = threading.Thread(
+                target=_heartbeat_job,
+                args=(str(job["id"]), worker_id, heartbeat_stop),
+                name=f"queue-heartbeat-{job['id']}",
+                daemon=True,
+            )
+            heartbeat_thread.start()
+            try:
+                result = handler(job["payload"])
+            finally:
+                _stop_heartbeat(heartbeat_stop, heartbeat_thread)
             finish(str(job["id"]))
             log.info("Completed PostgreSQL job=%s stage=%s result=%s",
                      job["id"], job["stage"], result)
         except Exception as exc:
+            _stop_heartbeat(heartbeat_stop, heartbeat_thread)
             if job is None and isinstance(exc, SQLAlchemyError):
                 db_failure_streak += 1
                 retry_delay = min(300, 30 * (2 ** min(db_failure_streak - 1, 4)))
