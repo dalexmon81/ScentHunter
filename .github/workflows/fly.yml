@@ -249,13 +249,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
-          test -n "$machine_id" || { echo "No started app machine found for Bplatz hydration wait." >&2; exit 1; }
-
-          # Fly Machine Exec has a short foreground request deadline. Never keep
-          # one remote exec open while sleeping/polling for worker activity.
-          # Each invocation below performs one bounded PostgreSQL snapshot;
-          # the GitHub runner owns the wait loop and retries transient Fly 408s.
+          # Fly auto-stops app machines; rediscover the machine for every snapshot.
           python_script="$(cat <<'PY'
           from datetime import datetime, timezone
           from sqlalchemy import text
@@ -304,8 +298,25 @@ jobs:
           empty_streak=0
           for attempt in $(seq 1 48); do
             echo "Bplatz promotion check $attempt/48"
+            machines_json="$(flyctl machine list --app scenthunter --json)"
+            machine_id="$(printf '%s' "$machines_json" | python -c 'import json,sys; rows=json.load(sys.stdin); app=[m for m in rows if m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; app.sort(key=lambda m: 0 if m.get("state")=="started" else 1); print(app[0]["id"] if app else "")')"
+            test -n "$machine_id" || { echo "No app machine exists for Bplatz status query." >&2; exit 1; }
+            machine_state="$(printf '%s' "$machines_json" | MACHINE_ID="$machine_id" python -c 'import json,sys,os; rows=json.load(sys.stdin); row=next((m for m in rows if m.get("id")==os.environ["MACHINE_ID"]),{}); print(row.get("state","unknown"))')"
+            if [ "$machine_state" != "started" ]; then
+              echo "Starting stopped app machine $machine_id (state=$machine_state)."
+              flyctl machine start "$machine_id" --app scenthunter
+            fi
             poll="$(timeout 45s flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 30 2>&1)" || {
               printf '%s\n' "$poll" >&2
+              if grep -Eqi '408|503|machine not running|not running|temporarily unavailable|connection reset|i/o timeout|deadline exceeded|timed out' <<< "$poll"; then
+                echo "Fly machine/exec temporarily unavailable; retrying with fresh machine discovery."
+                sleep 5
+                continue
+              fi
+              echo "Bplatz status query failed for a non-transient reason." >&2
+              exit 1
+            }
+            printf '%s\n' "$poll" >&2
               if grep -Eqi '408|503|temporarily unavailable|connection reset|i/o timeout|deadline exceeded|timed out' <<< "$poll"; then
                 echo "Transient Fly exec failure; retrying with a fresh short query."
                 sleep 5
