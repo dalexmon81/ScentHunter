@@ -294,7 +294,7 @@ jobs:
           print(f"BPLATZ_PROMOTED_OFFERS={int(promoted)}")
           print(f"BPLATZ_PENDING_DISCOVERY_FETCH={int(pending)}")
           for row in failed:
-              error = str(row["last_error"] or "").replace("\\n", " ")[:500]
+              error = str(row["last_error"] or "").replace("\n", " ")[:500]
               print(f"BPLATZ_FAILED_JOB={row['stage']} {error}")
           PY
           )"
@@ -305,7 +305,7 @@ jobs:
           for attempt in $(seq 1 48); do
             echo "Bplatz promotion check $attempt/48"
             poll="$(timeout 45s flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 30 2>&1)" || {
-              printf '%s\\n' "$poll" >&2
+              printf '%s\n' "$poll" >&2
               if grep -Eqi '408|503|temporarily unavailable|connection reset|i/o timeout|deadline exceeded|timed out' <<< "$poll"; then
                 echo "Transient Fly exec failure; retrying with a fresh short query."
                 sleep 5
@@ -314,7 +314,7 @@ jobs:
               echo "Bplatz status query failed for a non-transient reason." >&2
               exit 1
             }
-            printf '%s\\n' "$poll"
+            printf '%s\n' "$poll"
 
             promoted="$(sed -n 's/^BPLATZ_PROMOTED_OFFERS=//p' <<< "$poll" | tail -n1)"
             pending="$(sed -n 's/^BPLATZ_PENDING_DISCOVERY_FETCH=//p' <<< "$poll" | tail -n1)"
