@@ -254,10 +254,13 @@ jobs:
 
           python_script="$(cat <<'PY'
           import time
+          from datetime import datetime, timezone
           from sqlalchemy import text
           from app.db import make_session_factory
+          from app.workers.postgres_queue import queue_min_created_at
 
           factory = make_session_factory()
+          minimum_created_at = queue_min_created_at() or datetime(1970, 1, 1, tzinfo=timezone.utc)
           deadline = time.monotonic() + 8 * 60
           last = None
           while time.monotonic() < deadline:
@@ -277,14 +280,16 @@ jobs:
                       WHERE payload->>'store_id' = :store_id
                         AND stage IN ('discover','fetch')
                         AND status IN ('queued','running')
-                  """), {"store_id": store_id}).scalar_one()
+                        AND created_at >= :minimum_created_at
+                  """), {"store_id": store_id, "minimum_created_at": minimum_created_at}).scalar_one()
                   failed = session.execute(text("""
                       SELECT stage, last_error FROM ingestion_queue_jobs
                       WHERE payload->>'store_id' = :store_id
                         AND stage IN ('discover','fetch')
                         AND status = 'failed'
+                        AND created_at >= :minimum_created_at
                       ORDER BY finished_at DESC NULLS LAST LIMIT 5
-                  """), {"store_id": store_id}).mappings().all()
+                  """), {"store_id": store_id, "minimum_created_at": minimum_created_at}).mappings().all()
               state = (int(promoted), int(pending), tuple((r["stage"], r["last_error"]) for r in failed))
               if state != last:
                   print(f"BPLATZ_PROMOTED_OFFERS={promoted} PENDING_DISCOVERY_FETCH={pending}")
