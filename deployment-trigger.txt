@@ -1,2 +1,2 @@
-Operational trigger: deploy the already-reviewed main application commit after the Fly workflow-only correction.
-No application runtime or configuration changes.
+Operational trigger: deploy the reviewed Bplatz auto-stop polling correction.
+No application runtime, database schema, or production data changes.
