@@ -18,7 +18,7 @@ jobs:
     steps:
       - name: Install flyctl
         uses: superfly/flyctl-actions/setup-flyctl@master
-      - name: Read-only PostgreSQL audit
+      - name: Read-only PostgreSQL audit from the worker runtime
         id: audit
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
@@ -26,9 +26,9 @@ jobs:
         run: |
           set -euo pipefail
           machines="$(flyctl machine list --app scenthunter --json)"
-          app_id="$(python -c 'import json,sys; rows=json.loads(sys.stdin.read()); rows=[m for m in rows if m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app" and m.get("state")=="started"]; print(rows[0]["id"] if rows else "")' <<< "$machines")"
-          if [ -z "$app_id" ]; then
-            echo "report=APP_MACHINE_NOT_STARTED" >> "$GITHUB_OUTPUT"
+          worker_id="$(python -c 'import json,sys; rows=json.loads(sys.stdin.read()); rows=[m for m in rows if m.get("config",{}).get("metadata",{}).get("fly_process_group")=="worker" and m.get("state")=="started"]; print(rows[0]["id"] if rows else "")' <<< "$machines")"
+          if [ -z "$worker_id" ]; then
+            echo "report=WORKER_MACHINE_NOT_STARTED" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           python_script="$(cat <<'PY'
@@ -37,13 +37,17 @@ jobs:
 
           factory = make_session_factory()
           with factory() as session:
-              store_id = session.execute(text(
-                  "SELECT id::text FROM stores WHERE slug='bplatz' AND status='active'"
-              )).scalar_one_or_none()
-              if not store_id:
-                  print("STORE=missing_or_inactive")
+              row = session.execute(text(
+                  "SELECT id::text, status FROM stores WHERE slug='bplatz'"
+              )).mappings().first()
+              if not row:
+                  stores = session.execute(text(
+                      "SELECT slug || ':' || status FROM stores ORDER BY slug LIMIT 15"
+                  )).scalars().all()
+                  print("STORE_ROW=missing;STORES=" + ",".join(stores))
                   raise SystemExit(0)
-              print("STORE=active")
+              store_id = row["id"]
+              values = ["STORE_ROW=" + str(row["status"])]
               queries = [
                   ("RAW_TOTAL", "SELECT count(*) FROM ingestion_raw WHERE store_id=:sid"),
                   ("RAW_PENDING", "SELECT count(*) FROM ingestion_raw WHERE store_id=:sid AND status='pending'"),
@@ -57,8 +61,8 @@ jobs:
                   ("QUEUE_QUEUED", "SELECT count(*) FROM ingestion_queue_jobs WHERE payload->>'store_id'=:sid AND status='queued'"),
                   ("QUEUE_RUNNING", "SELECT count(*) FROM ingestion_queue_jobs WHERE payload->>'store_id'=:sid AND status='running'"),
                   ("QUEUE_FAILED", "SELECT count(*) FROM ingestion_queue_jobs WHERE payload->>'store_id'=:sid AND status='failed'"),
+                  ("INGESTION_RUNS", "SELECT count(*) FROM ingestion_runs WHERE store_id=:sid"),
               ]
-              values = []
               for label, query in queries:
                   value = session.execute(text(query), {"sid": store_id}).scalar_one()
                   values.append(f"{label}={value}")
@@ -68,19 +72,19 @@ jobs:
                   WHERE payload->>'store_id'=:sid
                   ORDER BY created_at DESC LIMIT 3
               """), {"sid": store_id}).mappings().all()
-              for row in rows:
-                  values.append("QUEUE_LAST=" + str(dict(row)).replace("\n"," ")[:180])
+              for item in rows:
+                  values.append("QUEUE_LAST=" + str(dict(item)).replace("\n"," ")[:180])
               print(";".join(values))
           PY
           )"
           encoded="$(printf '%s' "$python_script" | base64 -w0)"
-          report="$(flyctl machine exec "$app_id" "sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'" --app scenthunter --timeout 45 | tail -n 1)"
+          report="$(flyctl machine exec "$worker_id" "sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'" --app scenthunter --timeout 45 | tail -n 1)"
           safe_report="$(printf '%s' "$report" | tr '\n' ' ' | cut -c1-1800)"
           echo "report=$safe_report" >> "$GITHUB_OUTPUT"
   report:
     needs: audit
     runs-on: ubuntu-latest
-    name: "Bplatz audit result: ${{ needs.audit.outputs.report }}"
+    name: "Bplatz worker DB result: ${{ needs.audit.outputs.report }}"
     steps:
       - name: Report available
-        run: echo "Read-only Bplatz database audit completed."
+        run: echo "Read-only Bplatz worker database audit completed."
