@@ -133,7 +133,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          remote_command="/bin/sh -lc 'cd /app/backend && /app/.venv/bin/alembic upgrade head && /app/.venv/bin/python scripts/seed_catalog.py --apply --seed-bplatz-store --seed-notino-store --seed-deloox-store --seed-sabina-store --seed-easycosmetic-store --seed-parfumzentrum-store && /app/.venv/bin/python scripts/verify_catalog.py'"
+          remote_command="/bin/sh -lc 'cd /app/backend && /app/.venv/bin/alembic upgrade head && /app/.venv/bin/python scripts/seed_catalog.py --apply --seed-bplatz-store --seed-notino-store --seed-deloox-store --seed-sabina-store --seed-easycosmetic-store --seed-parfumzentrum-store && /app/.venv/bin/python scripts/verify_catalog.py --catalog-only'"
           flyctl ssh console --app scenthunter --select=false -C "$remote_command"
 
       - name: Verify production health and PostgreSQL catalog API
@@ -174,6 +174,72 @@ jobs:
                   print(f"Health attempt {attempt}/12 failed: {type(exc).__name__}: {exc}")
                   time.sleep(5)
           PY
+
+      - name: Queue and verify daily PostgreSQL discovery for all legacy retailers
+        if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
+          test -n "$machine_id" || { echo "No started app machine found for retailer discovery verification." >&2; exit 1; }
+
+          python_script="$(cat <<'PY'
+          import os
+          from sqlalchemy import text
+          from app.db import make_session_factory
+          from app.workers.postgres_worker import _schedule_daily_discovery
+
+          retailers = {
+              "bplatz": "BPLATZ",
+              "deloox-be": "DELOOX",
+              "sabina-es": "SABINA",
+              "easycosmetic-de": "EASYCOSMETIC",
+              "parfumzentrum-de": "PARFUMZENTRUM",
+          }
+          for slug, suffix in retailers.items():
+              key = "SCENTHUNTER_DISCOVERY_QUERIES_" + suffix
+              queries = [item.strip() for item in os.environ.get(key, "").split(";") if item.strip()]
+              print(key + "_COUNT=" + str(len(queries)))
+              assert len(queries) >= 5, "Missing approved discovery query seeds for " + slug
+
+          factory = make_session_factory()
+          _schedule_daily_discovery(factory)
+          session = factory()
+          for slug in retailers:
+              store_id = session.execute(
+                  text("SELECT id::text FROM stores WHERE slug=:slug AND status='active'"),
+                  {"slug": slug},
+              ).scalar_one()
+              count = session.execute(
+                  text("""
+                      SELECT count(*) FROM ingestion_queue_jobs
+                      WHERE stage='discover'
+                        AND payload->>'store_id'=:store_id
+                        AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+              AND status IN ('queued', 'running', 'completed')
+                  """),
+                  {"store_id": store_id},
+              ).scalar_one()
+              print("DISCOVERY_JOBS_" + slug.upper().replace("-", "_") + "=" + str(count))
+              assert count >= 1, "No PostgreSQL discovery job scheduled for " + slug
+          session.close()
+          print("DAILY_DISCOVERY_VERIFICATION=PASS")
+          PY
+          )"
+          encoded="$(printf '%s' "$python_script" | base64 -w0)"
+          remote_command="sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'"
+          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 60 2>&1)" || {
+            printf '%s\n' "$remote_output" >&2
+            exit 1
+          }
+          printf '%s\n' "$remote_output"
+          grep -Fq "DAILY_DISCOVERY_VERIFICATION=PASS" <<< "$remote_output" || {
+            echo "Remote daily discovery verification did not complete successfully." >&2
+            exit 1
+          }
 
       - name: Verify public search is served by the canonical PostgreSQL catalog
         shell: bash
@@ -282,71 +348,88 @@ jobs:
             exit 1
           }
 
-      - name: Queue and verify daily PostgreSQL discovery for all legacy retailers
+      - name: Wait for Bplatz first canonical offer promotion
         if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        timeout-minutes: 3
+        timeout-minutes: 10
         shell: bash
         run: |
           set -euo pipefail
           machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
-          test -n "$machine_id" || { echo "No started app machine found for retailer discovery verification." >&2; exit 1; }
+          test -n "$machine_id" || { echo "No started app machine found for Bplatz hydration wait." >&2; exit 1; }
 
           python_script="$(cat <<'PY'
-          import os
+          import time
           from sqlalchemy import text
           from app.db import make_session_factory
-          from app.workers.postgres_worker import _schedule_daily_discovery
-
-          retailers = {
-              "bplatz": "BPLATZ",
-              "deloox-be": "DELOOX",
-              "sabina-es": "SABINA",
-              "easycosmetic-de": "EASYCOSMETIC",
-              "parfumzentrum-de": "PARFUMZENTRUM",
-          }
-          for slug, suffix in retailers.items():
-              key = "SCENTHUNTER_DISCOVERY_QUERIES_" + suffix
-              queries = [item.strip() for item in os.environ.get(key, "").split(";") if item.strip()]
-              print(key + "_COUNT=" + str(len(queries)))
-              assert len(queries) >= 5, "Missing approved discovery query seeds for " + slug
 
           factory = make_session_factory()
-          _schedule_daily_discovery(factory)
-          session = factory()
-          for slug in retailers:
-              store_id = session.execute(
-                  text("SELECT id::text FROM stores WHERE slug=:slug AND status='active'"),
-                  {"slug": slug},
-              ).scalar_one()
-              count = session.execute(
-                  text("""
+          deadline = time.monotonic() + 8 * 60
+          last = None
+          while time.monotonic() < deadline:
+              with factory() as session:
+                  store_id = session.execute(text(
+                      "SELECT id::text FROM stores WHERE slug='bplatz' AND status='active'"
+                  )).scalar_one()
+                  promoted = session.execute(text("""
+                      SELECT count(*) FROM offers o
+                      JOIN ingestion_raw ir ON ir.id = o.ingestion_raw_id
+                      WHERE o.store_id = :store_id
+                        AND o.status = 'active'
+                        AND ir.status = 'promoted'
+                  """), {"store_id": store_id}).scalar_one()
+                  pending = session.execute(text("""
                       SELECT count(*) FROM ingestion_queue_jobs
-                      WHERE stage='discover'
-                        AND payload->>'store_id'=:store_id
-                        AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-              AND status IN ('queued', 'running', 'completed')
-                  """),
-                  {"store_id": store_id},
-              ).scalar_one()
-              print("DISCOVERY_JOBS_" + slug.upper().replace("-", "_") + "=" + str(count))
-              assert count >= 1, "No PostgreSQL discovery job scheduled for " + slug
-          session.close()
-          print("DAILY_DISCOVERY_VERIFICATION=PASS")
+                      WHERE payload->>'store_id' = :store_id
+                        AND stage IN ('discover','fetch')
+                        AND status IN ('queued','running')
+                  """), {"store_id": store_id}).scalar_one()
+                  failed = session.execute(text("""
+                      SELECT stage, last_error FROM ingestion_queue_jobs
+                      WHERE payload->>'store_id' = :store_id
+                        AND stage IN ('discover','fetch')
+                        AND status = 'failed'
+                      ORDER BY finished_at DESC NULLS LAST LIMIT 5
+                  """), {"store_id": store_id}).mappings().all()
+              state = (int(promoted), int(pending), tuple((r["stage"], r["last_error"]) for r in failed))
+              if state != last:
+                  print(f"BPLATZ_PROMOTED_OFFERS={promoted} PENDING_DISCOVERY_FETCH={pending}")
+                  for row in failed:
+                      print("BPLATZ_FAILED_JOB=" + str(row["stage"]) + " " + str(row["last_error"]))
+                  last = state
+              if promoted > 0:
+                  print("BPLATZ_FIRST_OFFER_PROMOTION=PASS")
+                  break
+              if pending == 0:
+                  raise RuntimeError("Bplatz discovery/fetch queue drained without promoting an active offer")
+              time.sleep(10)
+          else:
+              raise TimeoutError("Timed out waiting for Bplatz discovery/fetch worker to promote the first active offer")
           PY
           )"
           encoded="$(printf '%s' "$python_script" | base64 -w0)"
           remote_command="sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'"
-          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 60 2>&1)" || {
+          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 540 2>&1)" || {
             printf '%s\n' "$remote_output" >&2
             exit 1
           }
           printf '%s\n' "$remote_output"
-          grep -Fq "DAILY_DISCOVERY_VERIFICATION=PASS" <<< "$remote_output" || {
-            echo "Remote daily discovery verification did not complete successfully." >&2
-            exit 1
-          }
+          grep -Fq "BPLATZ_FIRST_OFFER_PROMOTION=PASS" <<< "$remote_output"
+
+      - name: Verify catalog after Bplatz first promotion
+        if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
+          test -n "$machine_id"
+          remote_output="$(flyctl machine exec "$machine_id" "sh -c 'cd /app/backend && /app/.venv/bin/python scripts/verify_catalog.py'" --app scenthunter --timeout 60 2>&1)"
+          printf '%s\n' "$remote_output"
+          grep -Fq "VERIFIER=PASS" <<< "$remote_output"
 
       - name: Check Deloox discovered product URLs are re-queued unless already hydrated
         if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
