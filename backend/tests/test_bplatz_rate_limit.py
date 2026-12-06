@@ -26,6 +26,24 @@ class BplatzRateLimitTests(unittest.TestCase):
         self.assertFalse(report["details"]["verified_empty"])
         self.assertEqual(report["details"]["retry_after_seconds"], 60)
 
+    def test_product_page_429_stops_remaining_fetches_and_exposes_retry_after(self):
+        response = Mock()
+        response.status_code = 429
+        response.headers = {"Retry-After": "120"}
+        response.close = Mock()
+        url1 = "https://bplatz.de/products/dior-sauvage"
+        url2 = "https://bplatz.de/products/dior-sauvage-elixir"
+        with patch("scrapers.bplatz.scraper.discover", return_value=([url1, url2], [], True)):
+            with patch("scrapers.bplatz.scraper.request_bplatz", return_value=response) as request:
+                report = _search_report("Dior Sauvage")
+        self.assertEqual(report["status"], "blocked")
+        self.assertFalse(report["verified"])
+        self.assertFalse(report["details"]["verified_empty"])
+        self.assertEqual(report["details"]["retry_after_seconds"], 120)
+        self.assertEqual(report["details"]["fetch_errors"][0]["retry_after_seconds"], 120)
+        request.assert_called_once()
+        response.close.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
