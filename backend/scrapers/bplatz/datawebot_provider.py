@@ -169,11 +169,11 @@ def _raw(product: dict) -> dict:
             "size_ml": {"value": size, "source": "product_title"} if size is not None else None,
             "concentration": {"value": concentration_value, "source": "product_title"} if concentration_value else None,
         },
-        "offer": {"price": amount, "currency": currency or "EUR",
+        "offer": {"price": amount, "currency": currency,
                   "currency_explicit": bool(currency), "availability": availability},
         "raw_data": {"datawebot": product},
         "name": name, "brand": brand or None, "gtin": gtin, "sku": sku,
-        "price_num": amount, "currency": currency or "EUR",
+        "price_num": amount, "currency": currency,
         "currency_explicit": bool(currency), "availability": availability,
         "available": True if availability == "in_stock" else False if availability == "out_of_stock" else None,
         "size_ml": size, "concentration": concentration_value,
@@ -193,7 +193,10 @@ def search(query: str) -> dict:
         if not isinstance(product, dict):
             continue
         link = str(product.get("url") or "").strip()
-        if not link.startswith("https://bplatz.de/products/") and not link.startswith("https://www.bplatz.de/products/"):
+        from scrapers.bplatz.scraper import is_allowed_bplatz_url
+        from urllib.parse import urlsplit
+        parsed = urlsplit(link)
+        if not is_allowed_bplatz_url(link) or not parsed.path.lower().startswith("/products/"):
             continue
         rows.append({
             "name": product.get("title"),
@@ -211,7 +214,10 @@ def search(query: str) -> dict:
 
 
 def fetch_product(url: str) -> dict | None:
-    if not (url.startswith("https://bplatz.de/products/") or url.startswith("https://www.bplatz.de/products/")):
+    from scrapers.bplatz.scraper import is_allowed_bplatz_url
+    from urllib.parse import urlsplit
+    parsed = urlsplit(str(url or ""))
+    if not is_allowed_bplatz_url(url) or not parsed.path.lower().startswith("/products/"):
         raise ValueError("Bplatz Datawebot fetch requires a canonical product URL")
     payload = _submit(PRODUCT_ENDPOINT, url)
     product = payload.get("product")
