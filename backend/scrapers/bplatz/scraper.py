@@ -534,12 +534,11 @@ def parse_product_html(html, final_url, query):
 
 
 def extract_product_page(session, url, query, html=None):
-    """Expose Bplatz's authoritative parser to catalog hydration.
+    """Fetch the authoritative product record through Datawebot when configured."""
+    if __import__("os").environ.get("DATAWEBOT_API_KEY", "").strip():
+        from scrapers.bplatz.datawebot_provider import fetch_product
+        return fetch_product(url)
 
-    Reuse the already-fetched HTML when supplied. The page's own H1 is used
-    as the parser query because hydration is already bound to this exact URL;
-    this avoids treating URL slug wording as product identity.
-    """
     final_url = url
     if html is None:
         try:
@@ -685,7 +684,20 @@ def search(query):
 
 
 def search_stream(query, emit=None):
-    report = _search_report(query)
+    if __import__("os").environ.get("DATAWEBOT_API_KEY", "").strip():
+        from scrapers.bplatz.datawebot_provider import DatawebotError, search as datawebot_search
+        try:
+            report = datawebot_search(query)
+        except DatawebotError as exc:
+            message = str(exc)
+            status = next((name for name in ("timeout", "blocked", "unavailable", "error")
+                           if message.startswith(name + ":")), "unavailable")
+            report = {"status": status, "verified": False, "results": [],
+                      "error": message,
+                      "details": {"verified_empty": False, "provider": "datawebot",
+                                  "retry_after_seconds": exc.retry_after_seconds}}
+    else:
+        report = _search_report(query)
     if callable(emit):
         for row in report.get("results", []):
             emit(row)
