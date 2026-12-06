@@ -1,3 +1,4 @@
 Operational trigger: deploy the reviewed Bplatz auto-stop polling correction.
 No application runtime, database schema, or production data changes.
 Bplatz polling shell syntax correction 2026-12-06
+Bplatz worker log and queue diagnostics 2026-12-06
