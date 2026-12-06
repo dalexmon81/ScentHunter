@@ -47,7 +47,17 @@ jobs:
                   print("STORE_ROW=missing;STORES=" + ",".join(stores))
                   raise SystemExit(0)
               store_id = row["id"]
-              values = ["STORE_ROW=" + str(row["status"])]
+              store_meta = session.execute(text(
+                  "SELECT consecutive_failures, quarantined_at, left(coalesce(last_connector_error,''),260) AS last_error FROM stores WHERE id=:sid"
+              ), {"sid": store_id}).mappings().one()
+              queries_env = __import__("os").environ.get("SCENTHUNTER_DISCOVERY_QUERIES_BPLATZ", "")
+              values = [
+                  "STORE_ROW=" + str(row["status"]),
+                  "CONSECUTIVE_FAILURES=" + str(store_meta["consecutive_failures"]),
+                  "QUARANTINED_AT=" + str(store_meta["quarantined_at"]),
+                  "STORE_LAST_ERROR=" + str(store_meta["last_error"]).replace("\\n"," ")[:260],
+                  "DISCOVERY_QUERIES_BPLATZ=" + queries_env[:260],
+              ]
               queries = [
                   ("RAW_TOTAL", "SELECT count(*) FROM ingestion_raw WHERE store_id=:sid"),
                   ("RAW_PENDING", "SELECT count(*) FROM ingestion_raw WHERE store_id=:sid AND status='pending'"),
