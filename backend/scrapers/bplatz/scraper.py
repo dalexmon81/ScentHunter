@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from urllib.parse import urljoin, urlsplit
 
@@ -14,6 +15,21 @@ MAX_REDIRECTS = 5
 TIMEOUT = (2.5, 6.0)
 MAX_CANDIDATES = 40
 MAX_CATALOG_PAGES = 12
+
+
+class BplatzRateLimited(RuntimeError):
+    def __init__(self, message, retry_after_seconds=None):
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
+def _retry_after_seconds(response):
+    raw = response.headers.get("Retry-After") if response is not None else None
+    try:
+        return max(1, math.ceil(float(raw))) if raw is not None else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -162,8 +178,12 @@ def request_json(session, url, params=None):
 
     if response.status_code >= 400:
         status = "blocked" if response.status_code in (401, 403, 429) else "unavailable" if response.status_code >= 500 else "error"
+        retry_after = _retry_after_seconds(response) if response.status_code == 429 else None
         response.close()
-        raise RuntimeError(f"{status}: HTTP {response.status_code}: {url}")
+        error = RuntimeError(f"{status}: HTTP {response.status_code}: {url}")
+        if retry_after is not None:
+            error.retry_after_seconds = retry_after
+        raise error
 
     try:
         return response.json()
@@ -276,7 +296,13 @@ def discover(session, query):
              if text.startswith(x + ":")),
             "error",
         )
-        errors.append({"source": source, "status": status, "error": text})
+        retry_after = getattr(exc, "retry_after_seconds", None)
+        errors.append({"source": source, "status": status, "error": text,
+                       "retry_after_seconds": retry_after})
+        # A storefront 429 applies to the retailer, not just one search URL.
+        # Stop all fallback endpoints and queries; the queue owns the cooldown.
+        if status == "blocked" and "HTTP 429" in text:
+            raise BplatzRateLimited(text, retry_after) from exc
 
     for params in (
         {"q": query, "resources[type]": "product", "resources[limit]": 50,
@@ -552,6 +578,10 @@ def _search_report(query):
     try:
         try:
             candidates, discovery_errors, discovery_verified = discover(session, query)
+        except BplatzRateLimited as exc:
+            return {"status": "blocked", "verified": False, "results": [], "error": str(exc),
+                    "details": {"verified_empty": False, "retry_after_seconds": exc.retry_after_seconds,
+                                "discovery_verified": False}}
         except Exception as exc:
             text = str(exc)
             status = next((x for x in ("timeout", "blocked", "unavailable", "error") if text.startswith(x + ":")), "error")
