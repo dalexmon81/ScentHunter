@@ -61,6 +61,31 @@ class DatawebotBplatzProviderTests(unittest.TestCase):
         self.assertIsNone(raw["price_num"])
         self.assertIsNone(raw["offer"]["price"])
 
+
+    def test_missing_currency_stays_unknown_instead_of_defaulting_to_eur(self):
+        payload = {"product": {
+            "title": "Liquid Brun Eau de Parfum 100 ml",
+            "url": "https://bplatz.de/products/liquid-brun",
+            "price": {"amount": 24.9, "currency": None},
+            "availability": "in_stock",
+            "details": {"brand": "French Avenue"},
+        }}
+        with patch.object(provider, "_submit", return_value=payload):
+            raw = provider.fetch_product("https://bplatz.de/products/liquid-brun")
+        self.assertIsNone(raw["currency"])
+        self.assertIsNone(raw["offer"]["currency"])
+        self.assertFalse(raw["currency_explicit"])
+
+    def test_search_rejects_bplatz_lookalike_host(self):
+        payload = {"products": [
+            {"title": "Liquid Brun", "url": "https://bplatz.de.attacker.example/products/liquid-brun"},
+            {"title": "Liquid Brun", "url": "https://bplatz.de/products/liquid-brun"},
+        ]}
+        with patch.object(provider, "_submit", return_value=payload):
+            report = provider.search("Liquid Brun")
+        self.assertEqual([row["url"] for row in report["results"]],
+                         ["https://bplatz.de/products/liquid-brun"])
+
     def test_product_fetch_rejects_non_bplatz_hosts(self):
         with self.assertRaisesRegex(ValueError, "canonical product URL"):
             provider.fetch_product("https://example.com/products/item")
