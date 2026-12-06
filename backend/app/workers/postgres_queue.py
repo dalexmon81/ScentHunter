@@ -175,7 +175,7 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
             # Missing timestamps sort first, so a retailer that has not recently
             # received work gets its turn before one with a large backlog.
             fairness = _schedule.alias("queue_store_fairness")
-            store_key = func.concat("queue-store:", _jobs.c.payload["store_id"].astext)
+            store_key = func.concat("queue-store:", func.json_extract_path_text(_jobs.c.payload, "store_id"))
             row = conn.execute(
                 select(_jobs)
                 .select_from(_jobs.outerjoin(
