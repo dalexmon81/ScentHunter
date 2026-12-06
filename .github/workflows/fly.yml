@@ -241,6 +241,89 @@ jobs:
             exit 1
           }
 
+      - name: Wait for Bplatz first canonical offer promotion
+        if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
+          test -n "$machine_id" || { echo "No started app machine found for Bplatz hydration wait." >&2; exit 1; }
+
+          python_script="$(cat <<'PY'
+          import time
+          from sqlalchemy import text
+          from app.db import make_session_factory
+
+          factory = make_session_factory()
+          deadline = time.monotonic() + 8 * 60
+          last = None
+          while time.monotonic() < deadline:
+              with factory() as session:
+                  store_id = session.execute(text(
+                      "SELECT id::text FROM stores WHERE slug='bplatz' AND status='active'"
+                  )).scalar_one()
+                  promoted = session.execute(text("""
+                      SELECT count(*) FROM offers o
+                      JOIN ingestion_raw ir ON ir.id = o.ingestion_raw_id
+                      WHERE o.store_id = :store_id
+                        AND o.status = 'active'
+                        AND ir.status = 'promoted'
+                  """), {"store_id": store_id}).scalar_one()
+                  pending = session.execute(text("""
+                      SELECT count(*) FROM ingestion_queue_jobs
+                      WHERE payload->>'store_id' = :store_id
+                        AND stage IN ('discover','fetch')
+                        AND status IN ('queued','running')
+                  """), {"store_id": store_id}).scalar_one()
+                  failed = session.execute(text("""
+                      SELECT stage, last_error FROM ingestion_queue_jobs
+                      WHERE payload->>'store_id' = :store_id
+                        AND stage IN ('discover','fetch')
+                        AND status = 'failed'
+                      ORDER BY finished_at DESC NULLS LAST LIMIT 5
+                  """), {"store_id": store_id}).mappings().all()
+              state = (int(promoted), int(pending), tuple((r["stage"], r["last_error"]) for r in failed))
+              if state != last:
+                  print(f"BPLATZ_PROMOTED_OFFERS={promoted} PENDING_DISCOVERY_FETCH={pending}")
+                  for row in failed:
+                      print("BPLATZ_FAILED_JOB=" + str(row["stage"]) + " " + str(row["last_error"]))
+                  last = state
+              if promoted > 0:
+                  print("BPLATZ_FIRST_OFFER_PROMOTION=PASS")
+                  break
+              if pending == 0:
+                  raise RuntimeError("Bplatz discovery/fetch queue drained without promoting an active offer")
+              time.sleep(10)
+          else:
+              raise TimeoutError("Timed out waiting for Bplatz discovery/fetch worker to promote the first active offer")
+          PY
+          )"
+          encoded="$(printf '%s' "$python_script" | base64 -w0)"
+          remote_command="sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'"
+          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 540 2>&1)" || {
+            printf '%s\n' "$remote_output" >&2
+            exit 1
+          }
+          printf '%s\n' "$remote_output"
+          grep -Fq "BPLATZ_FIRST_OFFER_PROMOTION=PASS" <<< "$remote_output"
+
+      - name: Verify catalog after Bplatz first promotion
+        if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
+          test -n "$machine_id"
+          remote_output="$(flyctl machine exec "$machine_id" "sh -c 'cd /app/backend && /app/.venv/bin/python scripts/verify_catalog.py'" --app scenthunter --timeout 60 2>&1)"
+          printf '%s\n' "$remote_output"
+          grep -Fq "VERIFIER=PASS" <<< "$remote_output"
+
       - name: Verify public search is served by the canonical PostgreSQL catalog
         shell: bash
         run: |
@@ -347,89 +430,6 @@ jobs:
             echo "Remote Bplatz refresh verification did not complete successfully." >&2
             exit 1
           }
-
-      - name: Wait for Bplatz first canonical offer promotion
-        if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        timeout-minutes: 10
-        shell: bash
-        run: |
-          set -euo pipefail
-          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
-          test -n "$machine_id" || { echo "No started app machine found for Bplatz hydration wait." >&2; exit 1; }
-
-          python_script="$(cat <<'PY'
-          import time
-          from sqlalchemy import text
-          from app.db import make_session_factory
-
-          factory = make_session_factory()
-          deadline = time.monotonic() + 8 * 60
-          last = None
-          while time.monotonic() < deadline:
-              with factory() as session:
-                  store_id = session.execute(text(
-                      "SELECT id::text FROM stores WHERE slug='bplatz' AND status='active'"
-                  )).scalar_one()
-                  promoted = session.execute(text("""
-                      SELECT count(*) FROM offers o
-                      JOIN ingestion_raw ir ON ir.id = o.ingestion_raw_id
-                      WHERE o.store_id = :store_id
-                        AND o.status = 'active'
-                        AND ir.status = 'promoted'
-                  """), {"store_id": store_id}).scalar_one()
-                  pending = session.execute(text("""
-                      SELECT count(*) FROM ingestion_queue_jobs
-                      WHERE payload->>'store_id' = :store_id
-                        AND stage IN ('discover','fetch')
-                        AND status IN ('queued','running')
-                  """), {"store_id": store_id}).scalar_one()
-                  failed = session.execute(text("""
-                      SELECT stage, last_error FROM ingestion_queue_jobs
-                      WHERE payload->>'store_id' = :store_id
-                        AND stage IN ('discover','fetch')
-                        AND status = 'failed'
-                      ORDER BY finished_at DESC NULLS LAST LIMIT 5
-                  """), {"store_id": store_id}).mappings().all()
-              state = (int(promoted), int(pending), tuple((r["stage"], r["last_error"]) for r in failed))
-              if state != last:
-                  print(f"BPLATZ_PROMOTED_OFFERS={promoted} PENDING_DISCOVERY_FETCH={pending}")
-                  for row in failed:
-                      print("BPLATZ_FAILED_JOB=" + str(row["stage"]) + " " + str(row["last_error"]))
-                  last = state
-              if promoted > 0:
-                  print("BPLATZ_FIRST_OFFER_PROMOTION=PASS")
-                  break
-              if pending == 0:
-                  raise RuntimeError("Bplatz discovery/fetch queue drained without promoting an active offer")
-              time.sleep(10)
-          else:
-              raise TimeoutError("Timed out waiting for Bplatz discovery/fetch worker to promote the first active offer")
-          PY
-          )"
-          encoded="$(printf '%s' "$python_script" | base64 -w0)"
-          remote_command="sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'"
-          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 540 2>&1)" || {
-            printf '%s\n' "$remote_output" >&2
-            exit 1
-          }
-          printf '%s\n' "$remote_output"
-          grep -Fq "BPLATZ_FIRST_OFFER_PROMOTION=PASS" <<< "$remote_output"
-
-      - name: Verify catalog after Bplatz first promotion
-        if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        timeout-minutes: 2
-        shell: bash
-        run: |
-          set -euo pipefail
-          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
-          test -n "$machine_id"
-          remote_output="$(flyctl machine exec "$machine_id" "sh -c 'cd /app/backend && /app/.venv/bin/python scripts/verify_catalog.py'" --app scenthunter --timeout 60 2>&1)"
-          printf '%s\n' "$remote_output"
-          grep -Fq "VERIFIER=PASS" <<< "$remote_output"
 
       - name: Check Deloox discovered product URLs are re-queued unless already hydrated
         if: ${{ !contains(github.event.head_commit.message, '[parfumcity-only]') && !contains(github.event.head_commit.message, '[perfumemarket-only]') }}
