@@ -1,0 +1,63 @@
+# Notino CJ Feed Check (read-only)
+#
+# Controlled, read-only check of the authorized Notino.fr CJ/VIV product
+# feed: downloads the daily export and parses it with the existing parser
+# in backend/scrapers/notino/affiliate_feed.py, printing aggregate
+# counters only. See backend/scripts/check_notino_cj_feed.py.
+#
+# Manual dispatch only: no schedule, no deploy, no database writes
+# (no make_engine, no IngestionRun/Offer, no import, no bootstrap),
+# no Fly.io access. Secret values are never printed in the logs.
+
+name: Notino CJ Feed Check (read-only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notino-cj-feed-check
+  cancel-in-progress: true
+
+jobs:
+  check-feed:
+    name: Download and parse the CJ feed (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt
+
+      - name: Check that CJ credential secrets are set (names only)
+        shell: bash
+        env:
+          NOTINO_CJ_FEED_USERNAME: ${{ secrets.NOTINO_CJ_FEED_USERNAME }}
+          CJ_HTTP_USERNAME: ${{ secrets.CJ_HTTP_USERNAME }}
+        run: |
+          set -uo pipefail
+          if [[ -z "${NOTINO_CJ_FEED_USERNAME:-}" && -z "${CJ_HTTP_USERNAME:-}" ]]; then
+            echo "::warning::Neither NOTINO_CJ_FEED_USERNAME nor CJ_HTTP_USERNAME is set; the check will fail with notino_feed_credentials_missing."
+          fi
+          # Password presence is verified by the download itself; values
+          # are never printed.
+
+      - name: Download and parse the CJ feed (read-only, no database)
+        env:
+          PYTHONPATH: backend
+          PYTHONDONTWRITEBYTECODE: "1"
+          NOTINO_CJ_FEED_USERNAME: ${{ secrets.NOTINO_CJ_FEED_USERNAME }}
+          NOTINO_CJ_FEED_PASSWORD: ${{ secrets.NOTINO_CJ_FEED_PASSWORD }}
+          CJ_HTTP_USERNAME: ${{ secrets.CJ_HTTP_USERNAME }}
+          CJ_HTTP_PASSWORD: ${{ secrets.CJ_HTTP_PASSWORD }}
+        run: python backend/scripts/check_notino_cj_feed.py
