@@ -22,6 +22,17 @@
 #
 # Related: backend/scripts/ingestion_coverage_report.py (per-store
 # fresh/stale counts only; it cannot say which gate fails for which offer).
+#
+# Queue inspection (added 2026-12-09, after refresh run #1 queued 0 jobs
+# for parfumzentrum-de/sabina-es while the worker machine was started):
+# backend/scripts/inspect_offer_queue.py runs four SELECTs only (queue
+# depth by stage/status; refresh jobs for the two stores, any age;
+# scheduler eligibility per store; jobs currently running) to
+# distinguish H1 (jobs already queued, deduped, invisible to the
+# 1-hour count) from H2 (external_product_id NULL) and H3 (scheduler
+# exception swallowed). Same read-only enforcement as the diagnosis
+# script (default_transaction_read_only=on, verified on the connection
+# that runs the queries, fail-closed).
 
 name: Catalog offer freshness diagnosis (read-only)
 
@@ -95,6 +106,36 @@ jobs:
         run: |
           set -euo pipefail
           remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/diagnose_offer_freshness.py'"
+          flyctl ssh console --app scenthunter --select=false -C "$remote_command"
+
+      - name: Refuse any write statement in the queue inspection script
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -Ein '\b(INSERT|UPDATE|DELETE|DROP|TRUNCATE|ALTER)\b|make_engine|session\.commit|session\.flush|\.add\(|\.delete\(|promote\(|refresh\(' backend/scripts/inspect_offer_queue.py; then
+            echo "::error::Queue inspection script must stay read-only; a write statement was found." >&2
+            exit 1
+          fi
+          echo "Queue inspection script contains no write statement."
+
+      - name: Upload queue inspection script to the app machine (read-only copy in /tmp)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f backend/scripts/inspect_offer_queue.py || {
+            echo "::error::backend/scripts/inspect_offer_queue.py is missing from this branch." >&2
+            exit 1
+          }
+          flyctl ssh sftp shell --app scenthunter <<'EOF'
+          cd /tmp
+          put backend/scripts/inspect_offer_queue.py
+          EOF
+
+      - name: Inspect ingestion queue (read-only, branch script)
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/inspect_offer_queue.py'"
           flyctl ssh console --app scenthunter --select=false -C "$remote_command"
 
       - name: Confirm diagnostic boundary
