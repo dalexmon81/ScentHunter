@@ -456,6 +456,50 @@ jobs:
           set -euo pipefail
           machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
           test -n "$machine_id"
+          # Same skip pattern as steps 11/13/16: this step only makes sense
+          # once Bplatz has promoted its first canonical offer. With Bplatz
+          # quarantined (or missing), the full verifier's BPLATZ checks
+          # would fail even though the catalog itself is fine (step 9
+          # already ran verify_catalog.py --catalog-only). Skip with a
+          # warning instead of failing the deploy; never reactivate Bplatz.
+          python_script="$(cat <<'PY'
+          import sys
+          from sqlalchemy import text
+          from app.db import make_session_factory
+
+          factory = make_session_factory()
+          with factory() as session:
+              row = session.execute(text(
+                  "SELECT id::text, status FROM stores WHERE slug='bplatz'"
+              )).fetchone()
+              if row is None:
+                  print(
+                      "WARNING: skipping store 'bplatz': no store row found",
+                      file=sys.stderr,
+                  )
+                  print("BPLATZ_CATALOG_VERIFICATION=SKIPPED")
+                  raise SystemExit(0)
+              store_id, bplatz_status = row
+              if bplatz_status != "active":
+                  print(
+                      f"WARNING: skipping store 'bplatz' with status='{bplatz_status}'; "
+                      "refusing automatic reactivation. Reinstate it explicitly "
+                      "with reinstate_connector(confirmed=True) after verifying "
+                      "the connector.",
+                      file=sys.stderr,
+                  )
+                  print("BPLATZ_CATALOG_VERIFICATION=SKIPPED")
+                  raise SystemExit(0)
+              print("BPLATZ_CATALOG_VERIFICATION=ACTIVE")
+          PY
+          )"
+          encoded="$(printf '%s' "$python_script" | base64 -w0)"
+          check_output="$(flyctl machine exec "$machine_id" "sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'" --app scenthunter --timeout 60 2>&1)"
+          printf '%s\n' "$check_output"
+          if grep -Fq "BPLATZ_CATALOG_VERIFICATION=SKIPPED" <<< "$check_output"; then
+            echo "BPLATZ_CATALOG_VERIFICATION=SKIPPED (store not active; refusing automatic reactivation)"
+            exit 0
+          fi
           remote_output="$(flyctl machine exec "$machine_id" "sh -c 'cd /app/backend && /app/.venv/bin/python scripts/verify_catalog.py'" --app scenthunter --timeout 60 2>&1)"
           printf '%s\n' "$remote_output"
           grep -Fq "VERIFIER=PASS" <<< "$remote_output"
