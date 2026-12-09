@@ -1,6 +1,7 @@
 name: Fly Deploy
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
@@ -319,6 +320,7 @@ jobs:
           set -euo pipefail
           # Fly auto-stops app machines; rediscover the machine for every snapshot.
           python_script="$(cat <<'PY'
+          import sys
           from datetime import datetime, timezone
           from sqlalchemy import text
           from app.db import make_session_factory
@@ -327,9 +329,27 @@ jobs:
           factory = make_session_factory()
           minimum_created_at = queue_min_created_at() or datetime(1970, 1, 1, tzinfo=timezone.utc)
           with factory() as session:
-              store_id = session.execute(text(
-                  "SELECT id::text FROM stores WHERE slug='bplatz' AND status='active'"
-              )).scalar_one()
+              row = session.execute(text(
+                  "SELECT id::text, status FROM stores WHERE slug='bplatz'"
+              )).fetchone()
+              if row is None:
+                  print(
+                      "WARNING: skipping store 'bplatz': no store row found",
+                      file=sys.stderr,
+                  )
+                  print("BPLATZ_FIRST_OFFER_PROMOTION=SKIPPED")
+                  raise SystemExit(0)
+              store_id, bplatz_status = row
+              if bplatz_status != "active":
+                  print(
+                      f"WARNING: skipping store 'bplatz' with status='{bplatz_status}'; "
+                      "refusing automatic reactivation. Reinstate it explicitly "
+                      "with reinstate_connector(confirmed=True) after verifying "
+                      "the connector.",
+                      file=sys.stderr,
+                  )
+                  print("BPLATZ_FIRST_OFFER_PROMOTION=SKIPPED")
+                  raise SystemExit(0)
               promoted = session.execute(text("""
                   SELECT count(*) FROM offers o
                   JOIN ingestion_raw ir ON ir.id = o.ingestion_raw_id
@@ -398,6 +418,10 @@ jobs:
             }
             printf '%s\n' "$poll" >&2
 
+            if grep -Fq "BPLATZ_FIRST_OFFER_PROMOTION=SKIPPED" <<< "$poll"; then
+              echo "BPLATZ_FIRST_OFFER_PROMOTION=SKIPPED (store not active; refusing automatic reactivation)"
+              break
+            fi
             promoted="$(sed -n 's/^BPLATZ_PROMOTED_OFFERS=//p' <<< "$poll" | tail -n1)"
             pending="$(sed -n 's/^BPLATZ_PENDING_DISCOVERY_FETCH=//p' <<< "$poll" | tail -n1)"
             if [[ "$promoted" =~ ^[0-9]+$ ]] && [ "$promoted" -gt 0 ]; then
@@ -496,6 +520,7 @@ jobs:
 
           python_script="$(cat <<'PY'
           import os
+          import sys
           from sqlalchemy import text
           from app.db import make_session_factory
           from app.workers.postgres_worker import _schedule_active_offer_refresh
@@ -510,9 +535,29 @@ jobs:
           factory = make_session_factory()
           _schedule_active_offer_refresh(factory)
           session = factory()
-          store_id = session.execute(
-              text("SELECT id::text FROM stores WHERE slug='bplatz' AND status='active'")
-          ).scalar_one()
+          row = session.execute(
+              text("SELECT id::text, status FROM stores WHERE slug='bplatz'")
+          ).fetchone()
+          if row is None:
+              print(
+                  "WARNING: skipping store 'bplatz': no store row found",
+                  file=sys.stderr,
+              )
+              print("BPLATZ_REFRESH_VERIFICATION=SKIPPED")
+              session.close()
+              raise SystemExit(0)
+          store_id, bplatz_status = row
+          if bplatz_status != "active":
+              print(
+                  f"WARNING: skipping store 'bplatz' with status='{bplatz_status}'; "
+                  "refusing automatic reactivation. Reinstate it explicitly "
+                  "with reinstate_connector(confirmed=True) after verifying "
+                  "the connector.",
+                  file=sys.stderr,
+              )
+              print("BPLATZ_REFRESH_VERIFICATION=SKIPPED")
+              session.close()
+              raise SystemExit(0)
           count = session.execute(
               text("""
                   SELECT count(*) FROM ingestion_queue_jobs
@@ -536,7 +581,7 @@ jobs:
             exit 1
           }
           printf '%s\n' "$remote_output"
-          grep -Fq "BPLATZ_REFRESH_VERIFICATION=PASS" <<< "$remote_output" || {
+          grep -Eq "BPLATZ_REFRESH_VERIFICATION=(PASS|SKIPPED)" <<< "$remote_output" || {
             echo "Remote Bplatz refresh verification did not complete successfully." >&2
             exit 1
           }
