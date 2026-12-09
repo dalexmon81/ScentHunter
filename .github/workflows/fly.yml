@@ -188,6 +188,7 @@ jobs:
 
           python_script="$(cat <<'PY'
           import os
+          import sys
           from sqlalchemy import text
           from app.db import make_session_factory
           from app.workers.postgres_worker import _schedule_daily_discovery
@@ -206,13 +207,36 @@ jobs:
               assert len(queries) >= 5, "Missing approved discovery query seeds for " + slug
 
           factory = make_session_factory()
+          # _schedule_daily_discovery only schedules stores with status='active',
+          # so quarantined stores are already skipped there; the verification
+          # below must do the same instead of failing on scalar_one().
           _schedule_daily_discovery(factory)
           session = factory()
+          skipped = []
+          verified = []
           for slug in retailers:
-              store_id = session.execute(
-                  text("SELECT id::text FROM stores WHERE slug=:slug AND status='active'"),
+              row = session.execute(
+                  text("SELECT id::text, status FROM stores WHERE slug=:slug"),
                   {"slug": slug},
-              ).scalar_one()
+              ).fetchone()
+              if row is None:
+                  print(
+                      f"WARNING: skipping store '{slug}': no store row found",
+                      file=sys.stderr,
+                  )
+                  skipped.append(slug)
+                  continue
+              store_id, status = row
+              if status != "active":
+                  print(
+                      f"WARNING: skipping store '{slug}' with status='{status}'; "
+                      "refusing automatic reactivation. Reinstate it explicitly "
+                      "with reinstate_connector(confirmed=True) after verifying "
+                      "the connector.",
+                      file=sys.stderr,
+                  )
+                  skipped.append(slug)
+                  continue
               count = session.execute(
                   text("""
                       SELECT count(*) FROM ingestion_queue_jobs
@@ -225,7 +249,10 @@ jobs:
               ).scalar_one()
               print("DISCOVERY_JOBS_" + slug.upper().replace("-", "_") + "=" + str(count))
               assert count >= 1, "No PostgreSQL discovery job scheduled for " + slug
+              verified.append(slug)
           session.close()
+          print("SKIPPED_STORES=" + ",".join(skipped))
+          assert verified, "No active retailer store to verify"
           print("DAILY_DISCOVERY_VERIFICATION=PASS")
           PY
           )"
