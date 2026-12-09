@@ -464,6 +464,7 @@ def main() -> int:
             stores_to_seed.append(LEGACY_RETAILER_STORES["easycosmetic"])
         if args.seed_parfumzentrum_store:
             stores_to_seed.append(LEGACY_RETAILER_STORES["parfumzentrum"])
+        skipped_stores = []
         if stores_to_seed:
             with Session(engine) as session, session.begin():
                 for store_config in stores_to_seed:
@@ -475,11 +476,28 @@ def main() -> int:
                     else:
                         # A deployment seed must never reactivate a quarantined
                         # connector or overwrite its operator-managed metadata.
+                        # Skipping the store instead of failing keeps one
+                        # quarantined connector from failing the whole deploy
+                        # (and the catalog seed for every other store). The
+                        # quarantine stays in place until an operator
+                        # reinstates the store explicitly with
+                        # reinstate_connector(confirmed=True), after verifying
+                        # the connector works again.
                         if store.status != "active":
-                            raise RuntimeError(
-                                f"Store {store.slug!r} exists with status={store.status!r}; "
-                                "refusing automatic reactivation."
+                            skipped_stores.append({
+                                "slug": store.slug,
+                                "status": store.status,
+                                "reason": "refusing automatic reactivation",
+                            })
+                            print(
+                                f"WARNING: skipping store {store.slug!r} with "
+                                f"status={store.status!r}; refusing automatic "
+                                "reactivation. Reinstate it explicitly with "
+                                "reinstate_connector(confirmed=True) after "
+                                "verifying the connector.",
+                                file=sys.stderr,
                             )
+                            continue
                         mismatches = {
                             field: {"existing": getattr(store, field), "expected": value}
                             for field, value in store_config.items()
@@ -522,7 +540,11 @@ def main() -> int:
             "database_counts": counts,
             "invalid_active_offers": invalid_active_offers,
             "database_written": True,
-            "stores_seeded": [store["slug"] for store in stores_to_seed],
+            "stores_seeded": [
+                store["slug"] for store in stores_to_seed
+                if store["slug"] not in {skipped["slug"] for skipped in skipped_stores}
+            ],
+            "stores_skipped": skipped_stores,
         })
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0

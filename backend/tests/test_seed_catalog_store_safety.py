@@ -156,16 +156,50 @@ class ExistingRetailerStateSafetyTests(unittest.TestCase):
             finally:
                 engine.dispose()
 
-    def test_existing_inactive_store_is_not_reactivated(self):
+    def test_existing_inactive_store_is_skipped_not_reactivated(self):
         from app.models import Store
 
         completed, persisted = self._run_with_store(Store(
             name="Deloox.be", slug="deloox-be", domain="www.deloox.be",
             country="BE", currency="EUR", status="inactive",
         ))
-        self.assertNotEqual(completed.returncode, 0)
+        # One non-active store must not fail the whole deploy seed: it is
+        # skipped with a warning and stays inactive.
+        self.assertEqual(completed.returncode, 0, completed.stdout + "\n" + completed.stderr)
         self.assertIn("refusing automatic reactivation", completed.stderr)
         self.assertEqual(persisted["status"], "inactive")
+        report = json.loads(completed.stdout)
+        self.assertEqual(report["status"], "seeded")
+        self.assertNotIn("deloox-be", report["stores_seeded"])
+        self.assertEqual(
+            [skipped["slug"] for skipped in report["stores_skipped"]],
+            ["deloox-be"],
+        )
+
+    def test_existing_quarantined_bplatz_store_is_skipped_not_reactivated(self):
+        from app.models import Store
+
+        completed, persisted = self._run_with_store(
+            Store(
+                name="Bplatz", slug="bplatz", domain="bplatz.de",
+                country="DE", currency="EUR", status="quarantined",
+            ),
+            retailer_flag="--seed-bplatz-store",
+        )
+        # Regression test for Fly Deploy #2575 (2026-12-09): the seed used to
+        # raise "Store 'bplatz' exists with status='quarantined'; refusing
+        # automatic reactivation." and fail step 9 of the deploy. The store
+        # must stay quarantined, but the seed must succeed for the rest.
+        self.assertEqual(completed.returncode, 0, completed.stdout + "\n" + completed.stderr)
+        self.assertIn("refusing automatic reactivation", completed.stderr)
+        self.assertEqual(persisted["status"], "quarantined")
+        report = json.loads(completed.stdout)
+        self.assertEqual(report["status"], "seeded")
+        self.assertNotIn("bplatz", report["stores_seeded"])
+        self.assertEqual(
+            [skipped["slug"] for skipped in report["stores_skipped"]],
+            ["bplatz"],
+        )
 
     def test_existing_active_store_metadata_and_health_state_are_preserved(self):
         from datetime import datetime
