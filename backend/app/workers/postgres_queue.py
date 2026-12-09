@@ -15,6 +15,13 @@ from app.db import database_url, make_engine
 
 MAX_ATTEMPTS = 5
 STALE_AFTER_SECONDS = 900
+# A refresh job that has waited this long while the worker is alive is being
+# starved by the strict discover-first priority: discovery pages
+# self-replenish (each full page enqueues the next one), so a single-threaded
+# worker can spend days on discover without ever reaching refresh. Aged
+# refresh jobs therefore jump the queue. 1h is far below the 24h
+# offer-freshness gate and far above the 30 min refresh-scheduling interval.
+REFRESH_STARVATION_AFTER_SECONDS = 3600
 _ALLOWED_STAGES = {"discover", "fetch", "refresh"}
 _metadata = MetaData()
 _jobs = Table(
@@ -162,6 +169,7 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
                 _jobs.c.status == "queued",
                 _jobs.c.available_at <= _now(),
             ]
+            starvation_cutoff = _now() - timedelta(seconds=REFRESH_STARVATION_AFTER_SECONDS)
             minimum_created_at = queue_min_created_at()
             if minimum_created_at is not None:
                 # Keep current-offer refreshes flowing across the cutover. The
@@ -183,6 +191,14 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
                 ))
                 .where(*conditions)
                 .order_by(
+                    # Aged refresh jobs jump the queue: without this, strict
+                    # discover-first priority plus self-replenishing discovery
+                    # pages starve refresh indefinitely (observed 2026-12-06
+                    # -> 2026-12-09: 57 refresh jobs queued, attempts=0).
+                    case(
+                        ((_jobs.c.stage == "refresh") & (_jobs.c.created_at <= starvation_cutoff), 0),
+                        else_=1,
+                    ),
                     case(
                         (_jobs.c.stage == "discover", 0),
                         (_jobs.c.stage == "refresh", 1),
