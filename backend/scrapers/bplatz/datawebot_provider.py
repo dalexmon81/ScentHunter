@@ -16,9 +16,13 @@ MAX_POLLS = 8
 
 
 class DatawebotError(RuntimeError):
-    def __init__(self, message: str, retry_after_seconds: int | None = None):
+    def __init__(
+        self, message: str, retry_after_seconds: int | None = None,
+        http_status: int | None = None,
+    ):
         super().__init__(message)
         self.retry_after_seconds = retry_after_seconds
+        self.http_status = http_status
 
 
 def _headers() -> dict[str, str]:
@@ -52,7 +56,10 @@ def _request(method: str, path: str, *, body: dict | None = None) -> dict:
         except (ValueError, AttributeError):
             detail = response.text[:300]
         response.close()
-        raise DatawebotError(f"{code}: Datawebot HTTP {response.status_code}: {detail}", retry_seconds)
+        raise DatawebotError(
+            f"{code}: Datawebot HTTP {response.status_code}: {detail}",
+            retry_seconds, response.status_code,
+        )
     try:
         payload = response.json()
     except ValueError as exc:
