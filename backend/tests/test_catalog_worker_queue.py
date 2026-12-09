@@ -79,5 +79,52 @@ class CatalogWorkerQueueTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             register_handler("unknown", lambda payload: None)
 
+
+class RefreshFairnessTests(unittest.TestCase):
+    """claim_next must not let self-seeding discovery starve refresh forever.
+
+    After REFRESH_FAIRNESS_AFTER_DISCOVER_CLAIMS consecutive discover claims
+    the oldest queued refresh gets its turn (see postgres_queue.py).
+    """
+
+    def test_refresh_turn_due_after_five_consecutive_discover_claims(self):
+        from app.workers.postgres_queue import (
+            REFRESH_FAIRNESS_AFTER_DISCOVER_CLAIMS,
+            _refresh_turn_due,
+        )
+
+        self.assertEqual(REFRESH_FAIRNESS_AFTER_DISCOVER_CLAIMS, 5)
+        for streak in range(5):
+            self.assertFalse(_refresh_turn_due(streak), f"streak={streak}")
+        self.assertTrue(_refresh_turn_due(5))
+        self.assertTrue(_refresh_turn_due(6))
+
+    def test_discover_claim_extends_streak_and_other_stages_reset_it(self):
+        from app.workers.postgres_queue import _next_discover_streak
+
+        self.assertEqual(_next_discover_streak("discover", 0), 1)
+        self.assertEqual(_next_discover_streak("discover", 4), 5)
+        self.assertEqual(_next_discover_streak("refresh", 5), 0)
+        self.assertEqual(_next_discover_streak("fetch", 5), 0)
+
+    def test_stage_priority_prefers_discover_normally_and_refresh_when_due(self):
+        from sqlalchemy.dialects import postgresql
+
+        from app.workers.postgres_queue import _stage_priority
+
+        normal = _stage_priority(False).compile(dialect=postgresql.dialect()).params
+        self.assertEqual(normal["stage_1"], "discover")
+        self.assertEqual(normal["param_1"], 0)
+        self.assertEqual(normal["stage_2"], "refresh")
+        self.assertEqual(normal["param_2"], 1)
+
+        due = _stage_priority(True).compile(dialect=postgresql.dialect()).params
+        self.assertEqual(due["stage_1"], "refresh")
+        self.assertEqual(due["param_1"], 0)
+        self.assertEqual(due["stage_2"], "discover")
+        self.assertEqual(due["param_2"], 1)
+
+
+
 if __name__ == "__main__":
     unittest.main()
