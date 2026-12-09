@@ -1,0 +1,101 @@
+# Catalog offer freshness diagnosis (read-only)
+#
+# Manual diagnosis for issue #813: why are active offers not publishable?
+# The production search only publishes offers that pass every gate in
+# backend/app/search/catalog.py (_eligible_offer_rows). This workflow
+# reports, for each active offer, which gate fails, plus aggregates per
+# store and per gate and spot checks for Liquid Brun and Hawas Kobra.
+#
+# Read-only by construction:
+# - workflow_dispatch only: no schedule, no push trigger, no deploy.
+# - permissions: contents: read.
+# - No database writes: backend/scripts/diagnose_offer_freshness.py opens
+#   the catalog through a PostgreSQL connection the server enforces as
+#   read-only (default_transaction_read_only=on) and issues SELECTs only.
+#   It never starts an ingestion, seed, promotion or feed download.
+# - No secrets other than FLY_API_TOKEN (used only to reach the app
+#   machine over SSH/SFTP); no database URL leaves Fly.
+# - The diagnosis script is uploaded to /tmp on the app machine and run
+#   there, so it reads the production catalog the app itself sees. The
+#   existing coverage report runs from the deployed code instead, because
+#   it already ships with the app.
+#
+# Related: backend/scripts/ingestion_coverage_report.py (per-store
+# fresh/stale counts only; it cannot say which gate fails for which offer).
+
+name: Catalog offer freshness diagnosis (read-only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-offer-freshness-diagnosis
+  cancel-in-progress: true
+
+jobs:
+  diagnose:
+    name: Diagnose why active offers are not publishable
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Verify Fly access
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLY_API_TOKEN" || {
+            echo "::error::FLY_API_TOKEN repository secret is missing."
+            exit 1
+          }
+          echo "Fly authentication is configured."
+
+      - name: Refuse any write statement in the diagnosis script
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -Ein '\b(INSERT|UPDATE|DELETE|DROP|TRUNCATE|ALTER)\b|make_engine|session\.commit|session\.flush|\.add\(|\.delete\(|promote\(|refresh\(' backend/scripts/diagnose_offer_freshness.py; then
+            echo "::error::Diagnosis script must stay read-only; a write statement was found." >&2
+            exit 1
+          fi
+          echo "Diagnosis script contains no write statement."
+
+      - name: Upload diagnosis script to the app machine (read-only copy in /tmp)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f backend/scripts/diagnose_offer_freshness.py || {
+            echo "::error::backend/scripts/diagnose_offer_freshness.py is missing from this branch." >&2
+            exit 1
+          }
+          flyctl ssh sftp shell --app scenthunter <<'EOF'
+          cd /tmp
+          put backend/scripts/diagnose_offer_freshness.py
+          EOF
+
+      - name: Run ingestion coverage report (read-only, deployed code)
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote_command="/bin/sh -lc 'cd /app/backend && /app/.venv/bin/python scripts/ingestion_coverage_report.py --hours 168'"
+          flyctl ssh console --app scenthunter --select=false -C "$remote_command"
+
+      - name: Run offer freshness diagnosis (read-only, branch script)
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/diagnose_offer_freshness.py'"
+          flyctl ssh console --app scenthunter --select=false -C "$remote_command"
+
+      - name: Confirm diagnostic boundary
+        run: echo "READ_ONLY_OFFER_FRESHNESS_DIAGNOSIS=COMPLETE; no database writes, imports, deploys, or restarts were performed."
