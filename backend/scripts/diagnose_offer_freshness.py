@@ -2,9 +2,17 @@
 
 This command only reads. It opens the catalog database through a
 PostgreSQL connection that the server itself enforces as read-only
-(``default_transaction_read_only=on``) and then issues SELECT statements
-only. It never writes to the database, never starts an ingestion, and
-never calls any seed, promotion or feed-download helper.
+and then issues SELECT statements only. It never writes to the
+database, never starts an ingestion, and never calls any seed,
+promotion or feed-download helper.
+
+Read-only is enforced in two layers (see ``_read_only_engine``):
+a libpq ``options`` startup parameter, plus a ``SET`` statement
+executed on every new connection. The startup parameter alone proved
+unreliable on the production path: connection poolers/proxies between
+the app and Postgres silently discard the ``options`` parameter, so the
+setting never reaches the server and the fail-closed check refuses
+to run (diagnosis workflow run #1, 2026-12-09).
 
 It mirrors, gate by gate, the publishability rules in
 ``backend/app/search/catalog.py`` (``_eligible_offer_rows``), reusing the
@@ -33,7 +41,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import create_engine, func, make_url, or_, select
+from sqlalchemy import create_engine, event, func, make_url, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.db import database_url
@@ -112,21 +120,54 @@ def _json_default(value):
 def _read_only_engine():
     """Build the catalog engine with server-side read-only enforcement.
 
-    PostgreSQL: the ``options`` parameter sets ``default_transaction_read_only``
-    for every connection, then the setting is verified before any query runs.
+    PostgreSQL: read-only is enforced in two layers, because layer 1
+    alone proved unreliable on the production path. Diagnosis workflow
+    run #1 (2026-12-09) failed with "PostgreSQL did not enforce a
+    read-only transaction": the connection succeeded but ``SHOW
+    default_transaction_read_only`` returned ``off``.
+
+    1. The ``options`` URL parameter asks libpq to set
+       ``default_transaction_read_only`` at connect time. Connection
+       poolers/proxies between the app and Postgres silently discard the
+       ``options`` startup parameter (the connection succeeds, but the
+       value is not in effect), so on the production path the setting
+       never reaches the server.
+    2. A ``connect`` event runs ``SET default_transaction_read_only =
+       on`` as a plain SQL statement on every new DBAPI connection. A
+       statement executed after connect reaches the server through any
+       pooler, because it is ordinary traffic, not a startup parameter.
+
+    The setting is verified on the very connection that will run the
+    queries (see ``_run_postgresql_diagnosis``). Checking a throwaway
+    connection would prove nothing: a pooler may reset session state
+    when a connection is released, so the check and the queries must
+    share one checkout. If verification fails the run aborts before
+    any query (fail-closed). The script deliberately does not use the
+    shared engine factory, whose engines are read-write: read-only
+    must be explicit here.
+
     SQLite (local isolated tools only): the file is opened through a
     ``mode=ro`` URI, so the database file itself cannot be written either.
-    The script deliberately does not use the shared engine factory, whose
-    engines are read-write: read-only must be explicit here.
     """
     url = make_url(database_url())
     if url.get_backend_name() == "postgresql":
         url = url.update_query_dict({"options": "-c default_transaction_read_only=on"})
         engine = create_engine(url, pool_pre_ping=True, pool_size=1, max_overflow=0, pool_recycle=1800)
-        with engine.connect() as connection:
-            value = connection.exec_driver_sql("SHOW default_transaction_read_only").scalar()
-            if str(value).lower() not in {"on", "true", "1"}:
-                raise RuntimeError("PostgreSQL did not enforce a read-only transaction.")
+
+        @event.listens_for(engine, "connect")
+        def _enforce_session_read_only(dbapi_connection, _connection_record):
+            # Plain SET (session scope): applies immediately, survives
+            # transaction rollback, and reaches the server through any
+            # pooler. The commit only closes the implicit transaction
+            # the SET opened, leaving the connection clean for
+            # SQLAlchemy; the session-level setting itself persists.
+            cursor = dbapi_connection.cursor()
+            try:
+                cursor.execute("SET default_transaction_read_only = on")
+            finally:
+                cursor.close()
+            dbapi_connection.commit()
+
         return engine
     if url.get_backend_name() == "sqlite":
         if url.database and url.database != ":memory:":
@@ -295,6 +336,47 @@ def _spot_check(variant_ids, offer_rows):
     }
 
 
+def _verify_session_read_only(connection):
+    """Fail closed unless the server reports read-only for this session."""
+    value = connection.exec_driver_sql("SHOW default_transaction_read_only").scalar()
+    if str(value).lower() not in {"on", "true", "1"}:
+        raise RuntimeError("PostgreSQL did not enforce a read-only transaction.")
+
+
+def _run_postgresql_diagnosis(engine, now):
+    """Run the diagnosis on one held connection, verified read-only.
+
+    The connection is checked out once and held for the verification
+    and for every query: returning it to the pool in between would let
+    a pooler reset the session setting, so the check and the queries
+    must share the same checkout. The transaction the queries run in
+    is verified read-only as well (``SHOW transaction_read_only``).
+    Before the connection is released, the flag is reset to ``off``
+    so read-only cannot leak onto a pooled server session that a
+    later read-write client reuses.
+    """
+    with engine.connect() as connection:
+        _verify_session_read_only(connection)
+        try:
+            with Session(bind=connection) as session:
+                value = session.execute(text("SHOW transaction_read_only")).scalar()
+                if str(value).lower() not in {"on", "true", "1"}:
+                    raise RuntimeError("PostgreSQL did not enforce a read-only transaction.")
+                report = build_report(session, now)
+        finally:
+            # Always reset, even if the diagnosis itself failed: never
+            # leave read-only on a pooled server session.
+            try:
+                connection.rollback()
+            except Exception:  # noqa: BLE001 - best effort cleanup
+                pass
+            try:
+                connection.exec_driver_sql("SET default_transaction_read_only = off")
+            except Exception as exc:  # noqa: BLE001 - report outcome stands
+                print(f"WARNING: could not reset read-only flag: {exc}", file=sys.stderr)
+        return report
+
+
 def build_report(session, now):
     # One SELECT for every active offer with its store and raw row; the raw
     # join is outer because an offer without a raw row must still be reported.
@@ -418,8 +500,11 @@ def main() -> int:
     now = datetime.now(timezone.utc)
     engine = _read_only_engine()
     try:
-        with Session(engine) as session:
-            report = build_report(session, now)
+        if engine.dialect.name == "postgresql":
+            report = _run_postgresql_diagnosis(engine, now)
+        else:
+            with Session(engine) as session:
+                report = build_report(session, now)
         print(json.dumps(report, ensure_ascii=False, indent=2, default=_json_default))
         not_publishable = report["totals"]["not_publishable"]
         top_gates = sorted(report["by_gate"].items(), key=lambda item: -item[1])[:5]
