@@ -1,0 +1,168 @@
+# Targeted active-offer refresh for Parfumzentrum and Sabina (issue #813)
+#
+# Freshness diagnosis run #2 (2026-12-09, run 48363040282) found 57 active
+# offers, 0 publishable, with a single failing gate for all of them:
+# captured_fresh_24h. Per store: deloox-be 33 stale, parfumzentrum-de 13
+# stale, sabina-es 11 stale. All other gates pass.
+#
+# This workflow queues a refresh of the existing stale offers for
+# parfumzentrum-de and sabina-es, using the repository's own scheduler
+# (backend/app/workers/postgres_worker.py::_schedule_active_offer_refresh),
+# which re-fetches each offer live from the retailer and updates
+# captured_at to now on success (backend/app/pricing/offer_refresh.py).
+# It writes offers only through that existing path: no hand-written SQL,
+# no store reactivation, no retailer-protection bypass, no deploy.
+#
+# Notes and limits:
+# - workflow_dispatch only: no schedule, no push trigger, no deploy.
+# - permissions: contents: read. The only secret is FLY_API_TOKEN, used
+#   only to reach the app machine over SSH; no database URL leaves Fly.
+# - The scheduler is store-agnostic: it also queues refresh jobs for the
+#   other active stores' stale offers (Deloox's 33, oldest first, limit
+#   200). Deloox fetches are expected to fail on its JavaScript challenge;
+#   repeated ConnectorUnavailable failures can quarantine Deloox after 5
+#   consecutive failures, which would only formalise its already-blocked
+#   state. Queuing is idempotent: already-queued refresh jobs are deduped
+#   by (stage, dedupe_key) and are not duplicated.
+# - Queuing is not consuming: the Fly worker machine must be running to
+#   claim and execute the refresh jobs. This workflow FAILS loudly if no
+#   worker machine is started, instead of queuing jobs into the void.
+#   Starting a stopped worker machine is a separate decision.
+# - Refresh only updates offers that already exist. Hawas Kobra and
+#   Liquid Brun have 0 active offers, so refresh cannot create them; they
+#   need discovery/fetch afterwards. A successful refresh therefore proves
+#   the pipeline and makes offers publishable, but does not by itself
+#   satisfy Fly Deploy step 15, which needs a Hawas Kobra offer.
+# - Verify the result afterwards by re-running the read-only workflow
+#   "Catalog offer freshness diagnosis" and checking published_offers.
+
+name: Refresh Parfumzentrum and Sabina offers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-offer-refresh-parfumzentrum-sabina
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    name: Queue active-offer refresh for parfumzentrum-de and sabina-es
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Verify Fly access and worker machine state
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLY_API_TOKEN" || {
+            echo "::error::FLY_API_TOKEN repository secret is missing."
+            exit 1
+          }
+          machines_json="$(flyctl machine list --app scenthunter --json)"
+          MACHINES_JSON="$machines_json" python3 - <<'PYEOF'
+          import json, os, sys
+          machines = json.loads(os.environ["MACHINES_JSON"])
+          for m in machines:
+              group = (m.get("config") or {}).get("metadata", {}).get("fly_process_group", "")
+              print("MACHINE group=" + group + " id=" + str(m.get("id")) + " state=" + str(m.get("state")))
+          workers = [m for m in machines
+                     if (m.get("config") or {}).get("metadata", {}).get("fly_process_group") == "worker"
+                     and m.get("state") == "started"]
+          if not workers:
+              print("::error::No started worker machine found for app scenthunter. "
+                    "Refresh jobs would queue but never run; start the worker machine first.", file=sys.stderr)
+              sys.exit(1)
+          print("WORKER_MACHINE_STARTED=" + str(len(workers)))
+          PYEOF
+
+      - name: Queue active-offer refresh for Parfumzentrum and Sabina
+        shell: bash
+        run: |
+          set -euo pipefail
+          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
+          test -n "$machine_id" || { echo "No started app machine found for offer refresh." >&2; exit 1; }
+
+          python_script="$(cat <<'PY'
+          import os
+          import sys
+          from sqlalchemy import text
+          from app.db import make_session_factory
+          from app.workers.postgres_worker import _schedule_active_offer_refresh
+
+          refresh_flag = os.environ.get("SCENTHUNTER_ACTIVE_OFFER_REFRESH_ENABLED", "<unset>")
+          queue_backend = os.environ.get("SCENTHUNTER_QUEUE_BACKEND", "<unset>")
+          print("ACTIVE_OFFER_REFRESH_ENABLED=" + refresh_flag)
+          print("QUEUE_BACKEND=" + queue_backend)
+          # _schedule_active_offer_refresh defaults to enabled ("1") when the
+          # variable is unset; only refuse when it is explicitly disabled.
+          assert refresh_flag == "<unset>" or refresh_flag.lower() in {"1", "true", "yes", "on"}
+          assert queue_backend.lower() == "postgres"
+
+          factory = make_session_factory()
+          _schedule_active_offer_refresh(factory)
+          session = factory()
+          queued = {}
+          for slug in ("parfumzentrum-de", "sabina-es"):
+              row = session.execute(
+                  text("SELECT id::text, status FROM stores WHERE slug=:slug"),
+                  {"slug": slug},
+              ).fetchone()
+              if row is None:
+                  print(f"WARNING: skipping store '{slug}': no store row found", file=sys.stderr)
+                  queued[slug] = 0
+                  continue
+              store_id, status = row
+              if status != "active":
+                  print(
+                      f"WARNING: skipping store '{slug}' with status='{status}'; "
+                      "refusing automatic reactivation.",
+                      file=sys.stderr,
+                  )
+                  queued[slug] = 0
+                  continue
+              count = session.execute(
+                  text("""
+                      SELECT count(*) FROM ingestion_queue_jobs
+                      WHERE stage='refresh'
+                        AND payload->>'store_id'=:store_id
+                        AND status IN ('queued','running')
+                        AND created_at >= now() - interval '1 hour'
+                  """),
+                  {"store_id": store_id},
+              ).scalar_one()
+              print("REFRESH_JOBS_" + slug.upper().replace("-", "_") + "=" + str(count))
+              queued[slug] = count
+          session.close()
+          if not any(queued.values()):
+              print("No refresh jobs queued for parfumzentrum-de or sabina-es.", file=sys.stderr)
+              raise SystemExit(1)
+          print("REFRESH_QUEUED=PASS")
+          PY
+          )"
+          encoded="$(printf '%s' "$python_script" | base64 -w0)"
+          remote_command="sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'"
+          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 60 2>&1)" || {
+            printf '%s\n' "$remote_output" >&2
+            exit 1
+          }
+          printf '%s\n' "$remote_output"
+          grep -Fq "REFRESH_QUEUED=PASS" <<< "$remote_output" || {
+            echo "Remote offer refresh queueing did not complete successfully." >&2
+            exit 1
+          }
+
+      - name: Confirm refresh boundary
+        run: echo "REFRESH_QUEUED_FOR_PARFUMZENTRUM_AND_SABINA; jobs are queued for the worker to consume. Re-run the read-only freshness diagnosis afterwards to verify published_offers."
