@@ -15,6 +15,14 @@ from app.db import database_url, make_engine
 
 MAX_ATTEMPTS = 5
 STALE_AFTER_SECONDS = 900
+# Fairness between queue stages (see claim_next): strict stage priority lets
+# self-seeding discovery starve refresh forever -- every full discover page
+# enqueues the next one, so the discover queue never empties and a refresh
+# job queued on 2026-12-06 was still waiting with 0 attempts three days
+# later. After this many consecutive discover claims the oldest queued
+# refresh gets its turn, then the streak resets.
+REFRESH_FAIRNESS_AFTER_DISCOVER_CLAIMS = 5
+_FAIRNESS_STREAK_KEY = "queue-fairness:discover-streak"
 _ALLOWED_STAGES = {"discover", "fetch", "refresh"}
 _metadata = MetaData()
 _jobs = Table(
@@ -153,6 +161,77 @@ def enqueue_daily_once(schedule_key: str, stage: str, payload: Mapping[str, Any]
         engine.dispose()
 
 
+def _refresh_turn_due(discover_streak: int) -> bool:
+    """True once the worker has claimed this many discover jobs in a row."""
+    return discover_streak >= REFRESH_FAIRNESS_AFTER_DISCOVER_CLAIMS
+
+
+def _next_discover_streak(claimed_stage: str, discover_streak: int) -> int:
+    """Advance the consecutive-discover counter after a claim.
+
+    A discover claim extends the streak; any other claimed stage (refresh or
+    fetch) resets it, because claiming a lower-priority stage means the
+    discover backlog was empty at that moment.
+    """
+    if claimed_stage == "discover":
+        return discover_streak + 1
+    return 0
+
+
+def _stage_priority(refresh_due: bool):
+    """ORDER BY key for claim_next.
+
+    Normally discover first, refresh second, fetch last. When a refresh turn
+    is due, the oldest queued refresh jumps ahead of discover so a
+    self-seeding discovery backlog cannot starve it forever.
+    """
+    if refresh_due:
+        return case(
+            (_jobs.c.stage == "refresh", 0),
+            (_jobs.c.stage == "discover", 1),
+            else_=2,
+        )
+    return case(
+        (_jobs.c.stage == "discover", 0),
+        (_jobs.c.stage == "refresh", 1),
+        else_=2,
+    )
+
+
+def _read_discover_streak(conn) -> int:
+    """Read the consecutive-discover-claim counter from the schedule ledger.
+
+    Reuses the existing ingestion_queue_schedule table under a dedicated key
+    (no migration): for this key only, the scheduled_day column holds the
+    count as a decimal string instead of a calendar day. The key never
+    collides with the per-store fairness keys ("queue-store:<store_id>") or
+    the daily-discovery keys ("schedule:<store>:daily-discovery"), and the
+    claim fairness join only matches "queue-store:" keys. A missing or
+    unreadable row means "no streak yet".
+    """
+    row = conn.execute(
+        select(_schedule.c.scheduled_day)
+        .where(_schedule.c.schedule_key == _FAIRNESS_STREAK_KEY)
+    ).scalar_one_or_none()
+    if row is None:
+        return 0
+    try:
+        return max(0, int(str(row).strip()))
+    except ValueError:
+        return 0
+
+
+def _write_discover_streak(conn, discover_streak: int) -> None:
+    conn.execute(pg_insert(_schedule).values(
+        schedule_key=_FAIRNESS_STREAK_KEY,
+        scheduled_day=str(discover_streak),
+        updated_at=_now(),
+    ).on_conflict_do_update(
+        index_elements=[_schedule.c.schedule_key],
+        set_={"scheduled_day": str(discover_streak), "updated_at": _now()},
+    ))
+
+
 def claim_next(worker_id: str) -> dict[str, Any] | None:
     _require_postgresql()
     engine = make_engine()
@@ -171,6 +250,13 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
                     _jobs.c.created_at >= minimum_created_at,
                     _jobs.c.stage == "refresh",
                 ))
+            # Refresh fairness: after N consecutive discover claims, the
+            # oldest queued refresh gets its turn even while the discover
+            # queue is non-empty (see REFRESH_FAIRNESS_AFTER_DISCOVER_CLAIMS).
+            # The streak lives in the schedule ledger and is updated in the
+            # same transaction as the claim below.
+            discover_streak = _read_discover_streak(conn)
+            refresh_due = _refresh_turn_due(discover_streak)
             # The existing schedule table also stores per-retailer claim times.
             # Missing timestamps sort first, so a retailer that has not recently
             # received work gets its turn before one with a large backlog.
@@ -183,11 +269,7 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
                 ))
                 .where(*conditions)
                 .order_by(
-                    case(
-                        (_jobs.c.stage == "discover", 0),
-                        (_jobs.c.stage == "refresh", 1),
-                        else_=2,
-                    ),
+                    _stage_priority(refresh_due),
                     fairness.c.updated_at.asc().nulls_first(),
                     _jobs.c.available_at, _jobs.c.created_at, _jobs.c.id,
                 )
@@ -200,6 +282,9 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
                 status="running", attempts=_jobs.c.attempts + 1,
                 started_at=now, finished_at=None, worker_id=worker_id, last_error=None,
             ))
+            _write_discover_streak(
+                conn, _next_discover_streak(str(row["stage"]), discover_streak)
+            )
             store_id = str((row["payload"] or {}).get("store_id") or "").strip()
             if store_id:
                 # Reuse the already-migrated schedule ledger; no schema change
