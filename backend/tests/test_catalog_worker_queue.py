@@ -125,6 +125,63 @@ class RefreshFairnessTests(unittest.TestCase):
         self.assertEqual(due["param_2"], 1)
 
 
+class FetchFairnessTests(unittest.TestCase):
+    """claim_next must not let discover (and refresh) starve fetch forever.
+
+    Fetch is priority 2, below discover and refresh, so while the discover
+    queue never empties -- and refresh keeps getting its own fair turns --
+    a fetch job is never claimed. After
+    FETCH_FAIRNESS_AFTER_NON_FETCH_CLAIMS consecutive non-fetch claims the
+    oldest queued fetch gets its turn (see postgres_queue.py).
+    """
+
+    def test_fetch_turn_due_after_five_consecutive_non_fetch_claims(self):
+        from app.workers.postgres_queue import (
+            FETCH_FAIRNESS_AFTER_NON_FETCH_CLAIMS,
+            _fetch_turn_due,
+        )
+
+        self.assertEqual(FETCH_FAIRNESS_AFTER_NON_FETCH_CLAIMS, 5)
+        for streak in range(5):
+            self.assertFalse(_fetch_turn_due(streak), f"streak={streak}")
+        self.assertTrue(_fetch_turn_due(5))
+        self.assertTrue(_fetch_turn_due(6))
+
+    def test_non_fetch_streak_advances_on_discover_and_refresh_and_resets_on_fetch(self):
+        from app.workers.postgres_queue import _next_non_fetch_streak
+
+        self.assertEqual(_next_non_fetch_streak("discover", 0), 1)
+        self.assertEqual(_next_non_fetch_streak("discover", 4), 5)
+        # A refresh claim does NOT reset this streak: refresh already gets
+        # its own fair turns, and resetting here would keep the fetch
+        # streak below its threshold forever.
+        self.assertEqual(_next_non_fetch_streak("refresh", 4), 5)
+        self.assertEqual(_next_non_fetch_streak("fetch", 5), 0)
+
+    def test_stage_priority_prefers_fetch_when_due_and_refresh_when_both_due(self):
+        from sqlalchemy.dialects import postgresql
+
+        from app.workers.postgres_queue import _stage_priority
+
+        fetch_due = _stage_priority(False, True).compile(dialect=postgresql.dialect()).params
+        self.assertEqual(fetch_due["stage_1"], "fetch")
+        self.assertEqual(fetch_due["param_1"], 0)
+        self.assertEqual(fetch_due["stage_2"], "refresh")
+        self.assertEqual(fetch_due["param_2"], 1)
+
+        both_due = _stage_priority(True, True).compile(dialect=postgresql.dialect()).params
+        self.assertEqual(both_due["stage_1"], "refresh")
+        self.assertEqual(both_due["param_1"], 0)
+        self.assertEqual(both_due["stage_2"], "fetch")
+        self.assertEqual(both_due["param_2"], 1)
+
+        normal = _stage_priority(False, False).compile(dialect=postgresql.dialect()).params
+        self.assertEqual(normal["stage_1"], "discover")
+        self.assertEqual(normal["param_1"], 0)
+        self.assertEqual(normal["stage_2"], "refresh")
+        self.assertEqual(normal["param_2"], 1)
+
+
 
 if __name__ == "__main__":
     unittest.main()
