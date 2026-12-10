@@ -52,52 +52,6 @@ jobs:
           PYTHONPATH: ..
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
-      - name: Verify live PerfumeMarket product extraction (read-only)
-        if: >-
-          github.event_name == 'pull_request' &&
-          (
-            github.event.pull_request.head.ref == 'fix/perfumemarket-live-product-validation' ||
-            github.event.pull_request.head.ref == 'fix/perfumemarket-live-closure'
-          )
-        timeout-minutes: 2
-        env:
-          PYTHONPATH: backend
-          PYTHONDONTWRITEBYTECODE: "1"
-          SCENTHUNTER_DISCOVERY_QUERIES_PERFUMEMARKET: "Rasasi Hawas London"
-          SCENTHUNTER_DISCOVERY_PRODUCT_URLS_PERFUMEMARKET: "https://perfumemarket.eu/products/rasasi-hawas-london-100ml-edp"
-        run: python backend/scripts/check_perfumemarket_live.py
-
-      - name: Verify live ParfumCity discovery, extraction, price, stock, URL and currency (read-only)
-        if: >-
-          github.event_name == 'pull_request' &&
-          (
-            github.event.pull_request.head.ref == 'fix/parfumcity-shopify-ingestion' ||
-            github.event.pull_request.head.ref == 'fix/parfumcity-shopify-search-json-fallback' ||
-          github.event.pull_request.head.ref == 'fix/parfumcity-final-audit' ||
-            github.event.pull_request.head.ref == 'fix/parfumcity-final-clean'
-          )
-        timeout-minutes: 2
-        env:
-          PYTHONPATH: backend
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python backend/scripts/check_parfumcity_live.py
-
-      - name: Verify one Easycosmetic.de product (read-only, no database)
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'fix/easycosmetic-visible-price-currency-evidence'
-        timeout-minutes: 2
-        env:
-          PYTHONPATH: backend
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python backend/scripts/check_easycosmetic_live.py
-
-      - name: Verify Easycosmetic.de search discovery (one request, read-only)
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'fix/easycosmetic-visible-price-currency-evidence'
-        timeout-minutes: 2
-        env:
-          PYTHONPATH: backend
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python backend/scripts/check_easycosmetic_discovery_live.py
-
       - name: Run Notino feed and staging catalog seed regression tests
         env:
           PYTHONPATH: backend
@@ -127,22 +81,3 @@ jobs:
         run: >-
           python -m pytest -q
           backend/tests/test_notino_affiliate_feed.py::NotinoAffiliateFeedTests::test_staging_publication_is_atomic_and_idempotent
-
-      - name: Verify live Orioudh currency evidence (read-only)
-        if: >-
-          github.event_name == 'pull_request' &&
-          github.event.pull_request.head.ref == 'fix/orioudh-shopify-variant-adapter'
-        timeout-minutes: 2
-        env:
-          PYTHONPATH: backend
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python backend/scripts/check_orioudh_currency_evidence.py
-
-      - name: Verify live Bplatz Liquid Brun offer (read-only pilot)
-        if: >-
-          github.event_name == 'pull_request' &&
-          (github.event.pull_request.head.ref == 'fix/bplatz-canonical-domain-discovery' || github.event.pull_request.head.ref == 'fix/run-bplatz-live-check-on-canonical-domain')
-        env:
-          PYTHONPATH: backend
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python backend/scripts/check_bplatz_liquid_brun_live.py
