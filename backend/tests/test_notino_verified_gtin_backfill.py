@@ -9,7 +9,7 @@ from scripts.backfill_notino_verified_gtin import (
     _valid_gtin13,
 )
 from scenthunter_next_engine.catalog_repository import CatalogRepository
-from scenthunter_next_engine.offer_normalizer import normalize_offer
+from app.offers.normalization import normalize_offer
 
 
 def test_four_reviewed_notino_gtins_resolve_to_exact_catalog_edp_variants():

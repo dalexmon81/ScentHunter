@@ -3873,7 +3873,7 @@ def diagnostic_deloox_pipeline(
             'price': (parsed_product.get('offer') or {}).get('price'),
             'availability': (parsed_product.get('offer') or {}).get('availability') or parsed_product.get('available'),
         }
-        from scenthunter_next_engine.offer_normalizer import normalize_offer
+        from app.offers.normalization import normalize_offer
         from scenthunter_next_engine.catalog_repository import CatalogRepository
         from scenthunter_next_engine.canonical_matcher import CanonicalMatcher
         from pathlib import Path

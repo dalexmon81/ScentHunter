@@ -49,21 +49,6 @@ class CanonicalMatchingTests(unittest.TestCase):
         self.session.close()
         self.engine.dispose()
 
-    def test_legacy_ingestion_import_is_same_implementation(self):
-        from app.services.connector_ingestion import persist_connector_record as legacy_ingest
-        from app.offers.ingestion import persist_connector_record as canonical_ingest
-        self.assertIs(legacy_ingest, canonical_ingest)
-
-    def test_legacy_offer_persistence_import_is_same_implementation(self):
-        from app.services.ingestion_persistence import promote_offer as legacy_promote
-        from app.offers.persistence import promote_offer as canonical_promote
-        self.assertIs(legacy_promote, canonical_promote)
-
-    def test_legacy_service_import_is_same_implementation(self):
-        from app.services.canonical_matching import resolve_canonical_variant as legacy_resolver
-        from app.matching.canonical_matching import resolve_canonical_variant as canonical_resolver
-        self.assertIs(legacy_resolver, canonical_resolver)
-
     def test_exact_gtin_has_priority_and_does_not_need_legacy_ids(self):
         self.session.add(ProductVariantGtin(
             product_variant_id=self.variant.id, gtin="3348901486392",

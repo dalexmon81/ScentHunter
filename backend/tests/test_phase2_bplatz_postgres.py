@@ -32,7 +32,7 @@ DATABASE_URL = os.environ.get("SCENTHUNTER_TEST_POSTGRES_URL", "")
 def test_real_bplatz_stage_match_promote_and_repeat_hydration_on_postgres():
     from scrapers.bplatz.scraper import parse_product_html
     from scenthunter_next_engine.next_engine_service import NextEngineService
-    from scenthunter_next_engine.offer_normalizer import normalize_offer
+    from app.offers.normalization import normalize_offer
 
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
     try:

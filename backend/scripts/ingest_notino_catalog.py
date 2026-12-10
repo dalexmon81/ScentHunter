@@ -23,7 +23,7 @@ from app.db import make_engine
 from app.models import Store
 from app.offers.ingestion import persist_connector_record
 from scenthunter_next_engine.next_engine_service import NextEngineService
-from scenthunter_next_engine.offer_normalizer import normalize_offer
+from app.offers.normalization import normalize_offer
 
 
 EXPECTED_REVISION = "0005_connector_quarantine"
