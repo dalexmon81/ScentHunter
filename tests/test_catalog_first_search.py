@@ -102,13 +102,13 @@ def test_missing_catalog_returns_503_without_creating_database(tmp_path, monkeyp
 
 
 def test_search_route_is_registered_on_production_app():
-    import main
+    import postgres_main
 
-    paths = {route.path for route in main.app.routes}
+    paths = {route.path for route in postgres_main.app.routes}
     assert "/api/catalog/search" in paths
     assert "/search" in paths
     assert "/api/catalog/status" in paths
-    public_search_routes = [route for route in main.app.routes if route.path == "/search"]
+    public_search_routes = [route for route in postgres_main.app.routes if route.path == "/search"]
     assert public_search_routes[0].endpoint.__module__ == "app.api.catalog_search"
 
 
