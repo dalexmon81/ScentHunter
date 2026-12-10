@@ -22,14 +22,12 @@ on:
       - "backend/app/repositories/store_products.py"
       - "backend/app/models/catalog.py"
       - "backend/app/pricing/offer_refresh.py"
-      - "backend/scripts/backfill_notino_verified_gtin.py"
       - "backend/scripts/backfill_bplatz_verified_gtin.py"
       - "backend/tests/test_notino_apish_connector.py"
       - "backend/tests/test_discovery_dispatch.py"
       - "backend/tests/test_store_products_repository.py"
       - "backend/tests/test_offer_ingestion_identity.py"
       - "backend/tests/test_offer_refresh_persistence.py"
-      - "backend/tests/test_notino_verified_gtin_backfill.py"
       - "backend/tests/test_bplatz_verified_gtin_backfill.py"
       - ".github/workflows/notino-apish-connector-tests.yml"
   workflow_dispatch:
@@ -61,12 +59,11 @@ jobs:
           python -m compileall -q backend/app/discovery
           python -m compileall -q backend/app/workers/notino_runtime.py
           python -m compileall -q backend/app/offers
-          python -m compileall -q backend/scripts/backfill_notino_verified_gtin.py backend/scripts/backfill_bplatz_verified_gtin.py
+          python -m compileall -q backend/scripts/backfill_bplatz_verified_gtin.py
       - name: Run isolated connector and dispatcher tests
         run: |
           python -m pytest -q \
             backend/tests/test_canonical_matching.py \
             backend/tests/test_discovery_dispatch.py \
             backend/tests/test_offer_refresh_persistence.py \
-            backend/tests/test_notino_verified_gtin_backfill.py \
             tests/test_bplatz_persistence_service.py
