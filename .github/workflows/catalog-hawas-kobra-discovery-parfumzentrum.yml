@@ -1,0 +1,237 @@
+# Targeted Hawas Kobra discovery at Parfumzentrum (issue #813, Fly Deploy step 15)
+#
+# Context (2026-12-10, main 1843a51b):
+# - Freshness diagnosis run #6 (2026-12-09 23:06 CET, run 48416498350):
+#   57 active offers, 1 publishable (Parfumzentrum Shalimar 56,15 EUR),
+#   refresh 1 completed / 1 failed / 56 queued. The anti-starvation fix
+#   (PR #1128) works, but slowly: ~45 min of worker work per refresh turn.
+# - Fly Deploy #2585 failed at step 15 (23:28 CET): /api/catalog/status is
+#   OK (published_offers >= 1) but the Hawas Kobra search returns 0 offers.
+#   Refresh alone cannot fix step 15: Hawas Kobra has 0 active offers, so
+#   there is nothing to refresh. It needs discovery/fetch to create the
+#   first offer.
+#
+# Why Parfumzentrum (verified live, 2026-12-10):
+# - Product page live and IN STOCK: "Rasasi Hawas Kobra Eau De Parfum
+#   100 ml (man)", 23,84 EUR, "Auf Lager > 5 Stück", code 164220:
+#   https://www.parfum-zentrum.de/rasasi-hawas-kobra-eau-de-parfum-100-ml-man_z1114081/
+# - The store search for "Hawas" returns 31-32 products including Hawas
+#   Kobra, so the Parfumzentrum scraper's live search path works.
+# - Store parfumzentrum-de is active with 13 active offers; its refresh
+#   already completed once (Shalimar), so the fetch -> match -> promote
+#   path is proven for this store.
+# - The Parfumzentrum parser extracts GTIN from JSON-LD (gtin13/gtin/gtin8)
+#   and EUR price with currency_explicit, which the publishability gates need.
+# - Phase-0 inventory (2026-11-24) records that public search for Hawas
+#   Kobra once returned one product and one offer: matching to the
+#   canonical variant has worked before.
+#
+# Why NOT the other stores (verified live, 2026-12-10):
+# - Sabina: "Kobra For Him" exists at 34,73 EUR but is OUT OF STOCK
+#   ("Producto agotado"). A fetch would create an out-of-stock offer;
+#   usable only as fallback, not first choice.
+# - Easycosmetic: no Hawas Kobra page found on easycosmetic.de (no
+#   evidence it sells it).
+# - Orioudh: no Hawas Kobra page found on orioudh.com (no evidence it
+#   sells it). The Shopify CDN image in product_catalog.json is not proof
+#   of an Orioudh listing.
+# - Deloox: blocked by a JavaScript challenge; do not bypass.
+# - Bplatz: quarantined; do not reactivate (also sells only Arabic
+#   perfumes via Datawebot, no live proof of a Kobra listing).
+# - Notino: single-source decision (CJ vs API.SH vs direct) not taken;
+#   out of scope for this targeted step.
+# - PerfumeMarket: its pilot URL is Rasasi Hawas *London*, a different
+#   variant from Hawas Kobra; do not confuse the two.
+#
+# How it works (no config change, no deploy, no code change):
+# - The normal daily discovery runs ALL queries in
+#   SCENTHUNTER_DISCOVERY_QUERIES_PARFUMZENTRUM and cannot target one
+#   product. This workflow instead runs the Parfumzentrum scraper's own
+#   search_stream("Hawas Kobra") once, on the app machine, and enqueues a
+#   fetch job for each discovered Hawas Kobra URL via the repository's own
+#   enqueue_offer_fetch(). The worker then consumes the fetch job through
+#   the existing path (handle_legacy_fetch -> extract_product_record ->
+#   persist_connector_record), which stages, matches to the canonical
+#   Hawas Kobra variant (eb2456b6-d178-54e4-8412-a3ef1912a87c) and promotes
+#   the offer only if all gates pass (EUR price > 0, valid URL, MatchAudit,
+#   currency_explicit). Unmatched/invalid rows stay in staging for review;
+#   nothing is hand-written into the offers table.
+# - Queuing is idempotent: already-queued fetch jobs are deduped by
+#   (stage, dedupe_key) and are not duplicated.
+# - The workflow FAILS loudly if no worker machine is started, instead of
+#   queuing jobs into the void.
+#
+# After the run:
+# - Re-run the read-only "Catalog offer freshness diagnosis" workflow and
+#   check the Hawas Kobra spot check: active offers >= 1, publishable >= 1.
+# - Then relaunch Fly Deploy; step 15 needs the Hawas Kobra search to
+#   return >= 1 publishable offer.
+# - Durable follow-up (separate decision, NOT in this workflow): add
+#   "Hawas Kobra" to the SCENTHUNTER_DISCOVERY_QUERIES_PARFUMZENTRUM Fly
+#   secret so daily discovery keeps it fresh. That requires reading the
+#   current secret value from the app machine first, so the existing
+#   queries are not lost; do not guess the value.
+#
+# Notes and limits:
+# - workflow_dispatch only: no schedule, no push trigger, no deploy.
+# - permissions: contents: read. The only secret is FLY_API_TOKEN, used
+#   only to reach the app machine over SSH; no database URL leaves Fly.
+# - Single retailer query, single product: no retailer-protection bypass,
+#   no rate-limit evasion, no store reactivation.
+
+name: Discover Hawas Kobra at Parfumzentrum
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-hawas-kobra-discovery-parfumzentrum
+  cancel-in-progress: true
+
+jobs:
+  discover:
+    name: Discover Hawas Kobra at parfumzentrum-de
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Verify Fly access and worker machine state
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLY_API_TOKEN" || {
+            echo "::error::FLY_API_TOKEN repository secret is missing."
+            exit 1
+          }
+          machines_json="$(flyctl machine list --app scenthunter --json)"
+          MACHINES_JSON="$machines_json" python3 - <<'PYEOF'
+          import json, os, sys
+          machines = json.loads(os.environ["MACHINES_JSON"])
+          for m in machines:
+              group = (m.get("config") or {}).get("metadata", {}).get("fly_process_group", "")
+              print("MACHINE group=" + group + " id=" + str(m.get("id")) + " state=" + str(m.get("state")))
+          workers = [m for m in machines
+                     if (m.get("config") or {}).get("metadata", {}).get("fly_process_group") == "worker"
+                     and m.get("state") == "started"]
+          if not workers:
+              print("::error::No started worker machine found for app scenthunter. "
+                    "Fetch jobs would queue but never run; start the worker machine first.", file=sys.stderr)
+              sys.exit(1)
+          print("WORKER_MACHINE_STARTED=" + str(len(workers)))
+          PYEOF
+
+      - name: Discover Hawas Kobra and queue fetch jobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
+          test -n "$machine_id" || { echo "No started app machine found for Hawas Kobra discovery." >&2; exit 1; }
+
+          python_script="$(cat <<'PY'
+          import sys
+          from sqlalchemy import text
+          from app.db import make_session_factory
+          from app.workers.queueing import enqueue_offer_fetch
+
+          factory = make_session_factory()
+          session = factory()
+          row = session.execute(
+              text("SELECT id::text, status FROM stores WHERE slug=:slug"),
+              {"slug": "parfumzentrum-de"},
+          ).fetchone()
+          if row is None:
+              print("ERROR: no store row for parfumzentrum-de", file=sys.stderr)
+              raise SystemExit(1)
+          store_id, status = row
+          if status != "active":
+              print(
+                  f"ERROR: refusing discovery for parfumzentrum-de with status='{status}'; "
+                  "reinstate it explicitly with reinstate_connector(confirmed=True) after "
+                  "verifying the connector.",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+          print("STORE_PARFUMZENTRUM_DE=active")
+          session.close()
+
+          # Single bounded retailer search, using the store's own scraper.
+          # No discovery-query config is changed; the daily discovery env
+          # var is untouched.
+          from scrapers.parfumzentrum.scraper import search_stream
+
+          report = search_stream("Hawas Kobra")
+          if not isinstance(report, dict) or report.get("status") not in {"success", "partial"}:
+              print(f"ERROR: Parfumzentrum search failed: {report!r}", file=sys.stderr)
+              raise SystemExit(1)
+          results = report.get("results") or []
+          urls = []
+          for item in results:
+              if not isinstance(item, dict):
+                  continue
+              url = str(item.get("url") or "").strip()
+              if url and "hawas-kobra" in url.lower() and url not in urls:
+                  urls.append(url)
+          print("HAWAS_KOBRA_URLS_FOUND=" + str(len(urls)))
+          for url in urls:
+              print("HAWAS_KOBRA_URL=" + url)
+          if not urls:
+              print(
+                  "ERROR: Parfumzentrum live search returned no Hawas Kobra product URL. "
+                  "The product may have been delisted; do not enqueue a fetch for a guessed URL.",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+
+          queued = 0
+          for url in urls:
+              job_id = enqueue_offer_fetch(store_id, url)
+              print("FETCH_JOB_QUEUED url=" + url + " job=" + str(job_id))
+              queued += 1
+
+          # Verify the fetch jobs are in the queue (24h window, same as the
+          # refresh workflow verification).
+          session = factory()
+          count = session.execute(
+              text("""
+                  SELECT count(*) FROM ingestion_queue_jobs
+                  WHERE stage='fetch'
+                    AND payload->>'store_id'=:store_id
+                    AND status IN ('queued','running')
+                    AND created_at >= now() - interval '24 hours'
+                    AND payload->>'external_product_id' ILIKE '%hawas-kobra%'
+              """),
+              {"store_id": store_id},
+          ).scalar_one()
+          session.close()
+          print("HAWAS_KOBRA_FETCH_JOBS_QUEUED=" + str(count))
+          if count < 1:
+              print("ERROR: no Hawas Kobra fetch job found in the queue.", file=sys.stderr)
+              raise SystemExit(1)
+          print("HAWAS_KOBRA_DISCOVERY=PASS")
+          PY
+          )"
+          encoded="$(printf '%s' "$python_script" | base64 -w0)"
+          remote_command="sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'"
+          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 120 2>&1)" || {
+            printf '%s\n' "$remote_output" >&2
+            exit 1
+          }
+          printf '%s\n' "$remote_output"
+          grep -Fq "HAWAS_KOBRA_DISCOVERY=PASS" <<< "$remote_output" || {
+            echo "Remote Hawas Kobra discovery did not complete successfully." >&2
+            exit 1
+          }
+
+      - name: Confirm discovery boundary
+        run: echo "HAWAS_KOBRA_FETCH_QUEUED_FOR_PARFUMZENTRUM_DE; jobs are queued for the worker to consume. Re-run the read-only freshness diagnosis afterwards to verify the Hawas Kobra spot check, then relaunch Fly Deploy."
