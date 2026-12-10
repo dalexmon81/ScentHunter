@@ -23,6 +23,18 @@ STALE_AFTER_SECONDS = 900
 # refresh gets its turn, then the streak resets.
 REFRESH_FAIRNESS_AFTER_DISCOVER_CLAIMS = 5
 _FAIRNESS_STREAK_KEY = "queue-fairness:discover-streak"
+# Same structural starvation, one stage lower: fetch is priority 2 (after
+# discover 0 and refresh 1), so while the discover queue never empties --
+# and refresh keeps getting its own fair turns -- a fetch job is never
+# claimed at all. The Hawas Kobra fetch queued 2026-12-10 06:52 was still
+# waiting at noon the same day while discover advanced and refresh
+# completed, and the fetch queue sat at ~992 queued / 0 running for hours.
+# After this many consecutive claims that are not a fetch, the oldest
+# queued fetch gets its turn, then the streak resets. A refresh turn still
+# outranks a fetch turn when both are due, because refresh protects the
+# 24h freshness gate of already-published offers.
+FETCH_FAIRNESS_AFTER_NON_FETCH_CLAIMS = 5
+_FAIRNESS_NON_FETCH_STREAK_KEY = "queue-fairness:non-fetch-streak"
 _ALLOWED_STAGES = {"discover", "fetch", "refresh"}
 _metadata = MetaData()
 _jobs = Table(
@@ -166,6 +178,25 @@ def _refresh_turn_due(discover_streak: int) -> bool:
     return discover_streak >= REFRESH_FAIRNESS_AFTER_DISCOVER_CLAIMS
 
 
+def _fetch_turn_due(non_fetch_streak: int) -> bool:
+    """True once the worker has claimed this many non-fetch jobs in a row."""
+    return non_fetch_streak >= FETCH_FAIRNESS_AFTER_NON_FETCH_CLAIMS
+
+
+def _next_non_fetch_streak(claimed_stage: str, non_fetch_streak: int) -> int:
+    """Advance the consecutive-non-fetch counter after a claim.
+
+    A discover or refresh claim extends the streak; only a fetch claim
+    resets it. Unlike the discover streak, a refresh claim does NOT reset
+    this counter: refresh already gets its own fair turns, and resetting
+    here would let the refresh cadence (one turn every five discovers)
+    keep the fetch streak below its threshold forever.
+    """
+    if claimed_stage == "fetch":
+        return 0
+    return non_fetch_streak + 1
+
+
 def _next_discover_streak(claimed_stage: str, discover_streak: int) -> int:
     """Advance the consecutive-discover counter after a claim.
 
@@ -178,17 +209,33 @@ def _next_discover_streak(claimed_stage: str, discover_streak: int) -> int:
     return 0
 
 
-def _stage_priority(refresh_due: bool):
+def _stage_priority(refresh_due: bool, fetch_due: bool = False):
     """ORDER BY key for claim_next.
 
     Normally discover first, refresh second, fetch last. When a refresh turn
     is due, the oldest queued refresh jumps ahead of discover so a
-    self-seeding discovery backlog cannot starve it forever.
+    self-seeding discovery backlog cannot starve it forever. When a fetch
+    turn is due, the oldest queued fetch jumps ahead of discover for the
+    same reason. When both turns are due at once, refresh outranks fetch:
+    refresh protects the 24h freshness gate of already-published offers,
+    while fetch creates new ones.
     """
+    if refresh_due and fetch_due:
+        return case(
+            (_jobs.c.stage == "refresh", 0),
+            (_jobs.c.stage == "fetch", 1),
+            else_=2,
+        )
     if refresh_due:
         return case(
             (_jobs.c.stage == "refresh", 0),
             (_jobs.c.stage == "discover", 1),
+            else_=2,
+        )
+    if fetch_due:
+        return case(
+            (_jobs.c.stage == "fetch", 0),
+            (_jobs.c.stage == "refresh", 1),
             else_=2,
         )
     return case(
@@ -198,20 +245,20 @@ def _stage_priority(refresh_due: bool):
     )
 
 
-def _read_discover_streak(conn) -> int:
-    """Read the consecutive-discover-claim counter from the schedule ledger.
+def _read_streak(conn, key: str) -> int:
+    """Read a fairness counter from the schedule ledger.
 
     Reuses the existing ingestion_queue_schedule table under a dedicated key
-    (no migration): for this key only, the scheduled_day column holds the
-    count as a decimal string instead of a calendar day. The key never
-    collides with the per-store fairness keys ("queue-store:<store_id>") or
+    (no migration): for these keys only, the scheduled_day column holds the
+    count as a decimal string instead of a calendar day. The keys never
+    collide with the per-store fairness keys ("queue-store:<store_id>") or
     the daily-discovery keys ("schedule:<store>:daily-discovery"), and the
     claim fairness join only matches "queue-store:" keys. A missing or
     unreadable row means "no streak yet".
     """
     row = conn.execute(
         select(_schedule.c.scheduled_day)
-        .where(_schedule.c.schedule_key == _FAIRNESS_STREAK_KEY)
+        .where(_schedule.c.schedule_key == key)
     ).scalar_one_or_none()
     if row is None:
         return 0
@@ -221,15 +268,33 @@ def _read_discover_streak(conn) -> int:
         return 0
 
 
-def _write_discover_streak(conn, discover_streak: int) -> None:
+def _write_streak(conn, key: str, value: int) -> None:
     conn.execute(pg_insert(_schedule).values(
-        schedule_key=_FAIRNESS_STREAK_KEY,
-        scheduled_day=str(discover_streak),
+        schedule_key=key,
+        scheduled_day=str(value),
         updated_at=_now(),
     ).on_conflict_do_update(
         index_elements=[_schedule.c.schedule_key],
-        set_={"scheduled_day": str(discover_streak), "updated_at": _now()},
+        set_={"scheduled_day": str(value), "updated_at": _now()},
     ))
+
+
+def _read_discover_streak(conn) -> int:
+    """Read the consecutive-discover-claim counter from the schedule ledger."""
+    return _read_streak(conn, _FAIRNESS_STREAK_KEY)
+
+
+def _write_discover_streak(conn, discover_streak: int) -> None:
+    _write_streak(conn, _FAIRNESS_STREAK_KEY, discover_streak)
+
+
+def _read_non_fetch_streak(conn) -> int:
+    """Read the consecutive-non-fetch-claim counter from the schedule ledger."""
+    return _read_streak(conn, _FAIRNESS_NON_FETCH_STREAK_KEY)
+
+
+def _write_non_fetch_streak(conn, non_fetch_streak: int) -> None:
+    _write_streak(conn, _FAIRNESS_NON_FETCH_STREAK_KEY, non_fetch_streak)
 
 
 def claim_next(worker_id: str) -> dict[str, Any] | None:
@@ -253,10 +318,16 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
             # Refresh fairness: after N consecutive discover claims, the
             # oldest queued refresh gets its turn even while the discover
             # queue is non-empty (see REFRESH_FAIRNESS_AFTER_DISCOVER_CLAIMS).
-            # The streak lives in the schedule ledger and is updated in the
-            # same transaction as the claim below.
+            # Fetch fairness is the same idea one stage lower: after N
+            # consecutive non-fetch claims, the oldest queued fetch gets
+            # its turn even while discover and refresh keep flowing (see
+            # FETCH_FAIRNESS_AFTER_NON_FETCH_CLAIMS). Both streaks live in
+            # the schedule ledger and are updated in the same transaction
+            # as the claim below.
             discover_streak = _read_discover_streak(conn)
             refresh_due = _refresh_turn_due(discover_streak)
+            non_fetch_streak = _read_non_fetch_streak(conn)
+            fetch_due = _fetch_turn_due(non_fetch_streak)
             # The existing schedule table also stores per-retailer claim times.
             # Missing timestamps sort first, so a retailer that has not recently
             # received work gets its turn before one with a large backlog.
@@ -269,7 +340,7 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
                 ))
                 .where(*conditions)
                 .order_by(
-                    _stage_priority(refresh_due),
+                    _stage_priority(refresh_due, fetch_due),
                     fairness.c.updated_at.asc().nulls_first(),
                     _jobs.c.available_at, _jobs.c.created_at, _jobs.c.id,
                 )
@@ -284,6 +355,9 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
             ))
             _write_discover_streak(
                 conn, _next_discover_streak(str(row["stage"]), discover_streak)
+            )
+            _write_non_fetch_streak(
+                conn, _next_non_fetch_streak(str(row["stage"]), non_fetch_streak)
             )
             store_id = str((row["payload"] or {}).get("store_id") or "").strip()
             if store_id:
