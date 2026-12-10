@@ -8,19 +8,13 @@ from app.offers.normalization import normalize_offer, normalize_offers
 
 
 class OfferNormalizationBoundaryTests(unittest.TestCase):
-    def test_legacy_contract_and_normalizer_are_reexports(self):
+    def test_legacy_contract_models_are_reexports(self):
         from scenthunter_next_engine.models import (
             RetailerOffer as LegacyRetailerOffer,
             decimal_or_none as legacy_decimal_or_none,
         )
-        from scenthunter_next_engine.offer_normalizer import (
-            normalize_offer as legacy_normalize_offer,
-            normalize_offers as legacy_normalize_offers,
-        )
         self.assertIs(LegacyRetailerOffer, RetailerOffer)
         self.assertIs(legacy_decimal_or_none, decimal_or_none)
-        self.assertIs(legacy_normalize_offer, normalize_offer)
-        self.assertIs(legacy_normalize_offers, normalize_offers)
 
     def test_normalizes_source_record_without_mutating_it(self):
         raw = {

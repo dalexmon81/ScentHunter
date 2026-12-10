@@ -546,7 +546,7 @@ def test_reviewed_bplatz_gtin_supplement_resolves_only_exact_verified_variants()
         },
     ]
     from scenthunter_next_engine.canonical_matcher import _offer_gtin
-    from scenthunter_next_engine.offer_normalizer import normalize_offer
+    from app.offers.normalization import normalize_offer
     for case in cases:
         probe = normalize_offer(case, retailer="Bplatz", currency_default="EUR")
         gtin = _offer_gtin(probe.raw_payload)

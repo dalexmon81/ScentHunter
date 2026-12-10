@@ -303,7 +303,7 @@ def test_deloox_parser_preserves_gtin14_for_limited_edition_150ml():
     from pathlib import Path
     from backend.scenthunter_next_engine.catalog_repository import CatalogRepository
     from backend.scenthunter_next_engine.canonical_matcher import CanonicalMatcher
-    from backend.scenthunter_next_engine.offer_normalizer import normalize_offer
+    from backend.app.offers.normalization import normalize_offer
 
     offer = normalize_offer(
         {

@@ -17,7 +17,7 @@ sys.path.insert(0, str(BACKEND))
 from catalog_engine import parse_product as parse_worker_product  # noqa: E402
 from scrapers.bplatz.scraper import HEADERS, parse_product_html  # noqa: E402
 from scenthunter_next_engine.next_engine_service import NextEngineService  # noqa: E402
-from scenthunter_next_engine.offer_normalizer import normalize_offer  # noqa: E402
+from app.offers.normalization import normalize_offer  # noqa: E402
 
 
 PRODUCT_URL = (

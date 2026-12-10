@@ -72,11 +72,6 @@ class NormalizationTests(unittest.TestCase):
         self.assertIsNone(normalize_gtin("1234567"))
         self.assertIsNone(normalize_gtin("ABC3348901368247"))
 
-    def test_legacy_import_path_remains_compatible(self):
-        from app.models.normalization import build_identity as legacy_build_identity
-        from app.catalog.normalization import build_identity as catalog_build_identity
-        self.assertIs(legacy_build_identity, catalog_build_identity)
-
 
 
     def test_concentration_aliases_cover_six_markets_without_guessing(self):

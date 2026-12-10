@@ -28,7 +28,7 @@ from app.models import (  # noqa: E402
 )
 from app.offers.bplatz_adapter import persist_bplatz_record  # noqa: E402
 from scenthunter_next_engine.next_engine_service import NextEngineService  # noqa: E402
-from scenthunter_next_engine.offer_normalizer import normalize_offer  # noqa: E402
+from app.offers.normalization import normalize_offer  # noqa: E402
 
 
 PRODUCT_URL_PATH = "/products/fragrance-world-liquid-brun-eau-de-parfum-100ml"

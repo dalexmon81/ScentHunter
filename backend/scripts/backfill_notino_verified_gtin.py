@@ -27,7 +27,7 @@ from app.offers.persistence import (
     stage_raw_offer,
 )
 from scenthunter_next_engine.catalog_repository import CatalogRepository
-from scenthunter_next_engine.offer_normalizer import normalize_offer
+from app.offers.normalization import normalize_offer
 from app.connectors.notino_feed import NotinoAffiliateFeedConnector
 
 
