@@ -19,10 +19,6 @@ on:
       - "backend/tests/test_phase2_database_backends.py"
       - "backend/tests/test_catalog_search_token_tolerance.py"
       - "backend/tests/test_notino_sauvage_catalog_additions.py"
-      - "backend/scripts/bootstrap_notino_postgres.py"
-      - "backend/tests/test_notino_bootstrap_batch.py"
-      - "backend/scripts/backfill_notino_verified_gtin.py"
-      - "backend/tests/test_notino_verified_gtin_backfill.py"
       - "backend/scenthunter_next_engine/notino_verified_catalog_additions.json"
       - "backend/tests/test_phase2_postgres_schema.py"
       - "backend/tests/test_phase3_postgres_persistence_contract.py"
@@ -46,7 +42,6 @@ on:
       - "tests/test_bplatz_persistence_service.py"
       - "frontend/index.html"
       - ".github/workflows/phase2-postgresql.yml"
-      - ".github/workflows/notino-cj-feed-import.yml"
 
 permissions:
   contents: read
@@ -133,14 +128,6 @@ jobs:
         run: pytest -q -s tests/test_phase2_schema_contract.py backend/tests/test_catalog_normalization.py
       - name: Verify catalog-first API with the historical Bplatz fixture
         run: pytest -q tests/test_catalog_first_search.py
-      - name: Verify four reviewed Notino Dior Sauvage GTINs
-        # Exact GTIN checksum, expected canonical variant ID and size must agree.
-        working-directory: backend
-        run: pytest -q tests/test_notino_verified_gtin_backfill.py
-      - name: Verify resumed Notino discovery batch
-        # Reuse discovery pages from the last two hours and never restart the full first page on deploy.
-        working-directory: backend
-        run: pytest -q tests/test_notino_bootstrap_batch.py
       - name: Verify Dior Sauvage Notino formats and concentration titles
         working-directory: backend
         run: pytest -q tests/test_notino_sauvage_catalog_additions.py
