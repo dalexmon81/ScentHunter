@@ -12,6 +12,5 @@
 - Refresh only an existing offer; never discover products or change canonical product identity.
 - No retailer HTTP calls from this package.
 - Caller owns the database transaction.
-- `app.services.offer_refresh` is a temporary compatibility re-export only.
 
 **Tests:** `backend/tests/test_offer_refresh_persistence.py`.

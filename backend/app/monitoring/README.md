@@ -16,7 +16,6 @@
 - The coverage report counts offers captured in the last 24 hours but does not alter offer status or publication eligibility.
 - Reported throughput is database event volume per hour, not HTTP request rate or latency.
 - Error messages are reduced to counts in the coverage report; raw payloads and error text must not be added to logs or public responses.
-- `app.services.connector_health` is a temporary compatibility re-export only.
 
 **Operator procedure:** `docs/ops/phase10-observability-runbook.md`.
 
