@@ -17,7 +17,7 @@ def test_phase2_declares_all_core_tables():
         "offers", "price_history", "match_audit", "ingestion_runs",
         "ingestion_raw", "legacy_product_id_map", "legacy_variant_id_map",
         "brand_aliases", "fragrance_aliases", "product_variant_aliases",
-        "product_variant_gtins", "store_products", "discovery_runs", "extraction_runs",
+        "product_variant_gtins", "store_products",
     }
 
 def test_canonical_identity_is_separate_from_retailer_offers():
@@ -28,8 +28,6 @@ def test_canonical_identity_is_separate_from_retailer_offers():
     assert Offer.__table__.c.store_product_id.nullable is True
     assert "store_product_id" in Base.metadata.tables["ingestion_raw"].columns
     assert "external_product_id" in Base.metadata.tables["store_products"].columns
-    assert "ingestion_run_id" in Base.metadata.tables["discovery_runs"].columns
-    assert "ingestion_run_id" in Base.metadata.tables["extraction_runs"].columns
     assert "external_product_id" not in ProductVariant.__table__.columns
 
 def test_variant_attributes_and_fixed_precision_prices():
@@ -50,7 +48,6 @@ def test_required_offer_and_catalog_indexes_exist():
         "ix_store_products_status_last_seen", "ix_store_products_product_variant_id",
         "ix_brand_aliases_normalized", "ix_fragrance_aliases_normalized",
         "ix_product_variant_aliases_normalized", "ix_product_variant_gtins_normalized",
-        "ix_discovery_runs_store_started_at", "ix_extraction_runs_store_started_at",
     } <= indexes
 
 def test_sqlite_migration_wal_foreign_keys_and_active_offer_integrity(tmp_path, monkeypatch):
@@ -71,7 +68,7 @@ def test_sqlite_migration_wal_foreign_keys_and_active_offer_integrity(tmp_path, 
             "offers", "price_history", "match_audit", "ingestion_runs",
             "ingestion_raw", "legacy_product_id_map", "legacy_variant_id_map",
             "brand_aliases", "fragrance_aliases", "product_variant_aliases",
-            "product_variant_gtins", "store_products", "discovery_runs", "extraction_runs",
+            "product_variant_gtins", "store_products",
             "alembic_version",
         } <= tables
         with engine.begin() as connection:
@@ -188,7 +185,6 @@ def test_phase2_upgrade_backfills_store_products_and_legacy_gtins(tmp_path, monk
             assert not {
                 "store_products", "brand_aliases", "fragrance_aliases",
                 "product_variant_aliases", "product_variant_gtins",
-                "discovery_runs", "extraction_runs",
             } & remaining_tables
             assert "store_product_id" not in {
                 column["name"] for column in inspector.get_columns("offers")

@@ -67,8 +67,8 @@ def main() -> int:
                 "SELECT version_num FROM alembic_version"
             )).scalar_one()
             print("ALEMBIC_REVISION", revision)
-            if revision != "0007_catalog_identity":
-                fail(f"Expected 0007_catalog_identity, found {revision!r}")
+            if revision != "0008_remove_dead_run_tables":
+                fail(f"Expected 0008_remove_dead_run_tables, found {revision!r}")
 
             catalog = conn.execute(text("""
                 SELECT
