@@ -18,7 +18,7 @@ import catalog_engine
 from app.api import catalog_search
 from app.models import IngestionRaw, MatchAudit, Offer, Store
 from app.search.catalog import catalog_status, search_catalog, _display_offer_url
-from scrapers.notino.affiliate_feed import validated_cj_offer_url
+from app.connectors.notino_links import validated_cj_offer_url
 
 
 @pytest.fixture
