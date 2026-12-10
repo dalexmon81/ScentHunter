@@ -1,7 +1,7 @@
 """Disposable PostgreSQL migration round-trip test for Phase 2.
 
 This script is intended only for a throwaway database created by CI. It builds
-Phase 1 data at revision 0006, upgrades to 0007, verifies retailer identity
+Phase 1 data at revision 0006, upgrades to head, verifies retailer identity
 backfill, repeats the upgrade, downgrades, checks historical data preservation,
 and upgrades again. It never targets a configured production URL by default.
 """
@@ -110,12 +110,11 @@ try:
     }
 
     command.upgrade(config, "head")
-    require(revision() == "0007_catalog_identity", "first upgrade did not reach 0007")
+    require(revision() == "0008_remove_dead_run_tables", "first upgrade did not reach 0008")
     inspector = inspect(engine)
     required_tables = {
         "store_products", "brand_aliases", "fragrance_aliases",
         "product_variant_aliases", "product_variant_gtins",
-        "discovery_runs", "extraction_runs",
     }
     require(required_tables.issubset(set(inspector.get_table_names())),
             "one or more Phase 2 tables are missing")
@@ -151,7 +150,7 @@ try:
 
     first_store_product_count = count("store_products")
     command.upgrade(config, "head")
-    require(revision() == "0007_catalog_identity", "second upgrade changed revision")
+    require(revision() == "0008_remove_dead_run_tables", "second upgrade changed revision")
     require(count("store_products") == first_store_product_count,
             "second upgrade unexpectedly changed store product count")
 
@@ -179,7 +178,7 @@ try:
             "downgrade changed the legacy GTIN source column")
 
     command.upgrade(config, "head")
-    require(revision() == "0007_catalog_identity", "re-upgrade did not reach 0007")
+    require(revision() == "0008_remove_dead_run_tables", "re-upgrade did not reach 0008")
     command.upgrade(config, "head")
     require(count("store_products") == first_store_product_count,
             "re-upgrade did not reproduce the same retailer identity count")
