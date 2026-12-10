@@ -70,7 +70,7 @@ transactions, retains bounded error messages and closes each run as
 `completed`, `partial` or `failed`. The helpers never commit on behalf of
 the caller.
 
-## Notino pilot
+## Notino publication policy
 
 The Notino connector is API.SH, the single Notino source since Cleanup
 Block 10 (the authorized CJ/VIV feed import was removed). Discovery
@@ -80,6 +80,12 @@ catalog matcher only as a conservative fallback through explicit persisted ID
 maps. Publication requires a resolved canonical UUID, explicit currency
 provenance, valid positive price, valid URL and explicit stock. Unmatched or
 ambiguous products remain in staging.
+
+Public catalog search exposes Notino offers only when their persisted source is
+`api_sh_notino` (API.SH connector) or `notino_public_storefront` (direct
+storefront capture). Historical CJ/VIV feed rows are intentionally quarantined,
+even if their old feed timestamps appear recent. Search always returns the
+direct retailer product URL, never an affiliate redirect.
 
 The pilot catalog must explicitly seed the `notino-fr` store before discovery.
 To add only the missing store row (without re-importing canonical identities):

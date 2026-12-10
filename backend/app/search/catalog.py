@@ -9,7 +9,11 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Brand, Fragrance, IngestionRaw, MatchAudit, Offer, ProductVariant, Store
-from app.connectors.notino_links import validated_cj_offer_url
+
+# Notino is direct-only: public search accepts only offers whose persisted
+# source is the API.SH connector or a direct public-storefront capture.
+# Historical CJ/VIV feed rows stay quarantined.
+NOTINO_DIRECT_SOURCES = {"api_sh_notino", "notino_public_storefront"}
 
 
 def _utc(value: datetime) -> datetime:
@@ -43,12 +47,7 @@ def _offer_url_valid(url: str, domain: str | None) -> bool:
 
 
 def _display_offer_url(offer: Offer, store: Store, raw: IngestionRaw) -> str:
-    """Use CJ attribution only when its validated target is this exact Notino item."""
-    if store.slug in {"notino", "notino-fr"}:
-        affiliate_url = raw.raw_payload.get("affiliate_url")
-        validated = validated_cj_offer_url(affiliate_url, offer.url) if affiliate_url else None
-        if validated:
-            return validated
+    """Return the retailer product URL; catalog search never emits affiliate redirects."""
     return offer.url
 
 
@@ -64,6 +63,19 @@ def _notino_source_timestamp(raw: IngestionRaw) -> datetime | None:
             xml = observation.get("raw_xml")
         match = re.search(r"<last_updated>\s*([^<]+?)\s*</last_updated>", str(xml or ""), re.I)
         value = match.group(1) if match else None
+    if not value and payload.get("source") == "api_sh_notino":
+        # API.SH never sets source_updated_at: its provider-observed fetch
+        # time is provider_fetched_at (see notino_apish.py). That is the
+        # API.SH analogue of the retailer's updated_at, and the 12h window
+        # below applies to it unchanged. The ingestion gate already enforces
+        # uncached observations no older than 15 min at write time.
+        value = payload.get("provider_fetched_at")
+        if not value and isinstance(observation, dict):
+            value = observation.get("provider_fetched_at")
+    if not value and payload.get("source") == "notino_public_storefront":
+        value = payload.get("captured_at")
+        if not value and isinstance(observation, dict):
+            value = observation.get("captured_at")
     if not value:
         return None
     try:
@@ -110,10 +122,12 @@ def _eligible_offer_rows(session: Session, now: datetime, variant_ids: list | No
             continue
         if not _offer_url_valid(offer.url, store.domain):
             continue
-        if store.slug == "notino-fr":
+        if store.slug in {"notino", "notino-fr"}:
+            # Both legacy and current Notino store slugs are direct-only.
+            # Historical CJ/VIV rows stay quarantined.
+            if raw.raw_payload.get("source") not in NOTINO_DIRECT_SOURCES:
+                continue
             source_time = _notino_source_timestamp(raw)
-            # CJ's Notino catalogue can lag the live retailer page. Never label
-            # an old feed price as current merely because we downloaded it now.
             if source_time is None or source_time > now + timedelta(minutes=5):
                 continue
             if source_time < now - timedelta(hours=12):
