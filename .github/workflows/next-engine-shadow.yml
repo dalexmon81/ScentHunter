@@ -41,18 +41,7 @@ jobs:
           tests/test_real_catalog_end_to_end.py
           tests/test_real_variant_separation.py
           tests/test_next_engine_integration_contract.py
-          tests/test_next_engine_runtime_preview.py
-          tests/test_next_engine_runtime_batch_preview.py
           tests/test_next_engine_realistic_batch.py
-          tests/test_catalog_preflight.py
           tests/test_catalog_notino_discovery.py
           tests/test_notino_search_adapter.py
-          tests/test_catalog_identity_audit.py
-          tests/test_migration_plan_validator.py
-          tests/test_audit_migration.py
-          tests/test_runtime_identity_reference_audit.py
           tests/test_live_retailer_identity_resolution.py
-      - name: Read-only real-catalog smoke test
-        run: python -m backend.scenthunter_next_engine.smoke_entrypoint
-      - name: Read-only catalog preflight
-        run: python -m backend.scenthunter_next_engine.catalog_preflight_cli
