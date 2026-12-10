@@ -364,7 +364,7 @@ class NotinoAffiliateFeedTests(unittest.TestCase):
 
     def test_cj_offer_survives_import_database_search_and_publication(self):
         import catalog_engine
-        import main
+        import postgres_main
         from fastapi.testclient import TestClient
 
         product = "https://www.notino.fr/dior/sauvage-eau-de-parfum/"
@@ -384,10 +384,7 @@ class NotinoAffiliateFeedTests(unittest.TestCase):
                  patch.object(catalog_engine, "_SCHEMA_READY", False), \
                  patch.object(catalog_engine, "ACTIVE_STORES", ("notino",)), \
                  patch.object(catalog_engine, "_schedule_easycosmetic_missing_size_repairs"), \
-                 patch.object(catalog_engine, "_schedule_stale_price_repairs"), \
-                 patch.object(main, "_catalog_search_terms", return_value=["Dior Sauvage"]), \
-                 patch.object(main, "catalog_refresh_candidates", None), \
-                 patch.object(main, "STORES", ["notino"]):
+                 patch.object(catalog_engine, "_schedule_stale_price_repairs"):
                 catalog_engine.db().close()
                 self.assertEqual(feed.import_feed_bytes(xml)["imported_offers"], 1)
                 conn = catalog_engine.db()
@@ -413,7 +410,7 @@ class NotinoAffiliateFeedTests(unittest.TestCase):
                         detail="Canonical public search requires the PostgreSQL catalog",
                     ),
                 ):
-                    response = TestClient(main.app).get(
+                    response = TestClient(postgres_main.app).get(
                         "/search", params={"q": "Dior Sauvage"}
                     )
                 self.assertEqual(response.status_code, 503)
@@ -434,7 +431,7 @@ class NotinoAffiliateFeedTests(unittest.TestCase):
                         detail="Canonical public search requires the PostgreSQL catalog",
                     ),
                 ):
-                    response = TestClient(main.app).get(
+                    response = TestClient(postgres_main.app).get(
                         "/search", params={"q": "Dior Sauvage"}
                     )
                 self.assertEqual(response.status_code, 503)
