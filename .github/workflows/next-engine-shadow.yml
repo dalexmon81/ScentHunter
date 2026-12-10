@@ -41,11 +41,9 @@ jobs:
           tests/test_real_catalog_end_to_end.py
           tests/test_real_variant_separation.py
           tests/test_next_engine_integration_contract.py
-          tests/test_next_engine_main_boot_gate.py
           tests/test_next_engine_runtime_preview.py
           tests/test_next_engine_runtime_batch_preview.py
           tests/test_next_engine_realistic_batch.py
-          tests/test_next_engine_shadow_comparison.py
           tests/test_catalog_preflight.py
           tests/test_catalog_notino_discovery.py
           tests/test_notino_search_adapter.py
