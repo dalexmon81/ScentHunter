@@ -1,0 +1,274 @@
+# Synchronous Hawas Kobra fetch at Parfumzentrum (issue #813, Fly Deploy step 15)
+#
+# Context (2026-12-10, main 1f92c9a):
+# - Freshness diagnosis run #8 (2026-12-10 12:18-12:20 CET, run 48534007247):
+#   57 active offers, 13 publishable (Deloox 6/33, Parfumzentrum 7/13,
+#   Sabina 0/11); sole failing gate captured_fresh_24h for the other 44.
+#   Hawas Kobra still 0 offers, Liquid Brun 0.
+# - Fetch queue: 991 queued, 0 running, unchanged for ~4.5 hours (run #7:
+#   ~990). The Hawas Kobra fetch job (id 7a8efe14-e66d-44ae-9866-75722c535ddb,
+#   queued 2026-12-10 06:52 CET by the discovery workflow, PR #1129) is
+#   buried behind ~991 fetch jobs. The worker consumes one job at a time
+#   (~8-9 min per job) with stage priority discover > refresh > fetch, and
+#   within a stage oldest first, so the Hawas Kobra fetch stays last even
+#   with the PR #1128 fair-claim fix. Waiting for the queue would take days.
+#
+# Why a synchronous fetch (verified on main 1f92c9a):
+# - This workflow calls the exact same function the worker calls for a
+#   queued fetch job: app.workers.legacy_runtime.handle_legacy_fetch
+#   (registered for stage "fetch" by register_catalog_handlers(), dispatched
+#   by _dispatch("fetch") in the same module). No new code, no new path.
+# - handle_legacy_fetch({"store_id": <uuid>, "external_product_id": <url>}):
+#   validates the store is active and a legacy connector is registered,
+#   then asyncio.run(extract_product_record(connector, url)) — the
+#   Parfumzentrum connector's fetch_product(url) fetches the live product
+#   page — then persist_connector_record(session, connector, store_id,
+#   raw_record, matcher), which stages the raw record, resolves the
+#   canonical variant, validates (EUR price > 0, valid URL, MatchAudit,
+#   currency_explicit) and calls promote_offer() ONLY if every gate passes.
+#   Unmatched/invalid rows stay in staging for review; nothing is
+#   hand-written into the offers table.
+# - The returned dict carries status ("promoted" / "matched" / "pending"),
+#   offer_id, product_variant_id and reason. This workflow requires
+#   status == "promoted" and then re-reads the offer row to confirm it is
+#   active, fresh (captured_at within 24h), EUR, priced > 0, and linked to
+#   the Hawas Kobra canonical variant (fragrance name contains "hawas" and
+#   "kobra", same resolution as the freshness-diagnosis spot check).
+#   HAWAS_KOBRA_FETCH=PASS is printed only then.
+# - promote_offer() is idempotent (create/update + price history). The
+#   queued fetch job 7a8efe14... is left in place on purpose: when the
+#   worker eventually consumes it, it re-runs the same fetch and the same
+#   idempotent promotion. No queue rows are deleted or reordered here.
+#
+# Why Parfumzentrum (verified live, 2026-12-10):
+# - Product page live and IN STOCK: "Rasasi Hawas Kobra Eau De Parfum
+#   100 ml (man)", 23,84 EUR, "Auf Lager > 5 Stück":
+#   https://www.parfum-zentrum.de/rasasi-hawas-kobra-eau-de-parfum-100-ml-man_z1114081/
+# - Store parfumzentrum-de is active; its refresh already completed
+#   (Shalimar, then 7/13 publishable), so fetch -> match -> promote is
+#   proven for this store. The parser extracts GTIN from JSON-LD and EUR
+#   price with currency_explicit, which the publishability gates need.
+#
+# Risks (honest):
+# - On a connector failure (retailer unreachable / page changed),
+#   handle_legacy_fetch records one connector failure via
+#   record_connector_failure; the store is quarantined only after 5
+#   consecutive failures, and Parfumzentrum is currently healthy (7/13
+#   publishable, refreshes succeeding), so one failed attempt cannot
+#   quarantine it — but the failure is real and the workflow fails loudly
+#   with the exact error instead of hiding it.
+# - If matching fails (e.g. GTIN/variant mismatch), the row stays in
+#   staging with status "pending"/"matched" and the workflow fails with
+#   the recorded reason; that is the gate working, not a bug to bypass.
+# - The fetch hits the retailer's live product page once, exactly as the
+#   queued worker fetch would; no retailer-protection bypass, no
+#   rate-limit evasion, no store reactivation, no deploy, no code change.
+#
+# After the run:
+# - Re-run the read-only "Catalog offer freshness diagnosis" workflow and
+#   check the Hawas Kobra spot check: active offers >= 1, publishable >= 1.
+# - Then relaunch Fly Deploy; step 15 needs the Hawas Kobra search to
+#   return >= 1 publishable offer.
+#
+# Notes and limits:
+# - workflow_dispatch only: no schedule, no push trigger, no deploy.
+# - permissions: contents: read. The only secret is FLY_API_TOKEN, used
+#   only to reach the app machine over SSH; no database URL leaves Fly.
+# - Single retailer URL, single product.
+
+name: Fetch Hawas Kobra at Parfumzentrum (synchronous)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-hawas-kobra-fetch-parfumzentrum
+  cancel-in-progress: true
+
+jobs:
+  fetch:
+    name: Fetch Hawas Kobra at parfumzentrum-de
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Verify Fly access and worker machine state
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLY_API_TOKEN" || {
+            echo "::error::FLY_API_TOKEN repository secret is missing."
+            exit 1
+          }
+          machines_json="$(flyctl machine list --app scenthunter --json)"
+          MACHINES_JSON="$machines_json" python3 - <<'PYEOF'
+          import json, os, sys
+          machines = json.loads(os.environ["MACHINES_JSON"])
+          for m in machines:
+              group = (m.get("config") or {}).get("metadata", {}).get("fly_process_group", "")
+              print("MACHINE group=" + group + " id=" + str(m.get("id")) + " state=" + str(m.get("state")))
+          workers = [m for m in machines
+                     if (m.get("config") or {}).get("metadata", {}).get("fly_process_group") == "worker"
+                     and m.get("state") == "started"]
+          if not workers:
+              print("::error::No started worker machine found for app scenthunter.", file=sys.stderr)
+              sys.exit(1)
+          print("WORKER_MACHINE_STARTED=" + str(len(workers)))
+          PYEOF
+
+      - name: Fetch Hawas Kobra synchronously and verify the offer
+        shell: bash
+        run: |
+          set -euo pipefail
+          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
+          test -n "$machine_id" || { echo "No started app machine found for Hawas Kobra fetch." >&2; exit 1; }
+
+          python_script="$(cat <<'PY'
+          import sys
+          from sqlalchemy import func, select, text
+          from app.db import make_session_factory
+
+          URL = "https://www.parfum-zentrum.de/rasasi-hawas-kobra-eau-de-parfum-100-ml-man_z1114081/"
+
+          factory = make_session_factory()
+          session = factory()
+          row = session.execute(
+              text("SELECT id::text, status FROM stores WHERE slug=:slug"),
+              {"slug": "parfumzentrum-de"},
+          ).fetchone()
+          if row is None:
+              print("ERROR: no store row for parfumzentrum-de", file=sys.stderr)
+              raise SystemExit(1)
+          store_id, status = row
+          if status != "active":
+              print(
+                  f"ERROR: refusing fetch for parfumzentrum-de with status='{status}'; "
+                  "reinstate it explicitly with reinstate_connector(confirmed=True) after "
+                  "verifying the connector.",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+          print("STORE_PARFUMZENTRUM_DE=active")
+
+          # Hawas Kobra canonical variants, same resolution as the
+          # freshness-diagnosis spot check (fragrance name contains
+          # "hawas" and "kobra").
+          from app.models import Brand, Fragrance, ProductVariant
+
+          hawas_rows = session.execute(
+              select(ProductVariant.id, Fragrance.name, Brand.name)
+              .join(Fragrance, ProductVariant.fragrance_id == Fragrance.id)
+              .join(Brand, Fragrance.brand_id == Brand.id)
+              .where(
+                  func.lower(Fragrance.name).contains("hawas", autoescape=True),
+                  func.lower(Fragrance.name).contains("kobra", autoescape=True),
+              )
+          ).all()
+          hawas_variant_ids = {str(variant_id) for variant_id, _, _ in hawas_rows}
+          print("HAWAS_KOBRA_VARIANTS=" + str(len(hawas_variant_ids)))
+          if not hawas_variant_ids:
+              print("ERROR: no Hawas Kobra canonical variant found.", file=sys.stderr)
+              raise SystemExit(1)
+          session.close()
+
+          # Synchronous fetch through the exact worker path: the same
+          # function the worker calls for a queued fetch job
+          # (legacy_runtime._dispatch("fetch")). No queue, no new code.
+          from app.workers.legacy_runtime import handle_legacy_fetch
+
+          try:
+              result = handle_legacy_fetch(
+                  {"store_id": store_id, "external_product_id": URL}
+              )
+          except Exception as exc:
+              print(
+                  f"FETCH_ERROR type={type(exc).__name__} error={exc}",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+          print("FETCH_RESULT status=" + str(result.get("status")))
+          print("FETCH_RESULT offer_id=" + str(result.get("offer_id")))
+          print("FETCH_RESULT product_variant_id=" + str(result.get("product_variant_id")))
+          print("FETCH_RESULT reason=" + str(result.get("reason")))
+          if result.get("status") != "promoted" or not result.get("offer_id"):
+              print(
+                  "ERROR: fetch did not promote an offer "
+                  f"(status={result.get('status')}, reason={result.get('reason')}). "
+                  "The record stays in staging for review; do not bypass the gate.",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+
+          # Re-read the promoted offer and confirm it is active, fresh,
+          # EUR, priced, and linked to the Hawas Kobra variant.
+          session = factory()
+          offer = session.execute(
+              text("""
+                  SELECT status, captured_at, price, currency,
+                         product_variant_id::text AS variant_id
+                  FROM offers WHERE id = :offer_id
+              """),
+              {"offer_id": result["offer_id"]},
+          ).fetchone()
+          if offer is None:
+              print("ERROR: promoted offer row not found.", file=sys.stderr)
+              raise SystemExit(1)
+          offer_status, captured_at, price, currency, variant_id = offer
+          print(
+              "OFFER status=" + str(offer_status)
+              + " captured_at=" + str(captured_at)
+              + " price=" + str(price)
+              + " currency=" + str(currency)
+              + " variant_id=" + str(variant_id)
+          )
+          fresh = session.execute(
+              text("""
+                  SELECT (captured_at >= now() - interval '24 hours')
+                  FROM offers WHERE id = :offer_id
+              """),
+              {"offer_id": result["offer_id"]},
+          ).scalar_one()
+          session.close()
+          if offer_status != "active":
+              print(f"ERROR: offer status is '{offer_status}', not active.", file=sys.stderr)
+              raise SystemExit(1)
+          if not fresh:
+              print("ERROR: offer captured_at is not within 24 hours.", file=sys.stderr)
+              raise SystemExit(1)
+          if currency != "EUR" or price is None or float(price) <= 0:
+              print(f"ERROR: offer price/currency invalid (price={price}, currency={currency}).", file=sys.stderr)
+              raise SystemExit(1)
+          if str(variant_id) not in hawas_variant_ids:
+              print(
+                  f"ERROR: offer variant {variant_id} is not a Hawas Kobra variant.",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+          print("HAWAS_KOBRA_FETCH=PASS")
+          PY
+          )"
+          encoded="$(printf '%s' "$python_script" | base64 -w0)"
+          remote_command="sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'"
+          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 300 2>&1)" || {
+            printf '%s\n' "$remote_output" >&2
+            exit 1
+          }
+          printf '%s\n' "$remote_output"
+          grep -Fq "HAWAS_KOBRA_FETCH=PASS" <<< "$remote_output" || {
+            echo "Remote Hawas Kobra fetch did not complete successfully." >&2
+            exit 1
+          }
+
+      - name: Confirm fetch boundary
+        run: echo "HAWAS_KOBRA_FETCHED_AT_PARFUMZENTRUM_DE; offer promoted and verified fresh. Re-run the read-only freshness diagnosis to verify the Hawas Kobra spot check, then relaunch Fly Deploy."
