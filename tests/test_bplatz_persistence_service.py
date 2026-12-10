@@ -773,6 +773,6 @@ def test_connector_persistence_does_not_publish_defaulted_currency(tmp_path):
             )
             assert result.status == "matched"
             assert result.offer_id is None
-            assert result.reason == "currency_not_explicit_in_source"
+            assert result.reason == "currency_not_explicit"
     finally:
         engine.dispose()
