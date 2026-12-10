@@ -18,7 +18,6 @@ on:
       - "backend/app/pricing/**"
       - "backend/app/monitoring/**"
       - "backend/app/connectors/base.py"
-      - "backend/app/connectors/notino_feed.py"
       - "backend/app/connectors/legacy_scrapers.py"
       - "backend/tests/test_seed_catalog_store_safety.py"
       - "backend/scripts/seed_catalog.py"
@@ -42,7 +41,6 @@ on:
       - "backend/tests/test_catalog_worker_queue.py"
       - "backend/tests/test_offer_refresh_persistence.py"
       - "backend/tests/test_connector_health.py"
-      - "backend/tests/test_notino_feed_connector.py"
       - "backend/tests/test_legacy_scraper_connectors.py"
       - "backend/tests/test_legacy_worker_runtime.py"
       - "backend/scrapers/easycosmetic/scraper.py"
@@ -125,7 +123,6 @@ jobs:
           PYTHONPATH: .
         run: |
           python -m unittest discover -s tests -p 'test_connector_health.py' -v
-          python -m unittest discover -s tests -p 'test_notino_feed_connector.py' -v
 
       - name: Run explicit Notino store provisioning tests
         working-directory: backend
