@@ -2081,7 +2081,11 @@ def _search_apish(
 
 
 def search(query: str) -> Dict[str, Any]:
-    """Prefer fresh CJ offers; use Notino.fr public product pages as a fallback."""
+    """Try API.SH first, then Notino.fr public product pages as a fallback.
+
+    API.SH is the single Notino source (Cleanup Block 10): the authorized
+    CJ/VIV feed import was removed, so there is no feed step here anymore.
+    """
     query = _clean(query)
     if not query:
         return {
@@ -2089,22 +2093,6 @@ def search(query: str) -> Dict[str, Any]:
             "error": None, "details": {"source": "notino", "empty_query": True},
         }
 
-    from . import affiliate_feed
-    feed_report = affiliate_feed.search_feed(query)
-    feed_results = feed_report.get("results") if isinstance(feed_report, dict) else None
-    if isinstance(feed_results, list) and feed_results:
-        return {
-            **feed_report,
-            "details": {
-                **(feed_report.get("details") or {}),
-                "source": "cj_viv_authorized_xml",
-                "public_fallback_attempted": False,
-            },
-        }
-
-    feed_details = feed_report.get("details") if isinstance(feed_report, dict) else {}
-    feed_status = feed_report.get("status") if isinstance(feed_report, dict) else "error"
-    feed_error = feed_report.get("error") if isinstance(feed_report, dict) else "invalid_feed_report"
     apish_rows, apish_diagnostics = _search_apish(query)
     apish_results = [
         prepared for row in apish_rows
@@ -2121,7 +2109,6 @@ def search(query: str) -> Dict[str, Any]:
             "details": {
                 "source": "api_sh_notino", "provider": "api_sh",
                 "public_fallback_attempted": True,
-                "feed_status": feed_status, "feed_error": feed_error,
                 "provider_diagnostics": apish_diagnostics,
             },
         }
@@ -2143,8 +2130,6 @@ def search(query: str) -> Dict[str, Any]:
             "details": {
                 "source": "notino_public_storefront",
                 "public_fallback_attempted": True,
-                "feed_status": feed_status,
-                "feed_error": feed_error,
                 "public_error": type(exc).__name__,
             },
         }
@@ -2158,9 +2143,6 @@ def search(query: str) -> Dict[str, Any]:
             "details": {
                 "source": "notino_public_storefront",
                 "public_fallback_attempted": True,
-                "feed_status": feed_status,
-                "feed_error": feed_error,
-                "feed_details": feed_details or {},
                 "api_sh": apish_diagnostics,
                 "candidate_count": int(diagnostics.get("candidate_count") or 0),
                 "discovery": diagnostics,
@@ -2177,9 +2159,6 @@ def search(query: str) -> Dict[str, Any]:
         "details": {
             "source": "notino_public_storefront",
             "public_fallback_attempted": True,
-            "feed_status": feed_status,
-            "feed_error": feed_error,
-            "feed_details": feed_details or {},
             "api_sh": apish_diagnostics,
             "discovery": diagnostics,
         },

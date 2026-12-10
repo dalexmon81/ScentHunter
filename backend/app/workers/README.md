@@ -72,7 +72,8 @@ the caller.
 
 ## Notino pilot
 
-The Notino connector reads the authorized CJ/VIV feed snapshot. Discovery
+The Notino connector is API.SH, the single Notino source since Cleanup
+Block 10 (the authorized CJ/VIV feed import was removed). Discovery
 queues one fetch task per retailer product. Fetch stages the original evidence,
 uses the database-native canonical matcher first, and retains the legacy
 catalog matcher only as a conservative fallback through explicit persisted ID
@@ -89,7 +90,7 @@ python scripts/seed_notino_store.py --confirm
 ```
 
 The command is idempotent, refuses to reactivate an inactive or quarantined row,
-and does not contact the CJ feed. The broader catalog seed remains available
+and does not contact any feed. The broader catalog seed remains available
 as `seed_catalog.py --apply --seed-notino-store`.
 
 After shared PostgreSQL, Redis and a separate worker are ready, the first

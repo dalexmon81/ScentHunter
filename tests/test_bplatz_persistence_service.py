@@ -680,7 +680,7 @@ def test_normal_bplatz_hydration_worker_logs_only_after_phase2_persistence(
 
 
 def test_notino_connector_record_uses_shared_phase2_persistence_and_search(tmp_path):
-    from app.connectors.notino_feed import NotinoAffiliateFeedConnector
+    from app.connectors.notino_apish import NotinoApiShConnector
     from app.search.catalog import search_catalog
     from app.offers.ingestion import persist_connector_record
     from scenthunter_next_engine.next_engine_service import NextEngineService
@@ -689,7 +689,7 @@ def test_notino_connector_record_uses_shared_phase2_persistence_and_search(tmp_p
     engine, db_url, _ = _migrated_database(tmp_path)
     try:
         _seed_real_catalog(db_url)
-        connector = NotinoAffiliateFeedConnector(feed_loader=lambda: b"<rss/>")
+        connector = NotinoApiShConnector(api_key="test")
         matcher = NextEngineService.from_catalog_file(BACKEND / "product_catalog.json")
         raw = {
             "external_product_id": "notino-liquid-brun-fixture-001",
@@ -704,7 +704,7 @@ def test_notino_connector_record_uses_shared_phase2_persistence_and_search(tmp_p
             "availability": "in_stock",
             "product_url": "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/",
             "url": "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/",
-            "source": "authorized_cj_viv_xml_feed",
+            "source": "api_sh_notino",
             "raw_xml": "<item><title>French Avenue Liquid Brun</title></item>",
         }
 
@@ -735,7 +735,7 @@ def test_notino_connector_record_uses_shared_phase2_persistence_and_search(tmp_p
 
 
 def test_connector_persistence_does_not_publish_defaulted_currency(tmp_path):
-    from app.connectors.notino_feed import NotinoAffiliateFeedConnector
+    from app.connectors.notino_apish import NotinoApiShConnector
     from app.offers.ingestion import persist_connector_record
     from scenthunter_next_engine.next_engine_service import NextEngineService
 
@@ -743,7 +743,7 @@ def test_connector_persistence_does_not_publish_defaulted_currency(tmp_path):
     engine, db_url, _ = _migrated_database(tmp_path)
     try:
         _seed_real_catalog(db_url)
-        connector = NotinoAffiliateFeedConnector(feed_loader=lambda: b"<rss/>")
+        connector = NotinoApiShConnector(api_key="test")
         matcher = NextEngineService.from_catalog_file(BACKEND / "product_catalog.json")
         raw = {
             "external_product_id": "notino-currency-unknown-001",
@@ -758,7 +758,7 @@ def test_connector_persistence_does_not_publish_defaulted_currency(tmp_path):
             "availability": "in_stock",
             "product_url": "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/",
             "url": "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/",
-            "source": "authorized_cj_viv_xml_feed",
+            "source": "api_sh_notino",
         }
         with Session(engine) as session, session.begin():
             store = Store(
@@ -773,6 +773,6 @@ def test_connector_persistence_does_not_publish_defaulted_currency(tmp_path):
             )
             assert result.status == "matched"
             assert result.offer_id is None
-            assert result.reason == "currency_not_explicit_in_source"
+            assert result.reason == "currency_not_explicit"
     finally:
         engine.dispose()

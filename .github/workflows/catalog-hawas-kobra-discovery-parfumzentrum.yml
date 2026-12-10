@@ -38,8 +38,8 @@
 # - Deloox: blocked by a JavaScript challenge; do not bypass.
 # - Bplatz: quarantined; do not reactivate (also sells only Arabic
 #   perfumes via Datawebot, no live proof of a Kobra listing).
-# - Notino: single-source decision (CJ vs API.SH vs direct) not taken;
-#   out of scope for this targeted step.
+# - Notino: single source is API.SH since Cleanup Block 10; the CJ feed
+#   import is removed. Out of scope for this targeted step.
 # - PerfumeMarket: its pilot URL is Rasasi Hawas *London*, a different
 #   variant from Hawas Kobra; do not confuse the two.
 #

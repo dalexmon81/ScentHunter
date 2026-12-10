@@ -4,13 +4,18 @@ from sqlalchemy import create_engine
 import postgres_main
 
 
-def test_postgres_homepage_redirects_to_catalog_first_demo():
+def test_postgres_homepage_serves_real_storefront():
     client = TestClient(postgres_main.app, follow_redirects=False)
 
-    for path in ("/", "/frontend"):
-        response = client.get(path)
-        assert response.status_code == 307
-        assert response.headers["location"] == "/catalog-demo"
+    home = client.get("/")
+    assert home.status_code == 200
+    assert home.headers["content-type"].startswith("text/html")
+    assert "<title>ScentHunter</title>" in home.text
+    assert "/api/catalog/search?q=" in home.text
+
+    alias = client.get("/frontend")
+    assert alias.status_code == 307
+    assert alias.headers["location"] == "/"
 
     demo = client.get("/catalog-demo")
     assert demo.status_code == 200

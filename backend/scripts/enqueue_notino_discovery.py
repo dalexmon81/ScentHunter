@@ -1,7 +1,8 @@
-"""Queue the first authorized Notino feed discovery run.
+"""Queue the first API.SH Notino discovery run.
 
-This is an explicit operator command. It does not download the feed itself;
-the registered Celery worker performs all connector I/O in the background.
+This is an explicit operator command. It does not download anything itself;
+the registered worker performs all connector I/O in the background through
+the API.SH connector, the single Notino source since Cleanup Block 10.
 """
 from __future__ import annotations
 
