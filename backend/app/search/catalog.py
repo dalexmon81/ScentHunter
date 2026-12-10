@@ -63,6 +63,15 @@ def _notino_source_timestamp(raw: IngestionRaw) -> datetime | None:
             xml = observation.get("raw_xml")
         match = re.search(r"<last_updated>\s*([^<]+?)\s*</last_updated>", str(xml or ""), re.I)
         value = match.group(1) if match else None
+    if not value and payload.get("source") == "api_sh_notino":
+        # API.SH never sets source_updated_at: its provider-observed fetch
+        # time is provider_fetched_at (see notino_apish.py). That is the
+        # API.SH analogue of the retailer's updated_at, and the 12h window
+        # below applies to it unchanged. The ingestion gate already enforces
+        # uncached observations no older than 15 min at write time.
+        value = payload.get("provider_fetched_at")
+        if not value and isinstance(observation, dict):
+            value = observation.get("provider_fetched_at")
     if not value and payload.get("source") == "notino_public_storefront":
         value = payload.get("captured_at")
         if not value and isinstance(observation, dict):

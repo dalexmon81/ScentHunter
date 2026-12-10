@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -705,6 +706,11 @@ def test_notino_connector_record_uses_shared_phase2_persistence_and_search(tmp_p
             "product_url": "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/",
             "url": "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/",
             "source": "api_sh_notino",
+            # A realistic API.SH observation: the provider-observed fetch
+            # time is what the search freshness gate reads for api_sh_notino
+            # rows (provider_fetched_at, not source_updated_at).
+            "provider_cached": False,
+            "provider_fetched_at": datetime.now(timezone.utc).isoformat(),
             "raw_xml": "<item><title>French Avenue Liquid Brun</title></item>",
         }
 
