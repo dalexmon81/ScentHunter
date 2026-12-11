@@ -108,6 +108,11 @@ _BRAND_ALIASES = {
     # Retailer feeds commonly use the parent brand while the catalog stores
     # the product brand. Exact alias only: do not collapse Emporio Armani.
     "giorgio armani": "armani",
+    # Parfumzentrum titles/brand say "Christian Dior" while the catalog
+    # brand is "Dior" (the database normalizer already aliases this);
+    # without it every Dior hole stopped at
+    # no_exact_canonical_name_and_brand_match (fill-holes 2026-12-11).
+    "christian dior": "dior",
 }
 
 
@@ -154,6 +159,14 @@ def _explicit_concentration(value: str | None) -> str | None:
     return None
 
 
+def _brand_prefix_forms(brand: str | None) -> tuple[str, ...]:
+    """Raw and alias-normalized brand phrases, longest first."""
+    return tuple(sorted(
+        {normalize_identity_text(brand), normalize_brand_text(brand)} - {""},
+        key=len, reverse=True,
+    ))
+
+
 def _strict_name_forms(value: str, brand: str | None) -> set[str]:
     """Return exact normalized forms, including a possible brand prefix."""
     normalized = normalize_identity_text(value)
@@ -161,10 +174,9 @@ def _strict_name_forms(value: str, brand: str | None) -> set[str]:
         return set()
 
     forms = {normalized}
-    brand_norm = normalize_identity_text(brand)
-
-    if brand_norm and normalized.startswith(brand_norm + " "):
-        forms.add(normalized[len(brand_norm):].strip())
+    for brand_norm in _brand_prefix_forms(brand):
+        if normalized.startswith(brand_norm + " "):
+            forms.add(normalized[len(brand_norm):].strip())
 
     return forms
 
@@ -173,18 +185,55 @@ def _offer_name_forms(value: str, brand: str | None) -> set[str]:
     """Add generic suffix and explicit brand-attribution normalization."""
     forms = _strict_name_forms(value, brand)
     attributed_title = normalize_identity_text(value)
-    brand_norm = normalize_identity_text(brand)
-    if brand_norm:
+    for brand_norm in _brand_prefix_forms(brand):
         attribution = f" by {brand_norm}"
         if attribution in f" {attributed_title} ":
             attributed_title = attributed_title.split(attribution, 1)[0].strip()
+            break
     core = _retailer_title_core(attributed_title)
     if core:
         forms.add(core)
-        brand_norm = normalize_identity_text(brand)
-        if brand_norm and core.startswith(brand_norm + " "):
-            forms.add(core[len(brand_norm):].strip())
+        for brand_norm in _brand_prefix_forms(brand):
+            if core.startswith(brand_norm + " "):
+                forms.add(core[len(brand_norm):].strip())
     return forms
+
+
+_CONCENTRATION_PHRASES = (
+    "extrait de parfum",
+    "eau de parfum",
+    "eau de toilette",
+    "eau de cologne",
+    "parfum intense",
+)
+
+
+def _without_concentration_phrases(normalized: str) -> str:
+    """Drop explicit concentration phrases wherever they sit in the name.
+
+    Catalog canonical names embed concentration ("The Most Wanted Eau de
+    Parfum Intense Eau de Parfum", "The Most Wanted Parfum Parfum
+    Intense") while retailer titles omit or shorten it ("The Most Wanted
+    Intense", "The Most Wanted Parfum 100 ml (man)"): suffix-only
+    stripping never produced a common form, so these holes stopped at
+    no_exact_canonical_name_and_brand_match (fill-holes 2026-12-11).
+    Qualifiers such as a trailing "intense" after "eau de parfum" are
+    preserved; the concentration guard in match() still decides between
+    products that collapse to the same stripped form.
+    """
+    result = normalized
+    for phrase in _CONCENTRATION_PHRASES:
+        result = re.sub(rf"(?<!\w){re.escape(phrase)}(?!\w)", " ", result)
+    result = _SPACE_RE.sub(" ", result).strip()
+    changed = True
+    while result and changed:
+        changed = False
+        for suffix in ("parfum", "perfume", "spray"):
+            if result.endswith(" " + suffix):
+                result = result[: -(len(suffix) + 1)].strip()
+                changed = True
+                break
+    return result
 
 
 def _name_forms(value: str, brand: str | None) -> set[str]:
@@ -198,6 +247,9 @@ def _name_forms(value: str, brand: str | None) -> set[str]:
                 shortened = form[: -(len(suffix) + 1)].strip()
                 if shortened:
                     expanded.add(shortened)
+        stripped = _without_concentration_phrases(form)
+        if stripped:
+            expanded.add(stripped)
 
     return expanded
 
