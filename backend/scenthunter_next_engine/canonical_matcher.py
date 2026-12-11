@@ -38,6 +38,10 @@ _GENERIC_TITLE_SUFFIXES = (
     "edp",
     "edt",
     "edc",
+    # Format descriptor, not identity (Easycosmetic: "... Eau de Parfum
+    # Spray (100 ml)", Liquid Brun 2026-12-11). The database-native
+    # normalization already treats "spray" as removable.
+    "spray",
     "parfum",
     "perfume",
     "for men",

@@ -55,6 +55,47 @@ class SabinaAvailabilityTests(unittest.TestCase):
         availability, source = availability_from_product_page(BeautifulSoup(html, "html.parser"))
         self.assertEqual(availability, "in_stock")
         self.assertEqual(source, "sabina_purchase_control")
+    def test_english_out_of_stock_page_with_cross_sell_buttons(self):
+        # Replica of the live /en/ Liquid Brun page (2026-12-11): English
+        # out-of-stock message, JSON-LD OutOfStock, and active "Add to
+        # cart" buttons only in the cross-sell block. This used to be
+        # promoted as in_stock.
+        html = """
+        <html><body><main>
+          <h1>Liquid Brun</h1>
+          <p>Price: 40,80 €</p>
+          <p>Product out of stock. Do you want us to let you know when
+             it's available?</p>
+          <section class="also-bought">
+            <h2>Customers who buy this item also bought:</h2>
+            <button class="add-to-cart">Add to cart</button>
+            <button class="add-to-cart">Add to cart</button>
+          </section>
+        </main></body></html>
+        """
+        availability, source = availability_from_product_page(
+            BeautifulSoup(html, "html.parser"),
+            {"availability": "https://schema.org/OutOfStock"},
+        )
+        self.assertEqual(availability, "out_of_stock")
+        self.assertEqual(source, "sabina_product_unavailable_message")
+
+    def test_jsonld_out_of_stock_not_overridden_by_purchase_control(self):
+        html = """
+        <html><body><main>
+          <h1>Liquid Brun</h1>
+          <section class="also-bought">
+            <button class="add-to-cart">Add to cart</button>
+          </section>
+        </main></body></html>
+        """
+        availability, source = availability_from_product_page(
+            BeautifulSoup(html, "html.parser"),
+            {"availability": "https://schema.org/OutOfStock"},
+        )
+        self.assertEqual(availability, "out_of_stock")
+        self.assertEqual(source, "sabina_html_availability")
+
     def test_active_product_purchase_control_remains_in_stock_without_unavailable_message(self):
         html = """
         <html><body><main class="product-container">

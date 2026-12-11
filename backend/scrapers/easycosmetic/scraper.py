@@ -1206,7 +1206,13 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
     page_available, page_availability = _availability_from_page(page_text)
 
     available = page_available
-    if availability:
+    if page_available is False:
+        # An explicit visible sold-out signal ("Ausverkauft") must not be
+        # overridden by structured data: JSON-LD can be cached or describe
+        # another variant/offer on the same page (Liquid Brun, 2026-12-11:
+        # page Ausverkauft/OutOfStock, evidence promoted as in_stock).
+        availability = page_availability
+    elif availability:
         normalized = _normalise_text(availability)
         # Schema.org availability often arrives as a URL, e.g.
         # https://schema.org/OutOfStock. Normalization turns that into tokens
@@ -1250,9 +1256,10 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
             available = None
             availability = "Preorder"
         else:
-            # Preserve an unknown signal as unknown instead of trusting a
-            # potentially contradictory page-text heuristic.
-            available = None
+            # Unknown structured availability must not erase an explicit
+            # page signal; fall back to the page reading.
+            available = page_available
+            availability = page_availability
     else:
         availability = page_availability
 

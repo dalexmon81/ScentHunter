@@ -62,6 +62,29 @@ def _fragrance_name_from_title(title: str, brand: str | None) -> str:
     return normalized_title
 
 
+_RETAILER_GENDER_SUFFIXES = {
+    "man", "men", "herren", "male", "woman", "women", "damen", "female",
+    "uomo", "donna", "homme", "femme", "hombre", "mujer", "heren", "dames",
+}
+
+
+def _without_trailing_gender_suffix(normalized_fragrance: str) -> str:
+    """Drop trailing retailer gender descriptors ("... 100 ml (man)").
+
+    Parfumzentrum titles end with "(man)"/"(woman)"; the token survives
+    normalize_fragrance_name, so a re-fetch of an already-associated product
+    derived "liquid brun man" and conflicted with canonical "liquid brun"
+    (2026-12-11). Only used as a fallback comparison in the conflict check:
+    an exact match is tried first, so a fragrance genuinely named e.g.
+    "212 Men" still matches itself and is never collapsed onto "212" when
+    the retailer title carries the full name.
+    """
+    tokens = normalized_fragrance.split()
+    while len(tokens) > 1 and tokens[-1] in _RETAILER_GENDER_SUFFIXES:
+        tokens.pop()
+    return " ".join(tokens)
+
+
 def _variant_metadata_conflicts(session: Session, variant: ProductVariant, record: dict) -> list[str]:
     """Reject an identifier match when supplied metadata contradicts its variant."""
     fragrance = session.get(Fragrance, variant.fragrance_id)
@@ -93,11 +116,15 @@ def _variant_metadata_conflicts(session: Session, variant: ProductVariant, recor
         if _brand_ids_for_alias(session, str(brand_value), market=record.get("market") or record.get("country")) != {brand.id}:
             conflicts.append("brand")
     if identity.fragrance and identity.fragrance != normalize_fragrance_name(fragrance.name):
-        if _fragrance_ids_for_alias(
-            session, brand_ids={brand.id}, fragrance_value=str(fragrance_value or ""),
-            market=record.get("market") or record.get("country"),
-        ) != {fragrance.id}:
-            conflicts.append("fragrance")
+        # A trailing retailer gender descriptor ("(man)") is format
+        # metadata, not a different fragrance: if the name matches once it
+        # is dropped, there is no conflict. Exact match above runs first.
+        if _without_trailing_gender_suffix(identity.fragrance) != normalize_fragrance_name(fragrance.name):
+            if _fragrance_ids_for_alias(
+                session, brand_ids={brand.id}, fragrance_value=str(fragrance_value or ""),
+                market=record.get("market") or record.get("country"),
+            ) != {fragrance.id}:
+                conflicts.append("fragrance")
     canonical_concentration = extract_concentration(variant.concentration, market=record.get("market") or record.get("country"))
     if identity.concentration and identity.concentration != canonical_concentration:
         conflicts.append("concentration")
