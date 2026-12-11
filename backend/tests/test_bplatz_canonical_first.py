@@ -60,6 +60,7 @@ class BplatzCanonicalFirstTests(unittest.TestCase):
             matcher=matcher,
         )
         self.assertEqual(result.status, "promoted")
+        self.assertEqual(result.fragrance_id, self.fragrance.id)
         self.assertEqual(result.product_variant_id, self.variant.id)
         self.assertIsNotNone(result.offer_id)
         matcher.match.assert_not_called()

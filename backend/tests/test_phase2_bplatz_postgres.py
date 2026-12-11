@@ -21,7 +21,7 @@ from app.models import (  # noqa: E402
     LegacyVariantIdMap, IngestionRaw, Offer, PriceHistory, MatchAudit,
 )
 from app.offers.bplatz_adapter import persist_bplatz_record  # noqa: E402
-from app.offers.persistence import PromotionRejected  # noqa: E402
+from app.offers.persistence import PromotionRejected, resolve_legacy_ids  # noqa: E402
 from app.search.catalog import catalog_status, search_catalog  # noqa: E402
 
 
@@ -98,6 +98,13 @@ def test_real_bplatz_stage_match_promote_and_repeat_hydration_on_postgres():
             assert first.offer_id is not None
             assert first.product_variant_id is not None
             assert first.fragrance_id is not None
+            expected = resolve_legacy_ids(
+                session, legacy_product_id=group.canonical_product_id,
+                legacy_variant_id=group.canonical_variant_id,
+            )
+            assert expected is not None
+            assert first.fragrance_id == expected.fragrance_id
+            assert first.product_variant_id == expected.product_variant_id
 
         with Session(engine) as session:
             offer = session.get(Offer, first.offer_id)
@@ -108,8 +115,10 @@ def test_real_bplatz_stage_match_promote_and_repeat_hydration_on_postgres():
             assert offer.url == normalized.product_url
             assert offer.availability in {"in_stock", "out_of_stock"}
             assert raw is not None and raw.status == "promoted"
-            assert raw.legacy_product_id == group.canonical_product_id
-            assert raw.legacy_variant_id == group.canonical_variant_id
+            # Canonical-first resolution records no legacy-matcher provenance.
+            assert raw.match_method != "bplatz_legacy_fallback"
+            assert raw.legacy_product_id is None
+            assert raw.legacy_variant_id is None
             assert session.scalar(select(func.count()).select_from(PriceHistory).where(
                 PriceHistory.offer_id == first.offer_id
             )) == 1
