@@ -493,3 +493,84 @@ class CanonicalMatcherTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetailerTitleFormsTests(unittest.TestCase):
+    """fill-holes 2026-12-11: catalog names embedding concentration and
+    the "Christian Dior" brand stopped at
+    no_exact_canonical_name_and_brand_match."""
+
+    def setUp(self):
+        self.fixture_dir = Path(tempfile.mkdtemp(prefix="scenthunter-test-"))
+        self.addCleanup(
+            lambda: __import__("shutil").rmtree(self.fixture_dir,
+                                                ignore_errors=True))
+        catalog = {
+            "products": [
+                {"product_id": "P-TMW-EDP", "brand_name": "Azzaro",
+                 "canonical_name":
+                     "The Most Wanted Eau de Parfum Intense Eau de Parfum",
+                 "concentration": "Eau de Parfum", "aliases": []},
+                {"product_id": "P-TMW-PARFUM", "brand_name": "Azzaro",
+                 "canonical_name": "The Most Wanted Parfum Parfum Intense",
+                 "concentration": "Parfum Intense", "aliases": []},
+                {"product_id": "P-SAUVAGE-EDP", "brand_name": "Dior",
+                 "canonical_name": "Sauvage Eau de Parfum",
+                 "concentration": "Eau de Parfum", "aliases": []},
+                {"product_id": "P-WANTED", "brand_name": "Azzaro",
+                 "canonical_name": "Wanted Eau de Toilette",
+                 "concentration": "Eau de Toilette", "aliases": []},
+            ],
+            "variants": [
+                {"variant_id": "V-TMW-EDP-50", "product_id": "P-TMW-EDP",
+                 "size_ml": 50},
+                {"variant_id": "V-TMW-PARFUM-100",
+                 "product_id": "P-TMW-PARFUM", "size_ml": 100},
+                {"variant_id": "V-SAUVAGE-100",
+                 "product_id": "P-SAUVAGE-EDP", "size_ml": 100},
+                {"variant_id": "V-WANTED-100", "product_id": "P-WANTED",
+                 "size_ml": 100},
+            ],
+        }
+        self.catalog_path = self.fixture_dir / "product_catalog.json"
+        self.catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+        self.matcher = CanonicalMatcher(
+            CatalogRepository.from_file(self.catalog_path))
+
+    def offer(self, name, brand=None, size=None, concentration=None):
+        return RetailerOffer(retailer="Test Shop", raw_name=name,
+                             brand_raw=brand, size_ml=size,
+                             concentration=concentration)
+
+    def test_sabina_short_title_matches_embedded_concentration_name(self):
+        result = self.matcher.match(self.offer(
+            "The Most Wanted Intense", "Azzaro", 50, "Eau de Parfum"))
+        self.assertEqual(result.status, MatchStatus.MATCHED)
+        self.assertEqual(result.canonical_variant_id, "V-TMW-EDP-50")
+
+    def test_parfumzentrum_parfum_title_matches(self):
+        result = self.matcher.match(self.offer(
+            "Azzaro The Most Wanted Parfum 100 ml (man)", "Azzaro", 100,
+            "Parfum"))
+        self.assertEqual(result.status, MatchStatus.MATCHED)
+        self.assertEqual(result.canonical_variant_id, "V-TMW-PARFUM-100")
+
+    def test_christian_dior_brand_alias_matches(self):
+        result = self.matcher.match(self.offer(
+            "Christian Dior Sauvage Eau de Parfum 100 ml (man)",
+            "Christian Dior", 100, "Eau de Parfum"))
+        self.assertEqual(result.status, MatchStatus.MATCHED)
+        self.assertEqual(result.canonical_variant_id, "V-SAUVAGE-100")
+
+    def test_wanted_man_suffix_matches(self):
+        result = self.matcher.match(self.offer(
+            "Azzaro Wanted Eau de Toilette 100 ml (man)", "Azzaro", 100,
+            "Eau de Toilette"))
+        self.assertEqual(result.status, MatchStatus.MATCHED)
+        self.assertEqual(result.canonical_variant_id, "V-WANTED-100")
+
+    def test_concentration_conflict_still_rejected(self):
+        result = self.matcher.match(self.offer(
+            "The Most Wanted Intense", "Azzaro", 50, "Eau de Toilette"))
+        self.assertEqual(result.status, MatchStatus.UNRESOLVED)
+        self.assertEqual(result.reason, "canonical_concentration_conflict")
