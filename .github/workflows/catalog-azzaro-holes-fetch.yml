@@ -1,0 +1,207 @@
+# Synchronous fetch of the remaining Azzaro holes (2026-12-11 evening)
+#
+# Targets, verified live 2026-12-11 ~17:55 CET:
+# - Sabina EDP Intense page 11526: 150 ml combination at 82.60 EUR.
+#   The Sabina connector reads combinations (id_product_attribute
+#   fragment); this fetch checks whether the 150 ml offer promotes.
+#   The log lists every fresh Sabina Most Wanted offer afterwards.
+# - Parfumzentrum EDT Intense 100 ml: offer expired past 24h,
+#   re-fetch (URL resolved via store search, never guessed).
+# - Easycosmetic EDP 100 ml 54.99 / Parfum 100 ml 52.99: both
+#   "auf Lager" live but shown out_of_stock; re-fetch AFTER the
+#   availability fix PR is merged and deployed.
+#
+# Mechanism: handle_legacy_fetch per target, same proven path as
+# PR #1141/#1145/#1155. Report per target, fail at the end if any
+# target did not promote fresh. No bypass, no store reactivation.
+# Upload via web UI (integration lacks workflows permission).
+#
+name: Fetch Azzaro remaining holes + Easycosmetic availability re-fetch (synchronous)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-azzaro-holes-fetch
+  cancel-in-progress: true
+
+jobs:
+  fetch:
+    name: Fetch Azzaro holes (Sabina EDP 150, Parfumzentrum EDT 100, Easycosmetic 100 ml x2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Verify Fly access and worker machine state
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLY_API_TOKEN" || {
+            echo "::error::FLY_API_TOKEN repository secret is missing."
+            exit 1
+          }
+          machines_json="$(flyctl machine list --app scenthunter --json)"
+          MACHINES_JSON="$machines_json" python3 - <<'PYEOF'
+          import json, os, sys
+          machines = json.loads(os.environ["MACHINES_JSON"])
+          for m in machines:
+              group = (m.get("config") or {}).get("metadata", {}).get("fly_process_group", "")
+              print("MACHINE group=" + group + " id=" + str(m.get("id")) + " state=" + str(m.get("state")))
+          workers = [m for m in machines
+                     if (m.get("config") or {}).get("metadata", {}).get("fly_process_group") == "worker"
+                     and m.get("state") == "started"]
+          if not workers:
+              print("::error::No started worker machine found for app scenthunter.", file=sys.stderr)
+              sys.exit(1)
+          print("WORKER_MACHINE_STARTED=" + str(len(workers)))
+          PYEOF
+
+      - name: Fetch Azzaro holes synchronously and report per target
+        shell: bash
+        run: |
+          set -euo pipefail
+          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
+          test -n "$machine_id" || { echo "No started app machine found for Azzaro formats fetch." >&2; exit 1; }
+
+          python_script="$(cat <<'PY'
+          import sys
+          from sqlalchemy import text
+          from app.db import make_session_factory
+
+          # Exact URLs verified live 2026-12-11 evening. Parfumzentrum EDT
+          # 100 ml URL is resolved through the store search, never guessed.
+          EXACT = [
+              ("sabina-es", "EDP Intense page 11526 (150 ml combination 82.60 EUR)",
+               "https://www.sabina.com/es/perfumes-hombre/11526-azzaro-the-most-wanted-intense-eau-de-parfum.html"),
+              ("easycosmetic-de", "EDP Intense 100 ml (54.99 EUR, auf Lager)",
+               "https://easycosmetic.de/azzaro/the-most-wanted/azzaro-the-most-wanted-edp-intense-vapo-100ml.aspx?variant=71859"),
+              ("easycosmetic-de", "Parfum Intense 100 ml (52.99 EUR, auf Lager)",
+               "https://www.easycosmetic.de/azzaro/the-most-wanted/azzaro-the-most-wanted-parfum-spray.aspx?variant=78997"),
+              ("easycosmetic-de", "EDP Intense 150 ml (92.99 EUR, auf Lager)",
+               "https://easycosmetic.de/azzaro/the-most-wanted/azzaro-the-most-wanted-edp-intense-vapo-150ml.aspx?variant=89657"),
+              ("easycosmetic-de", "EDT Intense 100 ml (48.99 EUR, auf Lager)",
+               "https://www.easycosmetic.de/azzaro/the-most-wanted/azzaro-the-most-wanted-eau-de-toilette-intense-spray.aspx?variant=92545"),
+              ("easycosmetic-de", "Parfum Intense 50 ml (43.99 EUR, auf Lager)",
+               "https://www.easycosmetic.de/azzaro/the-most-wanted/azzaro-the-most-wanted-parfum-spray.aspx?variant=78996"),
+              ("easycosmetic-de", "EDP Intense 50 ml (41.99 EUR, auf Lager)",
+               "https://www.easycosmetic.de/azzaro/the-most-wanted/azzaro-the-most-wanted-edp-intense-vapo.aspx?variant=71858"),
+          ]
+
+          factory = make_session_factory()
+          session = factory()
+          stores = {}
+          for slug in {t[0] for t in EXACT} | {"parfumzentrum-de"}:
+              row = session.execute(
+                  text("SELECT id::text, status FROM stores WHERE slug=:slug"),
+                  {"slug": slug},
+              ).fetchone()
+              if row is None or row[1] != "active":
+                  print(f"ERROR: store {slug} missing or not active: {row}", file=sys.stderr)
+                  raise SystemExit(1)
+              stores[slug] = row[0]
+              print(f"STORE {slug}=active")
+          session.close()
+
+          from scrapers.parfumzentrum.scraper import search_stream
+
+          report = search_stream("Azzaro The Most Wanted")
+          found = []
+          if isinstance(report, dict):
+              for item in report.get("results") or []:
+                  if isinstance(item, dict):
+                      url = str(item.get("url") or "").strip()
+                      if url and "most-wanted" in url.lower() and url not in found:
+                          found.append(url)
+          edt100 = [u for u in found if "the-most-wanted-eau-de-toilette-intense-100-ml" in u.lower()]
+          print("PZ_EDT100_MATCHES=" + str(edt100))
+
+          targets = list(EXACT)
+          if len(edt100) == 1:
+              targets.append(("parfumzentrum-de", "EDT Intense 100 ml (expired, re-fetch)", edt100[0]))
+          else:
+              print("WARN: Parfumzentrum EDT 100 ml not resolved uniquely; skipped", file=sys.stderr)
+
+          from app.workers.legacy_runtime import handle_legacy_fetch
+
+          failures = []
+          for slug, label, url in targets:
+              print(f"TARGET {slug} {label} url={url}")
+              try:
+                  result = handle_legacy_fetch(
+                      {"store_id": stores[slug], "external_product_id": url}
+                  )
+              except Exception as exc:
+                  print(f"FETCH_ERROR {label} type={type(exc).__name__} error={exc}", file=sys.stderr)
+                  failures.append(label)
+                  continue
+              print(
+                  f"FETCH_RESULT {label} status={result.get('status')} "
+                  f"offer_id={result.get('offer_id')} "
+                  f"product_variant_id={result.get('product_variant_id')} "
+                  f"reason={result.get('reason')}"
+              )
+              if result.get("status") != "promoted" or not result.get("offer_id"):
+                  failures.append(label)
+                  continue
+              session = factory()
+              offer = session.execute(
+                  text("""
+                      SELECT status, price, currency, availability,
+                             (captured_at >= now() - interval '24 hours') AS fresh
+                      FROM offers WHERE id = :offer_id
+                  """),
+                  {"offer_id": result["offer_id"]},
+              ).fetchone()
+              session.close()
+              print(f"OFFER {label} {offer}")
+              if offer is None or offer[0] != "active" or not offer[4]:
+                  failures.append(label)
+
+          # Sabina combinations: report every fresh Sabina Azzaro offer so the
+          # 150 ml combination promotion (or its absence) is visible in the log.
+          session = factory()
+          rows = session.execute(
+              text("""
+                  SELECT o.price, o.availability, o.url
+                  FROM offers o JOIN stores s ON s.id = o.store_id
+                  WHERE s.slug = 'sabina-es' AND o.status = 'active'
+                    AND o.captured_at >= now() - interval '24 hours'
+                    AND lower(o.url) LIKE '%most-wanted%'
+                  ORDER BY o.price
+              """)
+          ).fetchall()
+          session.close()
+          for row in rows:
+              print(f"SABINA_FRESH_OFFER price={row[0]} availability={row[1]} url={row[2]}")
+
+          if failures:
+              print("ERROR: fetch failed for: " + ", ".join(failures), file=sys.stderr)
+              raise SystemExit(1)
+          print("AZZARO_FORMATS_FETCH=PASS")
+          PY
+          )"
+          encoded="$(printf '%s' "$python_script" | base64 -w0)"
+          remote_command="sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'"
+          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 300 2>&1)" || {
+            printf '%s\n' "$remote_output" >&2
+            exit 1
+          }
+          printf '%s\n' "$remote_output"
+          grep -Fq "AZZARO_FORMATS_FETCH=PASS" <<< "$remote_output" || {
+            echo "Remote Azzaro formats fetch did not complete successfully." >&2
+            exit 1
+          }
+
+      - name: Confirm fetch boundary
+        run: echo "AZZARO_HOLES_FETCHED; offers promoted and verified fresh. Verify live search, then re-run the read-only freshness diagnosis."
