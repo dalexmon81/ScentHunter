@@ -85,3 +85,11 @@ def test_run_batch_expired_deadline_defers_without_db():
         deadline=_time.monotonic() - 1,
     )
     assert outcomes["deferred_time_limit"] == 1
+
+
+def test_rotate_advances_past_stuck_targets():
+    targets = ["a", "b", "c", "d", "e", "f"]
+    assert batch.rotate(targets, 0) == targets
+    assert batch.rotate(targets, 5)[:2] == ["f", "a"]
+    assert batch.rotate(targets, 12) == targets
+    assert batch.rotate([], 3) == []
