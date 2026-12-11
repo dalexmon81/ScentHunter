@@ -51,6 +51,46 @@ class EasycosmeticAvailabilityTests(unittest.TestCase):
         self.assertFalse(result["available"])
         self.assertEqual(result["availability"], "Out of stock")
 
+    def test_sold_out_other_size_does_not_hide_selected_in_stock(self):
+        # Azzaro The Most Wanted EDP/Parfum 100 ml, 2026-12-11: page
+        # said "auf Lager" for the selected size, but the size selector
+        # also renders "Ausverkauft" for another size; the whole-page
+        # scan promoted the offer as out_of_stock. With both signals
+        # present, the selected variant's JSON-LD decides.
+        result = _parse_product_html(
+            URL,
+            _page(
+                "https://schema.org/InStock",
+                "<div>10 ml Ausverkauft</div>"
+                "<div>50 ml</div><div>100 ml</div><div>150 ml</div>"
+                "<div>auf Lager</div>",
+            ),
+        )
+        self.assertTrue(result["available"])
+        self.assertEqual(result["availability"], "In stock")
+
+    def test_both_signals_with_jsonld_out_of_stock_stays_out(self):
+        result = _parse_product_html(
+            URL,
+            _page(
+                "https://schema.org/OutOfStock",
+                "<div>50 ml auf Lager</div><div>150 ml Ausverkauft</div>",
+            ),
+        )
+        self.assertFalse(result["available"])
+        self.assertEqual(result["availability"], "Out of stock")
+
+    def test_visible_auf_lager_overrides_stale_jsonld_out_of_stock(self):
+        result = _parse_product_html(
+            URL,
+            _page(
+                "https://schema.org/OutOfStock",
+                "<div>auf Lager</div>",
+            ),
+        )
+        self.assertTrue(result["available"])
+        self.assertEqual(result["availability"], "In stock")
+
     def test_in_stock_page_remains_in_stock(self):
         result = _parse_product_html(
             URL,

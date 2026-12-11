@@ -623,24 +623,45 @@ def _extract_offer_data(
     return None, "EUR", ""
 
 
-def _availability_from_page(text: str) -> Tuple[Optional[bool], str]:
+def _availability_signals_from_page(text: str) -> Tuple[bool, bool]:
+    """Return (has_in_stock_signal, has_out_of_stock_signal) for page text.
+
+    The whole page is scanned, so both can be present at once: the size
+    selector lists every bottle size and a sold-out size (e.g. the 10 ml
+    mini) renders "Ausverkauft" next to the selected size's "auf Lager"
+    (Azzaro The Most Wanted EDP/Parfum 100 ml, 2026-12-11: page said
+    "auf Lager", offer promoted as out_of_stock). Callers must not let
+    one size's signal decide another size's availability.
+    """
     normalized = _normalise_text(text)
+    # "nicht auf lager" contains "auf lager": remove the negative form
+    # before looking for the positive one.
+    positive_text = normalized.replace("nicht auf lager", " ")
+    has_out = any(
+        marker in normalized
+        for marker in ("nicht auf lager", "ausverkauft", "nicht verfugbar")
+    )
+    # Bare "lieferbar" is not a positive signal: sold-out pages say
+    # "sobald der Artikel wieder lieferbar ist" (Liquid Brun).
+    has_in = any(
+        marker in positive_text
+        for marker in ("auf lager", "sofort lieferbar")
+    )
+    return has_in, has_out
 
-    if "nicht auf lager" in normalized:
-        return False, "Out of stock"
-    if "ausverkauft" in normalized:
-        return False, "Out of stock"
-    if "nicht verfugbar" in normalized:
-        return False, "Unavailable"
-    if "auf lager" in normalized:
-        return True, "In stock"
-    if "sofort lieferbar" in normalized:
-        return True, "In stock"
-    if "lieferbar" in normalized:
-        return True, "Available"
 
-    # Unknown is not the same as in stock. Do not turn a missing stock signal
-    # into a positive availability claim.
+def _availability_from_page(text: str) -> Tuple[Optional[bool], str]:
+    has_in, has_out = _availability_signals_from_page(text)
+
+    if has_out and not has_in:
+        return False, "Out of stock"
+    if has_in and not has_out:
+        return True, "In stock"
+
+    # Both signals (another size is sold out) or neither: the page text
+    # alone does not decide the selected variant. Unknown is not the
+    # same as in stock; structured data for the selected variant, when
+    # present, is the tie-breaker in the caller.
     return None, ""
 
 
@@ -1211,6 +1232,13 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
         # overridden by structured data: JSON-LD can be cached or describe
         # another variant/offer on the same page (Liquid Brun, 2026-12-11:
         # page Ausverkauft/OutOfStock, evidence promoted as in_stock).
+        availability = page_availability
+    elif page_available is True:
+        # Symmetric rule: an unambiguous visible "auf Lager" must not be
+        # overridden by structured data either. When the page carries
+        # both signals (another size sold out), page_available is None
+        # and the selected variant's structured availability below
+        # decides instead.
         availability = page_availability
     elif availability:
         normalized = _normalise_text(availability)
