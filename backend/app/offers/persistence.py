@@ -298,7 +298,11 @@ def promote_offer(session: Session, *, ingestion_raw_id: UUID, price: Decimal,
             Offer.product_variant_id == row.product_variant_id,
             Offer.external_product_id.is_(None),
         ).order_by(Offer.captured_at.desc()).limit(1))
-    if existing is not None and existing.product_variant_id != row.product_variant_id:
+    if (
+        existing is not None
+        and existing.product_variant_id is not None
+        and existing.product_variant_id != row.product_variant_id
+    ):
         raise PromotionRejected(
             "external product identity is already linked to a different canonical variant"
         )
