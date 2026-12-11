@@ -54,6 +54,15 @@ _schedule = Table(
     Column("scheduled_day", String(10), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
+# Canonical retailer stores (see app.models.Store): only the id, slug and
+# status columns are needed here, to decide in claim_next whether a queued
+# job's store can do any work at all.
+_stores = Table(
+    "stores", _metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column("slug", String(180), nullable=False),
+    Column("status", String(24), nullable=False),
+)
 
 
 def _now() -> datetime:
@@ -297,6 +306,37 @@ def _write_non_fetch_streak(conn, non_fetch_streak: int) -> None:
     _write_streak(conn, _FAIRNESS_NON_FETCH_STREAK_KEY, non_fetch_streak)
 
 
+def _store_status_claimable(status: str | None) -> bool:
+    """True when a job for a store with this status may be claimed.
+
+    None means the store row is unknown (no matching row, or no store_id in
+    the payload): claimable, fail closed to the previous behaviour, and let
+    the handler raise as before. Only a known non-active status (for
+    example "quarantined") blocks the claim.
+    """
+    return status is None or status == "active"
+
+
+def _active_store_condition(store_table):
+    """SQL filter: skip jobs whose store exists but is not active.
+
+    Every stage handler (legacy discovery/fetch/refresh and the Notino
+    handlers) raises ValueError before doing any work when the job's store
+    is not active, and that failure is terminal at the first attempt. The
+    fetch queue head is dominated by quarantined stores (diagnosis run
+    #15: notino-fr 82 jobs, bplatz 51), so after the PR #1142 fair claim
+    started working, every fetch turn was spent on a job that failed
+    immediately -- fetch completed stuck at 2081 while failures grew to
+    115. Skipping these jobs in claim_next costs no turn and no attempt:
+    the job stays queued, so it becomes claimable again if the store is
+    reactivated. Nothing is deleted and no store is reactivated here.
+    """
+    return or_(
+        store_table.c.id.is_(None),
+        store_table.c.status == "active",
+    )
+
+
 def claim_next(worker_id: str) -> dict[str, Any] | None:
     _require_postgresql()
     engine = make_engine()
@@ -333,12 +373,22 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
             # received work gets its turn before one with a large backlog.
             fairness = _schedule.alias("queue_store_fairness")
             store_key = func.concat("queue-store:", func.json_extract_path_text(_jobs.c.payload, "store_id"))
+            # Skip jobs of inactive stores (see _active_store_condition):
+            # their handlers fail terminally at the first attempt, so
+            # claiming them only wastes a worker turn. The store id in the
+            # payload is text; compare it against the uuid cast to text so
+            # a missing or malformed store_id simply finds no store row and
+            # the job stays claimable (fail closed).
+            store = _stores.alias("queue_claim_store")
             row = conn.execute(
                 select(_jobs)
                 .select_from(_jobs.outerjoin(
                     fairness, fairness.c.schedule_key == store_key
+                ).outerjoin(
+                    store,
+                    store.c.id.cast(Text) == func.json_extract_path_text(_jobs.c.payload, "store_id"),
                 ))
-                .where(*conditions)
+                .where(*conditions, _active_store_condition(store))
                 .order_by(
                     _stage_priority(refresh_due, fetch_due),
                     fairness.c.updated_at.asc().nulls_first(),
