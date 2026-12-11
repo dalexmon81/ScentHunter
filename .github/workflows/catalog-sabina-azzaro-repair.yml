@@ -72,7 +72,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          flyctl ssh sftp shell --app scenthunter <<'EOF'
+          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<'EOF'
           cd /tmp
           put backend/scripts/repair_sabina_azzaro_most_wanted.py
           EOF
@@ -88,7 +88,7 @@ jobs:
           if [ "$APPLY" = "true" ]; then args="$args --apply"; fi
           if [ "$WITH_EDT_ALIAS" = "true" ]; then args="$args --with-edt-alias"; fi
           remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/repair_sabina_azzaro_most_wanted.py$args'"
-          flyctl ssh console --app scenthunter --select=false -C "$remote_command"
+          flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
 
       - name: Re-fetch the two pages through the worker path
         if: ${{ inputs.refetch }}
@@ -142,9 +142,9 @@ jobs:
           PY
           )"
           printf '%s' "$python_script" > /tmp/repair_refetch.py
-          flyctl ssh sftp shell --app scenthunter <<'EOF'
+          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<'EOF'
           cd /tmp
           put /tmp/repair_refetch.py
           EOF
           remote_command="/bin/sh -lc 'cd /app/backend && WITH_EDT_ALIAS=$WITH_EDT_ALIAS PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/repair_refetch.py'"
-          flyctl ssh console --app scenthunter --select=false -C "$remote_command"
+          flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
