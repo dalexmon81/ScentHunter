@@ -287,6 +287,13 @@ def test_bplatz_phase2_adapter_runs_real_persistence_contract(tmp_path):
             assert result.fragrance_id is not None
             assert result.product_variant_id is not None
             assert result.reason is None
+            expected = resolve_legacy_ids(
+                session, legacy_product_id=group.canonical_product_id,
+                legacy_variant_id=group.canonical_variant_id,
+            )
+            assert expected is not None
+            assert result.fragrance_id == expected.fragrance_id
+            assert result.product_variant_id == expected.product_variant_id
 
         with Session(engine) as session:
             offer = session.get(Offer, result.offer_id)
@@ -304,8 +311,11 @@ def test_bplatz_phase2_adapter_runs_real_persistence_contract(tmp_path):
                 "Bplatz", "bplatz.de", "DE", "EUR", "active",
             )
             assert raw is not None and raw.status == "promoted"
-            assert raw.legacy_product_id == group.canonical_product_id
-            assert raw.legacy_variant_id == group.canonical_variant_id
+            # Seed format flags now let the canonical matcher resolve this
+            # record directly, so no legacy-matcher provenance is recorded.
+            assert raw.match_method != "bplatz_legacy_fallback"
+            assert raw.legacy_product_id is None
+            assert raw.legacy_variant_id is None
             assert session.scalar(select(PriceHistory).where(
                 PriceHistory.offer_id == result.offer_id
             )) is not None

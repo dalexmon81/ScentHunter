@@ -13,7 +13,7 @@ from app.catalog.normalization import normalize_retailer_product_id
 from app.matching.canonical_matching import resolve_canonical_variant
 from app.matching.gtin_evidence import record_gtin_observation
 from app.matching.legacy_fallback import LegacyOfferMatcher, resolve_legacy_catalog_match
-from app.models import Store
+from app.models import ProductVariant, Store
 from app.offers.normalization import normalize_offer
 from app.offers.persistence import (
     promote_offer, record_legacy_match, record_match, stage_raw_offer,
@@ -136,6 +136,11 @@ def persist_bplatz_record(
             method=canonical.match.method,
             confidence=confidence, reason=canonical.match.reason,
         )
+        # CanonicalMatch carries only the variant; the result contract also
+        # reports its fragrance, as the legacy-fallback branch below does.
+        variant = session.get(ProductVariant, resolved_variant_id)
+        if variant is not None:
+            resolved_fragrance_id = variant.fragrance_id
         store = session.get(Store, store_id)
         if normalized.gtin_validation_reason == "valid_gs1_gtin":
             record_gtin_observation(
