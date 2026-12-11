@@ -19,7 +19,7 @@ The investigation (code reading only) left three hypotheses:
 - H3: the scheduler raises an exception that is swallowed by its
   ``except Exception: log.exception(...)``.
 
-This script runs only the four SELECTs that distinguish them:
+This script runs only the seven SELECTs that distinguish them:
 
 - Q1: queue depth by stage/status.
 - Q2: refresh jobs for parfumzentrum-de / sabina-es, any age.
@@ -27,6 +27,18 @@ This script runs only the four SELECTs that distinguish them:
   ``_schedule_active_offer_refresh`` in
   ``backend/app/workers/postgres_worker.py``).
 - Q4: jobs currently running (what the worker is doing now).
+- Q5: most recently terminally failed fetch jobs, with store, product
+  URL, attempts and the recorded error (added 2026-12-11: after the
+  fetch fair-claim fix of PR #1142 the worker claims fetch jobs
+  again, but the claimed ones end failed instead of completed, so
+  the queue drains through failures, not through new offers).
+- Q6: head of the queued fetch backlog per store (oldest queued
+  fetch job per store, so the next claimed jobs are known in
+  advance).
+- Q7: queued fetch jobs split by the claim cutoff
+  (``SCENTHUNTER_QUEUE_MIN_CREATED_AT`` = 2026-11-23T08:27:00Z in
+  ``fly.toml``): jobs created before it are never claimable, so only
+  the post-cutoff part of the backlog can ever drain.
 
 Read-only by construction, same pattern as
 ``backend/scripts/diagnose_offer_freshness.py`` (fixed by PR #1122):
@@ -105,6 +117,52 @@ ORDER BY started_at
 LIMIT 5
 """
 
+# Q5: the fetch jobs that died most recently. A fetch job only reaches
+# status 'failed' when it is terminal: either its handler raised a
+# non-retryable error (ValueError/TypeError/LookupError in
+# postgres_worker.py: store not active, missing external id, or the
+# product page no longer resolves) on any attempt, or it exhausted
+# MAX_ATTEMPTS (5) on a retryable error. Retryable failures go back to
+# 'queued' with backoff, so they never appear here until the 5th miss.
+Q5_FAILED_FETCH_JOBS = """
+SELECT j.id, j.status, j.attempts, j.created_at, j.finished_at,
+       s.slug AS store_slug,
+       j.payload->>'external_product_id' AS external_product_id,
+       left(j.last_error, 500) AS last_error
+FROM ingestion_queue_jobs j
+LEFT JOIN stores s ON s.id = (j.payload->>'store_id')::uuid
+WHERE j.stage = 'fetch' AND j.status = 'failed'
+ORDER BY j.finished_at DESC NULLS LAST, j.created_at DESC
+LIMIT 20
+"""
+
+# Q6: head of the queued fetch backlog, per store. claim_next takes the
+# oldest claimable fetch job first, so these are the jobs the worker
+# will pick up next (oldest created_at per store, post-cutoff only in
+# practice because of the claim filter in Q7).
+Q6_QUEUED_FETCH_BY_STORE = """
+SELECT s.slug AS store_slug, COUNT(*) AS queued_jobs,
+       MIN(j.created_at) AS oldest_created_at,
+       MAX(j.created_at) AS newest_created_at
+FROM ingestion_queue_jobs j
+LEFT JOIN stores s ON s.id = (j.payload->>'store_id')::uuid
+WHERE j.stage = 'fetch' AND j.status = 'queued'
+GROUP BY s.slug
+ORDER BY oldest_created_at
+"""
+
+# Q7: how much of the queued fetch backlog can ever be claimed. The
+# cutoff below is the same value as SCENTHUNTER_QUEUE_MIN_CREATED_AT
+# in fly.toml; claim_next refuses older fetch/discover jobs (refresh
+# is exempt), so the pre-cutoff part of the backlog is inert by design.
+Q7_FETCH_CUTOFF_SPLIT = """
+SELECT
+  COUNT(*) FILTER (WHERE j.created_at < '2026-11-23T08:27:00Z') AS queued_pre_cutoff,
+  COUNT(*) FILTER (WHERE j.created_at >= '2026-11-23T08:27:00Z') AS queued_post_cutoff
+FROM ingestion_queue_jobs j
+WHERE j.stage = 'fetch' AND j.status = 'queued'
+"""
+
 
 def _json_default(value):
     if isinstance(value, Decimal):
@@ -168,7 +226,7 @@ def _rows(session, sql):
 
 
 def _run_postgresql_inspection(engine, now):
-    """Run Q1-Q4 on one held connection, verified read-only.
+    """Run Q1-Q7 on one held connection, verified read-only.
 
     The connection is checked out once and held for the verification
     and for every query: returning it to the pool in between would let
@@ -190,6 +248,9 @@ def _run_postgresql_inspection(engine, now):
                 q2 = _rows(session, Q2_REFRESH_JOBS_FOR_STORES)
                 q3 = _rows(session, Q3_SCHEDULER_ELIGIBILITY)
                 q4 = _rows(session, Q4_RUNNING_JOBS)
+                q5 = _rows(session, Q5_FAILED_FETCH_JOBS)
+                q6 = _rows(session, Q6_QUEUED_FETCH_BY_STORE)
+                q7 = _rows(session, Q7_FETCH_CUTOFF_SPLIT)
         finally:
             # Always reset, even if the inspection itself failed: never
             # leave read-only on a pooled server session.
@@ -208,47 +269,97 @@ def _run_postgresql_inspection(engine, now):
         "q2_refresh_jobs_parfumzentrum_sabina": q2,
         "q3_scheduler_eligibility": q3,
         "q4_running_jobs": q4,
+        "q5_failed_fetch_jobs": q5,
+        "q6_queued_fetch_by_store": q6,
+        "q7_fetch_cutoff_split": q7,
     }
 
 
+def _fetch_failure_note(report):
+    """Summarise the recently failed fetch jobs (Q5) and the queued fetch head (Q6/Q7).
+
+    Groups the failed jobs by the first line of their recorded error,
+    so a shared cause (dead product page, store no longer active,
+    repeated connector failure) shows up as one signature with a
+    count instead of twenty separate rows.
+    """
+    q5 = report.get("q5_failed_fetch_jobs", []) or []
+    q6 = report.get("q6_queued_fetch_by_store", []) or []
+    q7 = report.get("q7_fetch_cutoff_split", []) or []
+    if not q5 and not q6:
+        return "FETCH: no failed fetch jobs and no queued fetch jobs seen."
+    signatures = {}
+    for job in q5:
+        first = (str(job.get("last_error") or "").strip().splitlines() or ["<no error recorded>"])[0][:160]
+        signatures[first] = signatures.get(first, 0) + 1
+    if signatures:
+        sig_text = "; ".join(
+            "{count}x {sig}".format(count=count, sig=sig)
+            for sig, count in sorted(signatures.items(), key=lambda kv: -kv[1])
+        )
+    else:
+        sig_text = "none"
+    cutoff = q7[0] if q7 else {}
+    pre = cutoff.get("queued_pre_cutoff", "?")
+    post = cutoff.get("queued_post_cutoff", "?")
+    head = ", ".join(
+        "{slug}: {n} queued, oldest {oldest}".format(
+            slug=row.get("store_slug"), n=row.get("queued_jobs"),
+            oldest=row.get("oldest_created_at"),
+        )
+        for row in q6
+    ) or "none"
+    return (
+        "FETCH: {n} recently failed fetch job(s), errors: {sig}. "
+        "Queued fetch split by cutoff 2026-11-23T08:27:00Z: {pre} "
+        "pre-cutoff (never claimable), {post} post-cutoff. "
+        "Queued fetch head by store: {head}."
+    ).format(n=len(q5), sig=sig_text, pre=pre, post=post, head=head)
+
+
 def _interpret(report):
-    """One-line interpretation per hypothesis, from the four queries."""
+    """One-line interpretation per hypothesis, from the queries."""
     q2 = report["q2_refresh_jobs_parfumzentrum_sabina"]
     q3 = {row["slug"]: row for row in report["q3_scheduler_eligibility"]}
     q4 = report["q4_running_jobs"]
+    fetch_note = _fetch_failure_note(report)
     queued_or_running = [job for job in q2 if job["status"] in ("queued", "running")]
     null_external = sum(row["null_external_id"] for row in q3.values())
     eligible = sum(row["eligible_offers"] for row in q3.values())
     if queued_or_running:
         oldest = min(job["created_at"] for job in queued_or_running)
-        return (
+        base = (
             "H1 LIKELY: {n} refresh job(s) for parfumzentrum-de/sabina-es "
             "already queued/running, oldest created {oldest}; the refresh "
             "workflow counts only jobs created in the last hour, so it "
             "saw 0. Next: find why the worker is not consuming them "
             "(discover backlog? stuck handler? see Q1/Q4)."
         ).format(n=len(queued_or_running), oldest=oldest)
+        return base + " " + fetch_note
     if eligible and null_external == eligible:
-        return (
+        base = (
             "H2 LIKELY: all {n} eligible offers have external_product_id "
             "NULL, so the scheduler SELECT returns 0 rows. Next: find why "
             "those offers lack an external id, and let the scheduler fall "
             "back to the offer URL (as handle_legacy_refresh already does)."
         ).format(n=eligible)
+        return base + " " + fetch_note
     if not q2 and eligible:
-        return (
+        base = (
             "H3 LIKELY: no refresh jobs exist and {n} offers are eligible, "
             "so the scheduler is raising (its except swallows the error) "
             "or the queueing path never ran. Next: read the app machine "
             "logs for the scheduler traceback."
         ).format(n=eligible)
+        return base + " " + fetch_note
     if not eligible:
-        return (
+        base = (
             "NO ELIGIBLE OFFERS: Q3 finds 0 active offers for the three "
             "stores, contradicting diagnosis run #2 (57 active). Next: "
             "re-check store slugs/status and the offers table state."
         )
-    return (
+        return base + " " + fetch_note
+    base = (
         "MIXED: {n} refresh job(s) exist but none queued/running, "
         "{null_external} of {eligible} eligible offers lack an external "
         "id; running jobs now: {running}. Next: check failed-job errors "
@@ -259,6 +370,7 @@ def _interpret(report):
         eligible=eligible,
         running=len(q4),
     )
+    return base + " " + fetch_note
 
 
 def main() -> int:
