@@ -802,3 +802,88 @@ class CanonicalMatchingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetailerTitleGenderAndBrandAliasTests(unittest.TestCase):
+    """fill-holes 2026-12-11: Parfumzentrum "(man)" titles and the
+    "Christian Dior" brand attribution never matched deterministically."""
+
+    def setUp(self):
+        self.engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(self.engine)
+        self.session = Session(self.engine)
+        self.store = Store(
+            id=uuid4(), name="Parfumzentrum", slug="parfumzentrum-de",
+            domain="parfum-zentrum.de", country="DE", currency="EUR",
+            status="active",
+        )
+        self.azzaro = Brand(id=uuid4(), name="Azzaro", slug="azzaro",
+                            normalized_name="azzaro")
+        self.dior = Brand(id=uuid4(), name="Dior", slug="dior",
+                          normalized_name="dior")
+        self.wanted = Fragrance(id=uuid4(), brand_id=self.azzaro.id,
+                                name="Wanted Eau de Toilette",
+                                slug="wanted-eau-de-toilette")
+        self.sauvage = Fragrance(id=uuid4(), brand_id=self.dior.id,
+                                 name="Sauvage Eau de Parfum",
+                                 slug="sauvage-eau-de-parfum")
+        self.wanted_variant = ProductVariant(
+            id=uuid4(), fragrance_id=self.wanted.id,
+            concentration="Eau de Toilette", size_ml=100,
+            is_tester=False, is_refill=False, is_gift_set=False,
+            is_mini=False, canonical_key="azzaro|wanted|edt|100",
+        )
+        self.sauvage_variant = ProductVariant(
+            id=uuid4(), fragrance_id=self.sauvage.id,
+            concentration="Eau de Parfum", size_ml=100,
+            is_tester=False, is_refill=False, is_gift_set=False,
+            is_mini=False, canonical_key="dior|sauvage|edp|100",
+        )
+        self.session.add_all([
+            self.store, self.azzaro, self.dior, self.wanted, self.sauvage,
+            self.wanted_variant, self.sauvage_variant,
+        ])
+        self.session.commit()
+
+    def tearDown(self):
+        self.session.close()
+        self.engine.dispose()
+
+    def test_parfumzentrum_man_suffix_title_matches(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="PZ-1",
+            record={
+                "brand_raw": "Azzaro",
+                "raw_name": "Azzaro Wanted Eau de Toilette 100 ml (man)",
+                "concentration": "Eau de Toilette",
+                "size_ml": 100,
+            },
+        )
+        self.assertEqual(result.match.product_variant_id,
+                         self.wanted_variant.id)
+        self.assertEqual(result.match.method, "deterministic_variant")
+
+    def test_christian_dior_title_and_man_suffix_match(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="PZ-2",
+            record={
+                "brand_raw": "Christian Dior",
+                "raw_name": "Christian Dior Sauvage Eau de Parfum 100 ml (man)",
+                "concentration": "Eau de Parfum",
+                "size_ml": 100,
+            },
+        )
+        self.assertEqual(result.match.product_variant_id,
+                         self.sauvage_variant.id)
+
+    def test_wrong_concentration_still_rejected(self):
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="PZ-3",
+            record={
+                "brand_raw": "Azzaro",
+                "raw_name": "Azzaro Wanted Eau de Parfum 100 ml (man)",
+                "concentration": "Eau de Parfum",
+                "size_ml": 100,
+            },
+        )
+        self.assertIsNone(result.match)
