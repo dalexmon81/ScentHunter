@@ -1,0 +1,237 @@
+# Synchronous Azzaro The Most Wanted format fetches at Easycosmetic
+#
+# Context (2026-12-11): Piero's rule - ScentHunter shows every bottle
+# format that exists for a perfume. For the three Azzaro The Most
+# Wanted fragrances the real formats are EDP Intense 50/100/150 ml,
+# EDT Intense 50/100 ml, Parfum Intense 50/100/150 ml. The 100/150 ml
+# offers are missing live; Easycosmetic sells them with EUR prices.
+# Verified live 2026-12-11 ~15:50 CET:
+# - EDP Intense 100 ml: 54.99 EUR, in stock (article 71859)
+#   https://easycosmetic.de/azzaro/the-most-wanted/azzaro-the-most-wanted-edp-intense-vapo-100ml.aspx?variant=71859
+# - Parfum Intense 100 ml: 52.99 EUR, in stock (article 78997)
+#   https://www.easycosmetic.de/azzaro/the-most-wanted/azzaro-the-most-wanted-parfum-spray.aspx?variant=78997
+# - Parfum Intense 150 ml: 94.99 EUR, OUT OF STOCK (article 50801);
+#   an out-of-stock offer is still publishable when fresh and valid,
+#   and must be shown as out of stock.
+#   https://www.easycosmetic.de/azzaro/the-most-wanted/azzaro-the-most-wanted-parfum-vapo.aspx
+#
+# Mechanism: same proven synchronous path as PR #1141/#1145. For each
+# target it calls app.workers.legacy_runtime.handle_legacy_fetch
+# ({store_id, external_product_id: URL}) - the exact function the
+# worker calls for a queued fetch job. It stages the record, resolves
+# the canonical variant, validates every gate and calls
+# promote_offer() only if all pass. The workflow then re-reads each
+# offer and requires active, fresh (<24h), EUR, price > 0, and the
+# variant resolved from the expected seed legacy variant id, before
+# printing AZZARO_FORMATS_FETCH=PASS. promote_offer() is idempotent.
+#
+# Risks (honest): a connector failure records one failure per page;
+# quarantine needs 5 consecutive failures and Easycosmetic already
+# promoted Liquid Brun in production. If matching fails the row
+# stays in staging with its reason; that is the gate working, not a
+# bug to bypass. Each page is fetched once, exactly as the queued
+# worker fetch would; no protection bypass, no store reactivation,
+# no deploy, no code change.
+#
+# After the run: verify live search
+# https://scenthunter.fly.dev/api/catalog/search?q=Azzaro%20The%20Most%20Wanted
+# shows EDP 100 ml and Parfum 100/150 ml offers, then re-run the
+# read-only freshness diagnosis.
+#
+# Notes: workflow_dispatch only; permissions contents: read; the only
+# secret is FLY_API_TOKEN, used only to reach the app machine.
+
+name: Fetch Azzaro The Most Wanted 100/150 ml formats at Easycosmetic (synchronous)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-azzaro-formats-fetch-easycosmetic
+  cancel-in-progress: true
+
+jobs:
+  fetch:
+    name: Fetch Azzaro The Most Wanted 100/150 ml at easycosmetic-de
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Verify Fly access and worker machine state
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLY_API_TOKEN" || {
+            echo "::error::FLY_API_TOKEN repository secret is missing."
+            exit 1
+          }
+          machines_json="$(flyctl machine list --app scenthunter --json)"
+          MACHINES_JSON="$machines_json" python3 - <<'PYEOF'
+          import json, os, sys
+          machines = json.loads(os.environ["MACHINES_JSON"])
+          for m in machines:
+              group = (m.get("config") or {}).get("metadata", {}).get("fly_process_group", "")
+              print("MACHINE group=" + group + " id=" + str(m.get("id")) + " state=" + str(m.get("state")))
+          workers = [m for m in machines
+                     if (m.get("config") or {}).get("metadata", {}).get("fly_process_group") == "worker"
+                     and m.get("state") == "started"]
+          if not workers:
+              print("::error::No started worker machine found for app scenthunter.", file=sys.stderr)
+              sys.exit(1)
+          print("WORKER_MACHINE_STARTED=" + str(len(workers)))
+          PYEOF
+
+      - name: Fetch Azzaro 100/150 ml formats synchronously and verify the offers
+        shell: bash
+        run: |
+          set -euo pipefail
+          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
+          test -n "$machine_id" || { echo "No started app machine found for Azzaro formats fetch." >&2; exit 1; }
+
+          python_script="$(cat <<'PY'
+          import sys
+          from sqlalchemy import select, text
+          from app.db import make_session_factory
+          from app.models import LegacyVariantIdMap
+
+          # (label, verified live product URL, seed legacy variant id)
+          TARGETS = [
+              ("EDP Intense 100 ml",
+               "https://easycosmetic.de/azzaro/the-most-wanted/azzaro-the-most-wanted-edp-intense-vapo-100ml.aspx?variant=71859",
+               "VAR-d24d9312793c6287"),
+              ("Parfum Intense 100 ml",
+               "https://www.easycosmetic.de/azzaro/the-most-wanted/azzaro-the-most-wanted-parfum-spray.aspx?variant=78997",
+               "VAR-d9095e651f60f756"),
+              ("Parfum Intense 150 ml",
+               "https://www.easycosmetic.de/azzaro/the-most-wanted/azzaro-the-most-wanted-parfum-vapo.aspx",
+               "VAR-177c7bde26ff314d"),
+          ]
+
+          factory = make_session_factory()
+          session = factory()
+          row = session.execute(
+              text("SELECT id::text, status FROM stores WHERE slug=:slug"),
+              {"slug": "easycosmetic-de"},
+          ).fetchone()
+          if row is None:
+              print("ERROR: no store row for easycosmetic-de", file=sys.stderr)
+              raise SystemExit(1)
+          store_id, status = row
+          if status != "active":
+              print(
+                  f"ERROR: refusing fetch for easycosmetic-de with status='{status}'.",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+          print("STORE_EASYCOSMETIC_DE=active")
+
+          expected_variant_ids = {}
+          for label, _url, legacy_id in TARGETS:
+              variant_id = session.execute(
+                  select(LegacyVariantIdMap.product_variant_id).where(
+                      LegacyVariantIdMap.legacy_variant_id == legacy_id
+                  )
+              ).scalar_one_or_none()
+              if variant_id is None:
+                  print(
+                      f"ERROR: legacy variant {legacy_id} ({label}) not in "
+                      "LegacyVariantIdMap; seed must run first.",
+                      file=sys.stderr,
+                  )
+                  raise SystemExit(1)
+              expected_variant_ids[label] = str(variant_id)
+          session.close()
+
+          from app.workers.legacy_runtime import handle_legacy_fetch
+
+          failures = []
+          for label, url, _legacy_id in TARGETS:
+              print(f"TARGET {label} url={url}")
+              try:
+                  result = handle_legacy_fetch(
+                      {"store_id": store_id, "external_product_id": url}
+                  )
+              except Exception as exc:
+                  print(
+                      f"FETCH_ERROR {label} type={type(exc).__name__} error={exc}",
+                      file=sys.stderr,
+                  )
+                  failures.append(label)
+                  continue
+              print(
+                  f"FETCH_RESULT {label} status={result.get('status')} "
+                  f"offer_id={result.get('offer_id')} "
+                  f"product_variant_id={result.get('product_variant_id')} "
+                  f"reason={result.get('reason')}"
+              )
+              if result.get("status") != "promoted" or not result.get("offer_id"):
+                  failures.append(label)
+                  continue
+              session = factory()
+              offer = session.execute(
+                  text("""
+                      SELECT status, captured_at, price, currency,
+                             product_variant_id::text AS variant_id,
+                             (captured_at >= now() - interval '24 hours') AS fresh
+                      FROM offers WHERE id = :offer_id
+                  """),
+                  {"offer_id": result["offer_id"]},
+              ).fetchone()
+              session.close()
+              if offer is None:
+                  print(f"ERROR: {label} promoted offer row not found.", file=sys.stderr)
+                  failures.append(label)
+                  continue
+              offer_status, captured_at, price, currency, variant_id, fresh = offer
+              print(
+                  f"OFFER {label} status={offer_status} captured_at={captured_at} "
+                  f"price={price} currency={currency} variant_id={variant_id}"
+              )
+              if offer_status != "active" or not fresh:
+                  print(f"ERROR: {label} offer not active/fresh.", file=sys.stderr)
+                  failures.append(label)
+              elif currency != "EUR" or price is None or float(price) <= 0:
+                  print(f"ERROR: {label} offer price/currency invalid.", file=sys.stderr)
+                  failures.append(label)
+              elif str(variant_id) != expected_variant_ids[label]:
+                  print(
+                      f"ERROR: {label} offer variant {variant_id} != expected "
+                      f"{expected_variant_ids[label]}.",
+                      file=sys.stderr,
+                  )
+                  failures.append(label)
+
+          if failures:
+              print(
+                  "ERROR: Azzaro formats fetch failed for: " + ", ".join(failures),
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+          print("AZZARO_FORMATS_FETCH=PASS")
+          PY
+          )"
+          encoded="$(printf '%s' "$python_script" | base64 -w0)"
+          remote_command="sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'"
+          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 300 2>&1)" || {
+            printf '%s\n' "$remote_output" >&2
+            exit 1
+          }
+          printf '%s\n' "$remote_output"
+          grep -Fq "AZZARO_FORMATS_FETCH=PASS" <<< "$remote_output" || {
+            echo "Remote Azzaro formats fetch did not complete successfully." >&2
+            exit 1
+          }
+
+      - name: Confirm fetch boundary
+        run: echo "AZZARO_FORMATS_FETCHED_AT_EASYCOSMETIC_DE; offers promoted and verified fresh. Verify live search, then re-run the read-only freshness diagnosis."
