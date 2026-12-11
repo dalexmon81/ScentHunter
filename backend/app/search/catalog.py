@@ -36,6 +36,11 @@ def _offer_url_valid(url: str, domain: str | None) -> bool:
         parsed = urlsplit(url)
         host = (parsed.hostname or "").lower().rstrip(".")
         allowed = (domain or "").lower().rstrip(".")
+        # Apex and www are the same storefront: Easycosmetic product URLs
+        # fetched as easycosmetic.de were rejected against the seeded
+        # www.easycosmetic.de domain, hiding a promoted offer (2026-12-11).
+        host = host[4:] if host.startswith("www.") else host
+        allowed = allowed[4:] if allowed.startswith("www.") else allowed
         return (
             parsed.scheme in {"http", "https"} and bool(allowed)
             and (host == allowed or host.endswith("." + allowed))

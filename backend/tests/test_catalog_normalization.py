@@ -34,6 +34,26 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(extract_concentration("Sauvage EDT"), "edt")
         self.assertIsNone(extract_concentration("Sauvage"))
 
+    def test_bare_parfum_before_spray_or_vapo_is_concentration(self):
+        # Easycosmetic titles: "Azzaro The Most Wanted Parfum Spray" /
+        # "... Parfum Vapo" stayed pending incomplete_variant_identity
+        # because bare "parfum" was only accepted at the very end.
+        self.assertEqual(
+            extract_concentration("Azzaro The Most Wanted Parfum Spray"), "parfum")
+        self.assertEqual(
+            extract_concentration("Azzaro The Most Wanted Parfum Vapo"), "parfum")
+        self.assertEqual(
+            normalize_fragrance_name("The Most Wanted Parfum Spray"),
+            "the most wanted")
+        self.assertEqual(
+            normalize_fragrance_name("The Most Wanted Parfum Vapo"),
+            "the most wanted")
+        # Generic use stays unknown / kept in the name.
+        self.assertIsNone(extract_concentration("Parfum für Herren"))
+        self.assertEqual(
+            normalize_fragrance_name("Parfum d'Empire Ambre Russe"),
+            "parfum d empire ambre russe")
+
     def test_only_ml_size_is_extracted_from_text(self):
         self.assertEqual(extract_size_from_text("Sauvage EDP 100 ml"), 100)
         self.assertIsNone(extract_size_from_text("Sauvage EDP 3.4 oz"))

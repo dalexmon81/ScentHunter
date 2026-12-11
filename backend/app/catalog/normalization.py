@@ -236,7 +236,11 @@ def extract_concentration(value: str | None, *, market: str | None = None) -> st
                 return concentration
     for phrase in _CONCENTRATION_PATTERNS:
         if phrase == "parfum":
-            if normalized == "parfum" or re.search(r"(?<!\w)parfum(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?$", normalized):
+            if normalized == "parfum" or re.search(
+                r"(?<!\w)parfum(?:\s+(?:natural\s+)?(?:spray|vap|vapo|vaporisateur))?"
+                r"(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?$",
+                normalized,
+            ):
                 return "parfum"
             continue
         if re.search(_concentration_phrase_pattern(phrase), normalized):
@@ -325,6 +329,7 @@ def normalize_fragrance_name(value: str | None) -> str:
         "edp", "edt", "edc", "extrait", "tester", "testeur",
         "refill", "recharge", "ricarica", "coffret", "geschenkset",
         "cadeauset", "mini", "miniature", "minature", "spray", "vap",
+        "vapo", "vaporisateur",
     }
     result: list[str] = []
     index = 0
@@ -336,6 +341,15 @@ def normalize_fragrance_name(value: str | None) -> str:
         if token == "parfum" and (
             index == len(tokens) - 1
             or (index + 1 < len(tokens) and re.fullmatch(r"\d+(?:[.,]\d+)?", tokens[index + 1]))
+            or (
+                index + 1 < len(tokens)
+                and tokens[index + 1] in {"spray", "vap", "vapo", "vaporisateur"}
+                and all(
+                    tail in {"spray", "vap", "vapo", "vaporisateur", "natural", "ml", "cl", "l", "oz"}
+                    or re.fullmatch(r"\d+(?:[.,]\d+)?", tail)
+                    for tail in tokens[index + 1:]
+                )
+            )
         ):
             index += 1
             continue
