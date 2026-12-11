@@ -61,7 +61,7 @@ jobs:
       - name: Install Fly CLI
         uses: superfly/flyctl-actions/setup-flyctl@master
 
-      - name: Verify Fly access
+      - name: Verify Fly access and app machine state
         shell: bash
         run: |
           set -euo pipefail
@@ -69,7 +69,12 @@ jobs:
             echo "::error::FLY_API_TOKEN repository secret is missing."
             exit 1
           }
-          echo "Fly authentication is configured."
+          machine_id="$(flyctl machine list --app scenthunter --json | python3 -c 'import json,sys; ms=json.load(sys.stdin); s=[m for m in ms if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(s[0]["id"] if s else "")')"
+          test -n "$machine_id" || {
+            echo "::error::No started app machine; visit https://scenthunter.fly.dev to wake it, then re-run."
+            exit 1
+          }
+          echo "APP_MACHINE=$machine_id" >> "$GITHUB_ENV"
 
       - name: Refuse any write statement in the diagnosis script
         shell: bash
@@ -89,7 +94,7 @@ jobs:
             echo "::error::backend/scripts/diagnose_offer_freshness.py is missing from this branch." >&2
             exit 1
           }
-          flyctl ssh sftp shell --app scenthunter <<'EOF'
+          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<'EOF'
           cd /tmp
           put backend/scripts/diagnose_offer_freshness.py
           EOF
@@ -99,14 +104,14 @@ jobs:
         run: |
           set -euo pipefail
           remote_command="/bin/sh -lc 'cd /app/backend && /app/.venv/bin/python scripts/ingestion_coverage_report.py --hours 168'"
-          flyctl ssh console --app scenthunter --select=false -C "$remote_command"
+          flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
 
       - name: Run offer freshness diagnosis (read-only, branch script)
         shell: bash
         run: |
           set -euo pipefail
           remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/diagnose_offer_freshness.py'"
-          flyctl ssh console --app scenthunter --select=false -C "$remote_command"
+          flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
 
       - name: Refuse any write statement in the queue inspection script
         shell: bash
@@ -126,7 +131,7 @@ jobs:
             echo "::error::backend/scripts/inspect_offer_queue.py is missing from this branch." >&2
             exit 1
           }
-          flyctl ssh sftp shell --app scenthunter <<'EOF'
+          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<'EOF'
           cd /tmp
           put backend/scripts/inspect_offer_queue.py
           EOF
@@ -136,7 +141,7 @@ jobs:
         run: |
           set -euo pipefail
           remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/inspect_offer_queue.py'"
-          flyctl ssh console --app scenthunter --select=false -C "$remote_command"
+          flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
 
       - name: Confirm diagnostic boundary
         run: echo "READ_ONLY_OFFER_FRESHNESS_DIAGNOSIS=COMPLETE; no database writes, imports, deploys, or restarts were performed."
