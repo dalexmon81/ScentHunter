@@ -1,0 +1,105 @@
+# Coverage holes + systematic discovery batch (manual, controlled)
+#
+# Runs backend/scripts/coverage_discovery_batch.py on the Fly app
+# machine. Modes:
+# - diagnose: read-only exact hole cells, zero fragrances, pending
+#   ingestion counts by reason/store. Full list in the run log.
+# - fill-holes: search each fixed retailer (Sabina, Parfumzentrum,
+#   Easycosmetic) for every hole fragrance and synchronously fetch
+#   candidates; outcome per target in the log. Cells that stay empty
+#   are not sellable now (no page / no price / not carried).
+# - discovery: same for zero-variant fragrances, prioritising
+#   fragrances with an already covered variant. First block default:
+#   5 fragrances x 3 retailers.
+#
+# Safety: dry-run unless apply=true; allowlist of the three fixed
+# retailers in the script (Deloox Passo 4, Notino gate, Bplatz
+# quarantine never touched); caps in the script; a retailer that
+# blocks (ConnectorUnavailable) is stopped, not retried.
+# Requires the coverage_discovery_batch script merged and deployed.
+# Upload via web UI (integration lacks workflows permission).
+
+name: Coverage holes + discovery batch (synchronous)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "diagnose | fill-holes | discovery"
+        required: true
+        default: "diagnose"
+        type: choice
+        options:
+          - diagnose
+          - fill-holes
+          - discovery
+      apply:
+        description: "Actually fetch candidates (off = dry-run)"
+        required: true
+        default: false
+        type: boolean
+      max_fragrances:
+        description: "Discovery only: fragrances in this block"
+        required: true
+        default: "5"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-coverage-discovery-batch
+  cancel-in-progress: false
+
+jobs:
+  batch:
+    name: Coverage/discovery batch
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      MODE: ${{ inputs.mode }}
+      APPLY: ${{ inputs.apply }}
+      MAX_FRAGRANCES: ${{ inputs.max_fragrances }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Run batch on the app machine
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLY_API_TOKEN" || {
+            echo "::error::FLY_API_TOKEN repository secret is missing."
+            exit 1
+          }
+          case "$MODE" in diagnose|fill-holes|discovery) ;; *)
+            echo "::error::Invalid mode $MODE"; exit 1;; esac
+          case "$MAX_FRAGRANCES" in ''|*[!0-9]*)
+            echo "::error::max_fragrances must be a positive integer"; exit 1;; esac
+          machine_id="$(flyctl machine list --app scenthunter --json | python3 -c 'import json,sys; ms=json.load(sys.stdin); s=[m for m in ms if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(s[0]["id"] if s else "")')"
+          test -n "$machine_id" || {
+            echo "::error::No started app machine; visit https://scenthunter.fly.dev to wake it, then re-run."
+            exit 1
+          }
+          apply_flag=""
+          if [ "$APPLY" = "true" ]; then apply_flag="--apply"; fi
+          remote_command="sh -c 'cd /app/backend && /app/.venv/bin/python scripts/coverage_discovery_batch.py $MODE $apply_flag --max-fragrances $MAX_FRAGRANCES'"
+          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 1500 2>&1)" || {
+            printf '%s\n' "$remote_output" >&2
+            exit 1
+          }
+          printf '%s\n' "$remote_output"
+          if [ "$MODE" != "diagnose" ]; then
+            grep -Fq "COVERAGE_DISCOVERY_BATCH=PASS" <<< "$remote_output" || {
+              echo "Remote batch did not complete successfully." >&2
+              exit 1
+            }
+          fi
+
+      - name: Confirm boundary
+        run: echo "Batch done. Re-run diagnose to read remaining holes; verify live search for promoted offers."
