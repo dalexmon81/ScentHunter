@@ -160,6 +160,7 @@ def normalize_offer(
         gtin_raw=gtin_raw,
         gtin_normalized=gtin_normalized,
         gtin_validation_reason=gtin_validation_reason,
+        concentration=_text(record.get("concentration")),
     )
 
 

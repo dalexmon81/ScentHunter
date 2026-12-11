@@ -623,7 +623,14 @@ class CanonicalMatcher:
         # it explicitly and every candidate has catalogued concentration data,
         # use that evidence to distinguish EDT/EDP/etc. Never infer a missing
         # concentration or choose between duplicates sharing the same one.
-        offer_concentration = _explicit_concentration(offer.raw_name)
+        # The explicit retailer concentration field wins over the title:
+        # Sabina titles such as "The Most Wanted" name no concentration,
+        # and the same bare title is used for both the EDT Intense and
+        # the Parfum product, so title-only evidence matched both onto
+        # the Parfum variant (2026-12-11).
+        offer_concentration = _explicit_concentration(
+            offer.concentration
+        ) or _explicit_concentration(offer.raw_name)
         if offer_concentration:
             concentration_candidates = [
                 (product, variants)

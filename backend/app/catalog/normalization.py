@@ -70,6 +70,11 @@ _CONCENTRATION_ALIASES = {
     "parfum extrait": "extrait",
     "parfum extract": "extrait",
     "parfum extrakt": "extrait",
+    # Seed catalogues store e.g. Azzaro The Most Wanted Parfum with
+    # concentration "Parfum Intense"; without this alias it normalized
+    # to None, so the canonical variant could never match and even a
+    # correct retailer association read as a concentration conflict.
+    "parfum intense": "parfum",
     "estratto di profumo": "extrait",
     "acqua di profumo": "edp",
     "acqua di toilette": "edt",
