@@ -928,6 +928,34 @@ def _extract_price(soup, data):
             add_candidate(node, 50)
 
     if candidates:
+        # A struck-through price is the pre-discount price, not the
+        # selling price. Structured data (itemprop meta / JSON-LD) can
+        # still carry that pre-discount value and outscore the visible
+        # discounted price via the itemprop bonus (Liquid Brun,
+        # 2026-12-11: promoted 34,12 € while the page showed 33,10 €
+        # with 34,12 € struck through). When a candidate equals a
+        # struck price and a lower, comparably-scored candidate exists,
+        # the struck-equal candidate must not win. The score window
+        # keeps heavily penalised code/coupon candidates from being
+        # promoted by this rule.
+        struck_prices = set()
+        for node in soup.find_all(["del", "s", "strike"]):
+            struck = _node_price(node)
+            if struck is not None and struck > 1.0:
+                struck_prices.add(struck)
+        if struck_prices:
+            top_score = max(item[0] for item in candidates)
+            lower = [
+                item for item in candidates
+                if item[1] not in struck_prices
+                and item[0] >= top_score - 200
+                and any(item[1] < struck for struck in struck_prices)
+            ]
+            if lower:
+                candidates = [
+                    item for item in candidates
+                    if item[1] not in struck_prices
+                ] or candidates
         candidates.sort(
             key=lambda item: (
                 -item[0],
