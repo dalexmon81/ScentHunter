@@ -117,6 +117,20 @@ def zero_fragrance_targets(rows, max_fragrances):
     return targets[:max_fragrances]
 
 
+def rotate(targets, offset):
+    """Rotate target list so repeated runs advance past stuck targets.
+
+    Observed 11 Dec 2026: fill-holes runs #11/#12 produced identical
+    OUTCOMES because targets are sorted and every run took the same
+    first --max-cells; targets that stay pending blocked all later
+    hole cells forever.
+    """
+    if not targets:
+        return targets
+    offset %= len(targets)
+    return targets[offset:] + targets[:offset]
+
+
 def hole_fragrance_targets(rows):
     """Unique (store, fragrance) searches needed to attempt hole cells."""
     seen = {}
@@ -365,6 +379,8 @@ def run_batch(session_factory, targets, *, apply, max_candidates, max_fetches, s
                 f"reason={reason} offer_id={result.get('offer_id')} url={url}"
             )
             outcomes[f"fetch_{status}"] += 1
+            if status != "promoted":
+                outcomes[f"fetch_{status}_reason_{reason or 'none'}"] += 1
             if sleep_seconds:
                 time.sleep(sleep_seconds)
     return outcomes
@@ -384,13 +400,16 @@ def main(argv=None):
     # full log; re-running continues where the holes remain.
     parser.add_argument("--max-cells", type=int, default=5,
                         help="fill-holes: (store, fragrance) targets per run")
+    parser.add_argument("--offset", type=int, default=0,
+                        help="rotate targets: skip this many (store, fragrance) targets; "
+                             "without it every run retries the same first targets")
     parser.add_argument("--max-minutes", type=float, default=3.0,
                         help="stop starting new targets after this many minutes")
     parser.add_argument("--max-candidates", type=int, default=40)
     parser.add_argument("--max-fetches", type=int, default=120)
     parser.add_argument("--sleep-seconds", type=float, default=1.0)
     args = parser.parse_args(argv)
-    if args.max_fragrances < 1 or args.max_candidates < 1 or args.max_fetches < 1 or args.max_cells < 1 or args.max_minutes <= 0:
+    if args.max_fragrances < 1 or args.max_candidates < 1 or args.max_fetches < 1 or args.max_cells < 1 or args.offset < 0 or args.max_minutes <= 0:
         parser.error("caps must be positive")
 
     from app.db import make_session_factory
@@ -411,7 +430,7 @@ def main(argv=None):
                 "query": t["query"],
                 "label": f"hole {t['brand']} {t['fragrance']} cells={len(t['cells'])}",
             }
-            for t in hole_fragrance_targets(rows)[: args.max_cells]
+            for t in rotate(hole_fragrance_targets(rows), args.offset)[: args.max_cells]
         ]
     else:
         targets = [
