@@ -220,19 +220,67 @@ CONCENTRATION_RULES = (
 )
 
 
+_CONCENTRATION_LABEL_RE = re.compile(
+    r"\b(?:concentration|concentracion|concentrazione|konzentration|"
+    r"concentratie)\s*[:\-]?\s*"
+    r"(extrait\s+(?:de\s+)?parfum|eau\s+de\s+parfum|eau\s+de\s+toilette|"
+    r"eau\s+de\s+cologne|edp|edt|edc|parfum)\b"
+)
+
+_CONCENTRATION_VALUE_LABELS = {
+    "edp": "Eau de Parfum",
+    "edt": "Eau de Toilette",
+    "edc": "Eau de Cologne",
+}
+
+
 def extract_concentration(*texts):
+    """Extract the product's own concentration, not page-wide bleed.
+
+    Callers pass (title, full page text). The full page also contains
+    navigation, category and cross-sell text, and the rule order checks
+    "Extrait" first: a stray "extrait" anywhere on the page used to label
+    an Eau de Parfum product as "Extrait de Parfum" (Liquid Brun,
+    2026-12-11: re-fetch blocked by
+    retailer_identity_metadata_conflict:concentration). Product-scoped
+    evidence wins: an explicit "Concentration: ..." field, then the
+    title. Page-wide text is only trusted when it names exactly one
+    concentration; ambiguous page-wide evidence stays unknown rather
+    than guessing the wrong one.
+    """
     normalized = norm(
         " ".join(str(text or "") for text in texts)
     )
 
+    labeled = _CONCENTRATION_LABEL_RE.search(normalized)
+    if labeled:
+        value = labeled.group(1)
+        label = _CONCENTRATION_VALUE_LABELS.get(value)
+        if label is None:
+            for candidate, patterns in CONCENTRATION_RULES:
+                if any(re.search(pattern, value) for pattern in patterns):
+                    label = candidate
+                    break
+        if label is not None:
+            return label, "product_text"
+
+    title = norm(str(texts[0] or "")) if texts else ""
     for label, patterns in CONCENTRATION_RULES:
-        for pattern in patterns:
-            if re.search(
-                pattern,
-                normalized,
-                re.I,
-            ):
-                return label, "product_text"
+        if any(re.search(pattern, title) for pattern in patterns):
+            return label, "product_text"
+
+    found = [
+        label
+        for label, patterns in CONCENTRATION_RULES
+        if any(re.search(pattern, normalized) for pattern in patterns)
+    ]
+    # "Parfum" alone is a substring of every other label; it only counts
+    # as its own concentration when nothing more specific is present.
+    specific = [label for label in found if label != "Parfum"]
+    if len(specific) == 1:
+        return specific[0], "product_text"
+    if not specific and found:
+        return "Parfum", "product_text"
 
     return None, None
 
