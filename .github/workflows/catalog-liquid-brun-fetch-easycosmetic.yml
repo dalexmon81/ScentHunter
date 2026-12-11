@@ -1,0 +1,275 @@
+# Synchronous Liquid Brun fetch at Easycosmetic (issue #813, Passo 2)
+#
+# Context (2026-12-11): Liquid Brun (French Avenue EDP 100 ml), Piero's
+# canonical test product, has 1 publishable offer (Parfumzentrum
+# 34.99 EUR, PR #1141). Passo 2 adds a second and third offer from
+# already-active stores: Sabina in the companion workflow,
+# Easycosmetic here. No new store is activated (Perfumemarket stays
+# out).
+#
+# Why Easycosmetic (verified live, 2026-12-11 ~11:25 CET):
+# - Product page live: "French Avenue Liquid Brun Eau de Parfum Spray
+#   (100 ml)", article 104158, 25.99 EUR, JSON-LD Product.offers
+#   OutOfStock ("Ausverkauft"):
+#   https://www.easycosmetic.de/french-avenue/liquid-brun/french-avenue-liquid-brun-edp-vapo.aspx
+#   Two days earlier a crawl showed it InStock at 26.99 EUR: stock
+#   moves, and the refresh path will catch the restock.
+# - Store easycosmetic-de is active in the seed and the worker is
+#   already processing its queue (521 fetch jobs queued, diagnosis
+#   run #17), but it has 0 active offers: this connector has never
+#   promoted an offer in production, so this is its first real
+#   promotion attempt. If the record stays in staging, the workflow
+#   fails with the exact recorded reason - report it, do not improvise
+#   connector fixes.
+# - An out_of_stock offer is still publishable when fresh and valid
+#   (availability gate accepts in_stock and out_of_stock); it must be
+#   shown as out of stock. At 25.99 EUR it would be the best price in
+#   the comparison.
+#
+# Mechanism: exact replica of PR #1141 (Parfumzentrum). This workflow
+# calls the same function the worker calls for a queued fetch job:
+# app.workers.legacy_runtime.handle_legacy_fetch({store_id,
+# external_product_id: URL}). It stages the record, resolves the
+# canonical variant (matcher; GTIN 6291108730001 is deliberately NOT
+# used - Notino fixture only), validates every gate and calls
+# promote_offer() only if all pass. Unmatched/invalid rows stay in
+# staging with their reason; nothing is hand-written. The workflow
+# then re-reads the offer and requires active, fresh (<24h), EUR,
+# price > 0, Liquid Brun variant, before printing
+# LIQUID_BRUN_FETCH=PASS. promote_offer() is idempotent.
+#
+# Risks (honest):
+# - On a connector failure one failure is recorded; quarantine needs
+#   5 consecutive failures, so one attempt cannot quarantine the
+#   store - but the workflow fails loudly with the exact error.
+# - If matching/validation fails (e.g. currency_explicit), the row
+#   stays in staging and the workflow fails with the recorded reason;
+#   that is the gate working, not a bug to bypass.
+# - The fetch hits the retailer's live page once, exactly as the
+#   queued worker fetch would; no protection bypass, no store
+#   reactivation, no deploy, no code change.
+#
+# After the run:
+# - Verify live search returns the Easycosmetic offer:
+#   https://scenthunter.fly.dev/api/catalog/search?q=Liquid%20Brun
+# - Re-run the read-only freshness diagnosis (Liquid Brun spot check).
+#
+# Notes: workflow_dispatch only; permissions contents: read; the only
+# secret is FLY_API_TOKEN, used only to reach the app machine over
+# SSH. Single retailer URL, single product.
+
+name: Fetch Liquid Brun at Easycosmetic (synchronous)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-liquid-brun-fetch-easycosmetic
+  cancel-in-progress: true
+
+jobs:
+  fetch:
+    name: Fetch Liquid Brun at easycosmetic-de
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Verify Fly access and worker machine state
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLY_API_TOKEN" || {
+            echo "::error::FLY_API_TOKEN repository secret is missing."
+            exit 1
+          }
+          machines_json="$(flyctl machine list --app scenthunter --json)"
+          MACHINES_JSON="$machines_json" python3 - <<'PYEOF'
+          import json, os, sys
+          machines = json.loads(os.environ["MACHINES_JSON"])
+          for m in machines:
+              group = (m.get("config") or {}).get("metadata", {}).get("fly_process_group", "")
+              print("MACHINE group=" + group + " id=" + str(m.get("id")) + " state=" + str(m.get("state")))
+          workers = [m for m in machines
+                     if (m.get("config") or {}).get("metadata", {}).get("fly_process_group") == "worker"
+                     and m.get("state") == "started"]
+          if not workers:
+              print("::error::No started worker machine found for app scenthunter.", file=sys.stderr)
+              sys.exit(1)
+          print("WORKER_MACHINE_STARTED=" + str(len(workers)))
+          PYEOF
+
+      - name: Fetch Liquid Brun synchronously and verify the offer
+        shell: bash
+        run: |
+          set -euo pipefail
+          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
+          test -n "$machine_id" || { echo "No started app machine found for Liquid Brun fetch." >&2; exit 1; }
+
+          python_script="$(cat <<'PY'
+          import sys
+          from sqlalchemy import func, select, text
+          from app.db import make_session_factory
+
+          URL = "https://www.easycosmetic.de/french-avenue/liquid-brun/french-avenue-liquid-brun-edp-vapo.aspx"
+          # Seed legacy variant id for Liquid Brun (proven: the freshness
+          # diagnosis spot check resolves it to f183012f via this id).
+          # GTIN 6291108730001 is deliberately NOT used: it appears only in
+          # Notino test fixtures and is not proven for this variant.
+          LIQUID_BRUN_LEGACY_VARIANT_ID = "VAR-f87146c82d167f4c"
+
+          factory = make_session_factory()
+          session = factory()
+          row = session.execute(
+              text("SELECT id::text, status FROM stores WHERE slug=:slug"),
+              {"slug": "easycosmetic-de"},
+          ).fetchone()
+          if row is None:
+              print("ERROR: no store row for easycosmetic-de", file=sys.stderr)
+              raise SystemExit(1)
+          store_id, status = row
+          if status != "active":
+              print(
+                  f"ERROR: refusing fetch for easycosmetic-de with status='{status}'; "
+                  "reinstate it explicitly with reinstate_connector(confirmed=True) after "
+                  "verifying the connector.",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+          print("STORE_EASYCOSMETIC_DE=active")
+
+          # Liquid Brun canonical variants: seed legacy variant id UNION
+          # fragrance name contains "liquid" and "brun" (same name
+          # resolution as the Hawas Kobra spot check).
+          from app.models import (
+              Brand,
+              Fragrance,
+              LegacyVariantIdMap,
+              ProductVariant,
+          )
+
+          legacy_ids = session.execute(
+              select(LegacyVariantIdMap.product_variant_id).where(
+                  LegacyVariantIdMap.legacy_variant_id
+                  == LIQUID_BRUN_LEGACY_VARIANT_ID
+              )
+          ).scalars().all()
+          name_rows = session.execute(
+              select(ProductVariant.id, Fragrance.name, Brand.name)
+              .join(Fragrance, ProductVariant.fragrance_id == Fragrance.id)
+              .join(Brand, Fragrance.brand_id == Brand.id)
+              .where(
+                  func.lower(Fragrance.name).contains("liquid", autoescape=True),
+                  func.lower(Fragrance.name).contains("brun", autoescape=True),
+              )
+          ).all()
+          liquid_brun_variant_ids = {str(v) for v in legacy_ids} | {
+              str(variant_id) for variant_id, _, _ in name_rows
+          }
+          print("LIQUID_BRUN_VARIANTS=" + str(len(liquid_brun_variant_ids)))
+          print("LIQUID_BRUN_VARIANT_IDS=" + ",".join(sorted(liquid_brun_variant_ids)))
+          if not liquid_brun_variant_ids:
+              print("ERROR: no Liquid Brun canonical variant found.", file=sys.stderr)
+              raise SystemExit(1)
+          session.close()
+
+          # Synchronous fetch through the exact worker path: the same
+          # function the worker calls for a queued fetch job
+          # (legacy_runtime._dispatch("fetch")). No queue, no new code.
+          from app.workers.legacy_runtime import handle_legacy_fetch
+
+          try:
+              result = handle_legacy_fetch(
+                  {"store_id": store_id, "external_product_id": URL}
+              )
+          except Exception as exc:
+              print(
+                  f"FETCH_ERROR type={type(exc).__name__} error={exc}",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+          print("FETCH_RESULT status=" + str(result.get("status")))
+          print("FETCH_RESULT offer_id=" + str(result.get("offer_id")))
+          print("FETCH_RESULT product_variant_id=" + str(result.get("product_variant_id")))
+          print("FETCH_RESULT reason=" + str(result.get("reason")))
+          if result.get("status") != "promoted" or not result.get("offer_id"):
+              print(
+                  "ERROR: fetch did not promote an offer "
+                  f"(status={result.get('status')}, reason={result.get('reason')}). "
+                  "The record stays in staging for review; do not bypass the gate.",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+
+          # Re-read the promoted offer and confirm it is active, fresh,
+          # EUR, priced, and linked to a Liquid Brun variant.
+          session = factory()
+          offer = session.execute(
+              text("""
+                  SELECT status, captured_at, price, currency,
+                         product_variant_id::text AS variant_id
+                  FROM offers WHERE id = :offer_id
+              """),
+              {"offer_id": result["offer_id"]},
+          ).fetchone()
+          if offer is None:
+              print("ERROR: promoted offer row not found.", file=sys.stderr)
+              raise SystemExit(1)
+          offer_status, captured_at, price, currency, variant_id = offer
+          print(
+              "OFFER status=" + str(offer_status)
+              + " captured_at=" + str(captured_at)
+              + " price=" + str(price)
+              + " currency=" + str(currency)
+              + " variant_id=" + str(variant_id)
+          )
+          fresh = session.execute(
+              text("""
+                  SELECT (captured_at >= now() - interval '24 hours')
+                  FROM offers WHERE id = :offer_id
+              """),
+              {"offer_id": result["offer_id"]},
+          ).scalar_one()
+          session.close()
+          if offer_status != "active":
+              print(f"ERROR: offer status is '{offer_status}', not active.", file=sys.stderr)
+              raise SystemExit(1)
+          if not fresh:
+              print("ERROR: offer captured_at is not within 24 hours.", file=sys.stderr)
+              raise SystemExit(1)
+          if currency != "EUR" or price is None or float(price) <= 0:
+              print(f"ERROR: offer price/currency invalid (price={price}, currency={currency}).", file=sys.stderr)
+              raise SystemExit(1)
+          if str(variant_id) not in liquid_brun_variant_ids:
+              print(
+                  f"ERROR: offer variant {variant_id} is not a Liquid Brun variant.",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+          print("LIQUID_BRUN_FETCH=PASS")
+          PY
+          )"
+          encoded="$(printf '%s' "$python_script" | base64 -w0)"
+          remote_command="sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'"
+          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 300 2>&1)" || {
+            printf '%s\n' "$remote_output" >&2
+            exit 1
+          }
+          printf '%s\n' "$remote_output"
+          grep -Fq "LIQUID_BRUN_FETCH=PASS" <<< "$remote_output" || {
+            echo "Remote Liquid Brun fetch did not complete successfully." >&2
+            exit 1
+          }
+
+      - name: Confirm fetch boundary
+        run: echo "LIQUID_BRUN_FETCHED_AT_EASYCOSMETIC_DE; offer promoted and verified fresh. Re-run the read-only freshness diagnosis to verify the Liquid Brun spot check, then verify live search."
