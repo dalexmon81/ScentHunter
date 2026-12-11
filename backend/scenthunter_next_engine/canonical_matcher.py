@@ -696,6 +696,43 @@ class CanonicalMatcher:
                 and concentration_candidates
                 and len(concentration_candidates) < len(candidates)
             ):
+                # An exact name/alias claim by a different concentration
+                # is a conflict, not something a concentration-stripped
+                # fallback form may override: Sabina's EDP Intense page
+                # is titled "The Most Wanted Intense", which is the EDT
+                # product's exact alias, while stripping "eau de parfum"
+                # from the EDP canonical name produces the same form.
+                # Resolving that to either product would re-create the
+                # Passo 3 wrong-concentration association, so fail
+                # closed exactly as before the stripped forms existed.
+                # Stripped forms still match when no exact alias of
+                # another concentration claims the title.
+                strict_ids = {
+                    product.product_id
+                    for product, _variants in strict_candidates
+                }
+                # Only when the concentration-matching candidate has
+                # no exact claim of its own: products sharing one bare
+                # canonical name (Habit Rouge EDP/EDT) are all exact
+                # claims and explicit concentration still disambiguates
+                # them, as before.
+                conflicting_strict = tuple(
+                    product.product_id
+                    for product, _variants in candidates
+                    if product.product_id in strict_ids
+                    and _explicit_concentration(product.concentration)
+                    != offer_concentration
+                ) if not any(
+                    product.product_id in strict_ids
+                    for product, _variants in concentration_candidates
+                ) else ()
+                if conflicting_strict:
+                    return OfferMatch(
+                        offer=offer,
+                        status=MatchStatus.UNRESOLVED,
+                        reason="canonical_concentration_conflict",
+                        candidate_product_ids=conflicting_strict,
+                    )
                 candidates = concentration_candidates
             elif len(candidates) == 1:
                 product_concentration = _explicit_concentration(
