@@ -1,0 +1,150 @@
+# Controlled repair: Sabina Azzaro The Most Wanted wrong associations
+# (Passo 3, 2026-12-11). Pages 11526 (EDP Intense) and 22609 (EDT
+# Intense) are linked to the wrong variants; page 22565 (Parfum) is
+# correct and only asserted. See
+# backend/scripts/repair_sabina_azzaro_most_wanted.py for the guards.
+#
+# Safety: workflow_dispatch only, dry-run by default. apply and
+# with_edt_alias are explicit opt-ins; with_edt_alias records a human
+# 'verified' attestation and needs its own data decision. refetch
+# re-runs the two pages through handle_legacy_fetch (the exact worker
+# path) after detach. Prerequisite: the promote_offer NULL-variant
+# patch must be deployed before refetch, otherwise re-promotion is
+# rejected and the offers stay inactive (safe, retryable).
+# Wake the Fly app machine first (visit https://scenthunter.fly.dev):
+# the fetch step refuses to start one automatically.
+
+name: Repair Sabina Azzaro Most Wanted associations
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Detach the two wrong associations (default dry-run)"
+        type: boolean
+        default: false
+      with_edt_alias:
+        description: "Also insert verified EDT bare-title alias (data decision)"
+        type: boolean
+        default: false
+      refetch:
+        description: "Re-fetch pages 11526 and 22609 after detach"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-sabina-azzaro-repair
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    name: Detach and optionally re-fetch Sabina Azzaro pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Verify Fly access and app machine state
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLY_API_TOKEN" || {
+            echo "::error::FLY_API_TOKEN repository secret is missing."
+            exit 1
+          }
+          machine_id="$(flyctl machine list --app scenthunter --json | python3 -c 'import json,sys; ms=json.load(sys.stdin); s=[m for m in ms if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(s[0]["id"] if s else "")')"
+          test -n "$machine_id" || {
+            echo "::error::No started app machine; visit https://scenthunter.fly.dev to wake it, then re-run."
+            exit 1
+          }
+          echo "APP_MACHINE=$machine_id" >> "$GITHUB_ENV"
+
+      - name: Upload repair script to the app machine
+        shell: bash
+        run: |
+          set -euo pipefail
+          flyctl ssh sftp shell --app scenthunter <<'EOF'
+          cd /tmp
+          put backend/scripts/repair_sabina_azzaro_most_wanted.py
+          EOF
+
+      - name: Run repair (dry-run unless apply=true)
+        shell: bash
+        env:
+          APPLY: ${{ inputs.apply }}
+          WITH_EDT_ALIAS: ${{ inputs.with_edt_alias }}
+        run: |
+          set -euo pipefail
+          args=""
+          if [ "$APPLY" = "true" ]; then args="$args --apply"; fi
+          if [ "$WITH_EDT_ALIAS" = "true" ]; then args="$args --with-edt-alias"; fi
+          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/repair_sabina_azzaro_most_wanted.py$args'"
+          flyctl ssh console --app scenthunter --select=false -C "$remote_command"
+
+      - name: Re-fetch the two pages through the worker path
+        if: ${{ inputs.refetch }}
+        shell: bash
+        env:
+          WITH_EDT_ALIAS: ${{ inputs.with_edt_alias }}
+        run: |
+          set -euo pipefail
+          python_script="$(cat <<'PY'
+          import os, sys
+          from sqlalchemy import or_, select
+          from app.db import make_session_factory
+          from app.models import Store, StoreProduct
+          from app.workers.legacy_runtime import handle_legacy_fetch
+
+          factory = make_session_factory()
+          with factory() as session:
+              store = session.scalar(select(Store).where(Store.slug == "sabina-es"))
+              targets = {}
+              for page_id in ("11526", "22609"):
+                  needle = f"/{page_id}-"
+                  rows = session.scalars(select(StoreProduct).where(
+                      StoreProduct.store_id == store.id,
+                      or_(StoreProduct.external_product_id.contains(needle),
+                          StoreProduct.canonical_url.contains(needle)),
+                  )).all()
+                  if len(rows) != 1:
+                      print(f"ERROR page {page_id}: {len(rows)} StoreProducts", file=sys.stderr)
+                      raise SystemExit(1)
+                  targets[page_id] = rows[0].canonical_url or rows[0].external_product_id
+              store_id = str(store.id)
+
+          failures = []
+          for page_id, url in targets.items():
+              result = handle_legacy_fetch(
+                  {"store_id": store_id, "external_product_id": url})
+              print(f"REFETCH page={page_id} status={result.get('status')} "
+                    f"offer_id={result.get('offer_id')} reason={result.get('reason')}")
+              if result.get("status") != "promoted":
+                  # EDT (22609) may legitimately stay pending without the
+                  # verified alias; EDP (11526) must promote.
+                  if page_id == "11526" or os.environ.get("WITH_EDT_ALIAS") == "true":
+                      failures.append(page_id)
+                  else:
+                      print("NOTE page 22609 pending without alias: expected, "
+                            "offer stays inactive until the alias decision.")
+          if failures:
+              print(f"ERROR refetch not promoted for pages {failures}", file=sys.stderr)
+              raise SystemExit(1)
+          print("REPAIR_REFETCH=PASS")
+          PY
+          )"
+          printf '%s' "$python_script" > /tmp/repair_refetch.py
+          flyctl ssh sftp shell --app scenthunter <<'EOF'
+          cd /tmp
+          put /tmp/repair_refetch.py
+          EOF
+          remote_command="/bin/sh -lc 'cd /app/backend && WITH_EDT_ALIAS=$WITH_EDT_ALIAS PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/repair_refetch.py'"
+          flyctl ssh console --app scenthunter --select=false -C "$remote_command"
