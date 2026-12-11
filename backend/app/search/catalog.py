@@ -294,20 +294,14 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
         group["offers"].extend(offers_by_variant.get(variant.id, []))
 
     results = list(grouped.values())
-    # Public search is a shopping surface: never show catalog-only products
-    # or bottle sizes unless at least one currently verified offer exists.
-    # Canonical variants remain stored in PostgreSQL and become visible as soon
-    # as a fresh, validated retailer offer is promoted.
+    # Public search is a shopping surface: a product is published only when
+    # at least one currently verified offer exists for it. Once published,
+    # every catalog-known bottle format of that fragrance/concentration is
+    # listed (owner rule, 2026-12-11): the product card shows the format
+    # choices, and a format without a verified retailer offer yet stays
+    # visible with an empty retailer list instead of silently disappearing.
     visible_results = []
     for group in results:
-        verified_sizes = {
-            offer.get("size_ml") for offer in group["offers"]
-            if offer.get("size_ml") is not None
-        }
-        group["formats"] = [
-            item for item in group["formats"]
-            if item.get("size_ml") in verified_sizes
-        ]
         if not group["offers"] or not group["formats"]:
             continue
         group["formats"].sort(key=lambda item: item["size_ml"])
