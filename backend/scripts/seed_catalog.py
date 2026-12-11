@@ -131,6 +131,50 @@ def extract_variant_gtin(variant: dict) -> str | None:
     return next(iter(normalized), None)
 
 
+FORMAT_FLAG_FIELDS = ("is_tester", "is_refill", "is_gift_set", "is_mini")
+
+
+def variant_format_flags(variant: dict) -> dict[str, bool]:
+    """Return explicit sellable-format flags for a seed variant.
+
+    Seed variants are regular bottles unless a flag says otherwise: the
+    canonical key built in main() already treats an absent flag as False.
+    Persisting None instead made almost every seeded variant unmatchable
+    by the deterministic database matcher, which requires the variant
+    format to be explicitly regular (identity flags are False for a
+    normal retailer title, and None is not False). Azzaro The Most
+    Wanted Sabina re-fetch, 2026-12-11: both pages fell through to the
+    legacy matcher and stopped at canonical_concentration_conflict.
+    """
+    flags: dict[str, bool] = {}
+    for field in FORMAT_FLAG_FIELDS:
+        value = variant.get(field)
+        if value is not None and not isinstance(value, bool):
+            raise ValueError(f"{field} must be a boolean when supplied: {value!r}")
+        flags[field] = bool(value)
+    return flags
+
+
+def reconcile_variant_format_flags(variant_row, variant: dict, source_id: str) -> None:
+    """Fill missing format flags on an existing seeded variant.
+
+    Only NULLs are filled (with the seed value, or False when the seed
+    omits the flag), so re-running the seed at deploy time backfills
+    variants created before flags were persisted. A non-NULL value is
+    never overwritten by an absent seed flag; an explicit seed value
+    that contradicts the stored one still stops the seed.
+    """
+    flags = variant_format_flags(variant)
+    for field in FORMAT_FLAG_FIELDS:
+        existing = getattr(variant_row, field)
+        if existing is None:
+            setattr(variant_row, field, flags[field])
+        elif variant.get(field) is not None and existing != flags[field]:
+            raise RuntimeError(
+                f"Legacy variant ID {source_id} has conflicting {field} metadata."
+            )
+
+
 def get_or_create_brand(session: Session, normalized_name: str, name: str) -> Brand:
     """Resolve an existing brand by either canonical name or unique slug.
 
@@ -385,10 +429,7 @@ def main() -> int:
                             fragrance_id=fragrance.id,
                             concentration=concentration,
                             size_ml=int(size) if size not in (None, "") else None,
-                            is_tester=variant.get("is_tester"),
-                            is_refill=variant.get("is_refill"),
-                            is_gift_set=variant.get("is_gift_set"),
-                            is_mini=variant.get("is_mini"),
+                            **variant_format_flags(variant),
                             gtin=gtin,
                             canonical_key=str(variant.get("canonical_key") or key[:320]),
                         )
@@ -403,15 +444,9 @@ def main() -> int:
                                     f"Legacy variant ID {source_id} already has a different GTIN."
                                 )
                             variant_row.gtin = gtin
-                        for field in ("is_tester", "is_refill", "is_gift_set", "is_mini"):
-                            incoming = variant.get(field)
-                            existing = getattr(variant_row, field)
-                            if incoming is not None:
-                                if existing is not None and existing != incoming:
-                                    raise RuntimeError(
-                                        f"Legacy variant ID {source_id} has conflicting {field} metadata."
-                                    )
-                                setattr(variant_row, field, incoming)
+                        reconcile_variant_format_flags(
+                            variant_row, variant, source_id
+                        )
 
                     if gtin:
                         evidence = session.scalar(select(ProductVariantGtin).where(
