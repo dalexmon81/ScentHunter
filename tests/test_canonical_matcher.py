@@ -474,6 +474,22 @@ class CanonicalMatcherTests(unittest.TestCase):
         self.assertEqual(result.status, MatchStatus.UNRESOLVED)
         self.assertEqual(result.reason, "verified_gtin_size_conflict")
 
+    def test_spray_format_suffix_matches_exact_canonical_name(self):
+        # Easycosmetic title (Liquid Brun, 2026-12-11): "spray" is a format
+        # descriptor; without stripping it the exact-name match failed with
+        # no_exact_canonical_name_and_brand_match.
+        result = self.matcher.match(
+            RetailerOffer(
+                retailer="easycosmetic",
+                raw_name="French Avenue Liquid Brun Eau de Parfum Spray (100 ml)",
+                brand_raw="French Avenue",
+                size_ml=100,
+            )
+        )
+        self.assertEqual(result.status, MatchStatus.MATCHED)
+        self.assertEqual(result.canonical_product_id, "P-LIQUID-BASE")
+        self.assertEqual(result.canonical_variant_id, "V-LIQUID-100")
+
 
 if __name__ == "__main__":
     unittest.main()

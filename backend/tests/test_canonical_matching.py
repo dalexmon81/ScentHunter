@@ -752,6 +752,53 @@ class CanonicalMatchingTests(unittest.TestCase):
                     {self.fragrance.id},
                 )
 
+    def test_known_retailer_id_refetch_ignores_trailing_gender_suffix(self):
+        # Parfumzentrum titles end with "(man)": re-fetching an already
+        # associated product must not conflict on the gender descriptor
+        # (Liquid Brun, 2026-12-11: retailer_identity_metadata_conflict).
+        offer = Offer(
+            id=uuid4(), store_id=self.store.id, product_variant_id=self.variant.id,
+            external_product_id="KNOWN-GENDER", url="https://example.de/p/1",
+            price="89.90", currency="EUR", availability="in_stock",
+            source="fixture", status="active",
+        )
+        self.session.add(offer)
+        self.session.commit()
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id,
+            external_product_id="KNOWN-GENDER",
+            record={
+                "brand_raw": "Dior",
+                "raw_name": "Dior Sauvage Eau De Parfum 100 ml (man)",
+                "concentration": "Eau de Parfum",
+                "size_ml": 100,
+            },
+        )
+        self.assertEqual(result.match.product_variant_id, self.variant.id)
+        self.assertEqual(result.match.method, "store_external_id")
+
+    def test_known_retailer_id_still_conflicts_on_different_fragrance(self):
+        offer = Offer(
+            id=uuid4(), store_id=self.store.id, product_variant_id=self.variant.id,
+            external_product_id="KNOWN-OTHER", url="https://example.de/p/2",
+            price="89.90", currency="EUR", availability="in_stock",
+            source="fixture", status="active",
+        )
+        self.session.add(offer)
+        self.session.commit()
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id,
+            external_product_id="KNOWN-OTHER",
+            record={
+                "brand_raw": "Dior",
+                "raw_name": "Dior Homme Eau De Parfum 100 ml (man)",
+                "concentration": "Eau de Parfum",
+                "size_ml": 100,
+            },
+        )
+        self.assertIsNone(result.match)
+        self.assertIn("fragrance", result.reason)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -627,6 +627,16 @@ def availability_from_product_page(soup, jsonld_offer=None):
         "producto no disponible",
         "producto agotado",
         "articulo agotado",
+        # English storefront (/en/ URLs): "Product out of stock. Do you
+        # want us to let you know when it's available?" (Liquid Brun page,
+        # 2026-12-11). Without these, an English out-of-stock page fell
+        # through to the cross-sell "Add to cart" buttons below.
+        "product out of stock",
+        "this product is not available",
+        "product not available",
+        # Italian storefront (/it/ URLs).
+        "prodotto non disponibile",
+        "prodotto esaurito",
     )
     if any(marker in product_text for marker in unavailable_markers):
         return "out_of_stock", "sabina_product_unavailable_message"
@@ -694,6 +704,13 @@ def availability_from_product_page(soup, jsonld_offer=None):
                 has_disabled_purchase = True
             else:
                 has_purchase = True
+
+    # An explicit structured OutOfStock signal must not be overridden by a
+    # generic purchase control: purchase_roots spans the whole <main>, so
+    # cross-sell "Add to cart" buttons ("Customers who buy this item also
+    # bought") otherwise mark a sold-out product as in_stock.
+    if explicit_out_of_stock:
+        return "out_of_stock", "sabina_html_availability"
 
     if has_purchase:
         return "in_stock", "sabina_purchase_control"
