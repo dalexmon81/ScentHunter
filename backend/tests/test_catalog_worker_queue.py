@@ -181,6 +181,35 @@ class FetchFairnessTests(unittest.TestCase):
         self.assertEqual(normal["stage_2"], "refresh")
         self.assertEqual(normal["param_2"], 1)
 
+class InactiveStoreSkipTests(unittest.TestCase):
+    """claim_next must not spend a worker turn on a job whose store is not active.
+
+    Diagnosis run #15: the fetch queue head is dominated by quarantined
+    stores (notino-fr 82 jobs, bplatz 51) and every fetch turn was wasted
+    on a job failing terminally at the first attempt, because every stage
+    handler raises before doing any work when the store is not active
+    (see postgres_queue._active_store_condition).
+    """
+
+    def test_known_store_statuses(self):
+        from app.workers.postgres_queue import _store_status_claimable
+
+        self.assertTrue(_store_status_claimable("active"))
+        # Unknown store (no row / no store_id): claimable, fail closed.
+        self.assertTrue(_store_status_claimable(None))
+        for status in ("quarantined", "inactive", "paused"):
+            with self.subTest(status=status):
+                self.assertFalse(_store_status_claimable(status))
+
+    def test_condition_sql_keeps_unknown_store_and_requires_active(self):
+        from sqlalchemy.dialects import postgresql
+
+        from app.workers.postgres_queue import _active_store_condition, _stores
+
+        store = _stores.alias("queue_claim_store")
+        compiled = _active_store_condition(store).compile(dialect=postgresql.dialect())
+        self.assertIn("IS NULL", str(compiled))
+        self.assertIn("active", list(compiled.params.values()))
 
 
 if __name__ == "__main__":
