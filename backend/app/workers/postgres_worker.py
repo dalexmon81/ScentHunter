@@ -8,11 +8,11 @@ import signal
 import socket
 import time
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.exc import SQLAlchemyError
 from app.models import Offer, Store
 from app.connectors.legacy_scrapers import STORE_SLUGS
@@ -72,13 +72,25 @@ def _schedule_active_offer_refresh(session_factory) -> None:
         return
     try:
         with session_factory() as session:
+            # Only offers approaching the 24h publishability expiry need a
+            # refresh job. Enqueueing every active offer every 30 minutes
+            # flooded the queue (60+ queued refreshes on 2026-12-11) and
+            # already-expired backlog starved offers expiring soon, e.g.
+            # Azzaro EDT Intense 100 ml at Parfumzentrum expired unrefreshed.
+            # Offers captured 12-24h ago go first (oldest first); already
+            # expired offers follow, also oldest first.
+            now = datetime.now(timezone.utc)
             rows = session.execute(select(
                 Store.slug, Offer.store_id, Offer.external_product_id, Offer.url
             ).join(Store).where(
                 Store.status == "active", Store.slug.in_(("notino-fr", *tuple(STORE_SLUGS))),
                 Offer.status == "active",
-                Offer.external_product_id.is_not(None)
-            ).order_by(Offer.captured_at.asc()).limit(200)).all()
+                Offer.external_product_id.is_not(None),
+                Offer.captured_at < now - timedelta(hours=12),
+            ).order_by(
+                case((Offer.captured_at >= now - timedelta(hours=24), 0), else_=1),
+                Offer.captured_at.asc(),
+            ).limit(200)).all()
         for store_slug, store_id, external_product_id, product_url in rows:
             # Bplatz legacy rows use GTIN as external_product_id; its parser fetches
             # by product URL. Keep canonical identity unchanged and refresh by URL.
