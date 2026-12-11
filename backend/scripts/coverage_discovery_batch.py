@@ -287,8 +287,11 @@ def _discover_candidates(store_slug, query, limit):
     return urls
 
 
-def run_batch(session_factory, targets, *, apply, max_candidates, max_fetches, sleep_seconds):
+def run_batch(session_factory, targets, *, apply, max_candidates, max_fetches, sleep_seconds, deadline=None):
     """targets: dicts with store_slug/query/label. Returns outcome counts."""
+    if deadline is not None and time.monotonic() >= deadline:
+        print("CHUNK_TIME_LIMIT reached before start; all targets deferred")
+        return Counter({"deferred_time_limit": len(targets)})
     from app.connectors.base import ConnectorUnavailable
     from app.workers.legacy_runtime import handle_legacy_fetch
 
@@ -301,6 +304,10 @@ def run_batch(session_factory, targets, *, apply, max_candidates, max_fetches, s
     fetches = 0
     blocked_stores = set()
     for target in targets:
+        if deadline is not None and time.monotonic() >= deadline:
+            print("CHUNK_TIME_LIMIT reached; remaining targets deferred to next run")
+            outcomes["deferred_time_limit"] += 1
+            break
         slug = target["store_slug"]
         label = target["label"]
         if slug in blocked_stores:
@@ -370,11 +377,20 @@ def main(argv=None):
     )
     parser.add_argument("--apply", action="store_true", help="actually fetch (default dry-run)")
     parser.add_argument("--max-fragrances", type=int, default=5)
+    # Small chunks: the Fly app machine auto-stops without HTTP
+    # traffic (min_machines_running=0) and kills a long background
+    # batch after a few minutes (observed twice 11 Dec 2026).
+    # Each run must finish well inside that window and print its
+    # full log; re-running continues where the holes remain.
+    parser.add_argument("--max-cells", type=int, default=5,
+                        help="fill-holes: (store, fragrance) targets per run")
+    parser.add_argument("--max-minutes", type=float, default=3.0,
+                        help="stop starting new targets after this many minutes")
     parser.add_argument("--max-candidates", type=int, default=40)
     parser.add_argument("--max-fetches", type=int, default=120)
     parser.add_argument("--sleep-seconds", type=float, default=1.0)
     args = parser.parse_args(argv)
-    if args.max_fragrances < 1 or args.max_candidates < 1 or args.max_fetches < 1:
+    if args.max_fragrances < 1 or args.max_candidates < 1 or args.max_fetches < 1 or args.max_cells < 1 or args.max_minutes <= 0:
         parser.error("caps must be positive")
 
     from app.db import make_session_factory
@@ -395,7 +411,7 @@ def main(argv=None):
                 "query": t["query"],
                 "label": f"hole {t['brand']} {t['fragrance']} cells={len(t['cells'])}",
             }
-            for t in hole_fragrance_targets(rows)
+            for t in hole_fragrance_targets(rows)[: args.max_cells]
         ]
     else:
         targets = [
@@ -416,6 +432,7 @@ def main(argv=None):
         max_candidates=args.max_candidates,
         max_fetches=args.max_fetches,
         sleep_seconds=args.sleep_seconds,
+        deadline=time.monotonic() + args.max_minutes * 60,
     )
     print("OUTCOMES " + " ".join(f"{k}={v}" for k, v in sorted(outcomes.items())))
 
