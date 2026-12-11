@@ -574,3 +574,81 @@ class RetailerTitleFormsTests(unittest.TestCase):
             "The Most Wanted Intense", "Azzaro", 50, "Eau de Toilette"))
         self.assertEqual(result.status, MatchStatus.UNRESOLVED)
         self.assertEqual(result.reason, "canonical_concentration_conflict")
+
+
+class ExactAliasConcentrationGuardTests(unittest.TestCase):
+    """Passo 3 guard: when the short title is another product's exact
+    alias, the concentration-stripped form must not resolve it.
+
+    Sabina's EDP Intense page is titled "The Most Wanted Intense" with
+    explicit concentration Eau de Parfum; that title is the EDT
+    product's catalogued alias, so the legacy matcher must stay
+    UNRESOLVED instead of matching either concentration.
+    """
+
+    def setUp(self):
+        self.fixture_dir = Path(tempfile.mkdtemp(prefix="scenthunter-test-"))
+        self.addCleanup(
+            lambda: __import__("shutil").rmtree(self.fixture_dir,
+                                                ignore_errors=True))
+        catalog = {
+            "products": [
+                {"product_id": "P-TMW-EDP", "brand_name": "Azzaro",
+                 "canonical_name":
+                     "The Most Wanted Eau de Parfum Intense",
+                 "concentration": "Eau de Parfum",
+                 "aliases": ["The Most Wanted Eau de Parfum Intense"]},
+                {"product_id": "P-TMW-EDT", "brand_name": "Azzaro",
+                 "canonical_name":
+                     "The Most Wanted Eau de Toilette Intense",
+                 "concentration": "Eau de Toilette Intense",
+                 "aliases": ["The Most Wanted Intense",
+                             "The Most Wanted Eau de Toilette Intense"]},
+                {"product_id": "P-TMW-PARFUM", "brand_name": "Azzaro",
+                 "canonical_name": "The Most Wanted Parfum",
+                 "concentration": "Parfum Intense",
+                 "aliases": ["The Most Wanted Parfum Intense"]},
+            ],
+            "variants": [
+                {"variant_id": "V-TMW-EDP-50", "product_id": "P-TMW-EDP",
+                 "size_ml": 50, "aliases": ["Azzaro The Most Wanted"]},
+                {"variant_id": "V-TMW-EDT-50", "product_id": "P-TMW-EDT",
+                 "size_ml": 50, "aliases": ["The Most Wanted Intense"]},
+                {"variant_id": "V-TMW-PARFUM-50",
+                 "product_id": "P-TMW-PARFUM", "size_ml": 50,
+                 "aliases": ["Azzaro The Most Wanted Parfum"]},
+            ],
+        }
+        self.catalog_path = self.fixture_dir / "product_catalog.json"
+        self.catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+        self.matcher = CanonicalMatcher(
+            CatalogRepository.from_file(self.catalog_path))
+
+    def offer(self, name, concentration):
+        return RetailerOffer(retailer="sabina", raw_name=name,
+                             brand_raw="Azzaro", size_ml=50,
+                             concentration=concentration)
+
+    def test_intense_title_edp_does_not_match_edt_alias(self):
+        result = self.matcher.match(self.offer(
+            "The Most Wanted Intense", "Eau de Parfum"))
+        self.assertEqual(result.status, MatchStatus.UNRESOLVED)
+        self.assertEqual(result.reason, "canonical_concentration_conflict")
+
+    def test_intense_title_edt_matches_edt_variant(self):
+        result = self.matcher.match(self.offer(
+            "The Most Wanted Intense", "Eau de toilette"))
+        self.assertEqual(result.status, MatchStatus.MATCHED)
+        self.assertEqual(result.canonical_variant_id, "V-TMW-EDT-50")
+
+    def test_bare_title_edt_does_not_match_parfum_variant(self):
+        result = self.matcher.match(self.offer(
+            "The Most Wanted", "Eau de toilette"))
+        self.assertEqual(result.status, MatchStatus.UNRESOLVED)
+        self.assertEqual(result.reason, "canonical_concentration_conflict")
+
+    def test_bare_title_parfum_matches_parfum_variant(self):
+        result = self.matcher.match(self.offer(
+            "The Most Wanted", "Parfum"))
+        self.assertEqual(result.status, MatchStatus.MATCHED)
+        self.assertEqual(result.canonical_variant_id, "V-TMW-PARFUM-50")
