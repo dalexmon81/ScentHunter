@@ -66,3 +66,22 @@ def test_hole_targets_group_cells_per_store_and_fragrance():
         ("parfumzentrum-de", 2),
     ]
     assert all(t["query"] == "Azzaro Most Wanted" for t in targets)
+
+
+
+def test_run_batch_expired_deadline_defers_without_db():
+    import time as _time
+
+    def no_db():
+        raise AssertionError("expired chunk must not touch the DB")
+
+    outcomes = batch.run_batch(
+        no_db,
+        targets=[{"store_slug": "sabina-es", "query": "x", "label": "hole x"}],
+        apply=True,
+        max_candidates=1,
+        max_fetches=1,
+        sleep_seconds=0,
+        deadline=_time.monotonic() - 1,
+    )
+    assert outcomes["deferred_time_limit"] == 1
