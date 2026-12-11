@@ -53,12 +53,22 @@ def _fragrance_name_from_title(title: str, brand: str | None) -> str:
     brand. Only the literal, source-supplied brand phrase is removed.
     """
     normalized_title = normalize_text(title)
-    normalized_brand = normalize_brand(brand or "")
-    if normalized_brand and normalized_title.startswith(normalized_brand + " "):
-        return normalized_title[len(normalized_brand) + 1:]
-    attribution = f" by {normalized_brand}" if normalized_brand else ""
-    if attribution and attribution in f" {normalized_title} ":
-        normalized_title = normalized_title.split(attribution, 1)[0].strip()
+    # Retailer titles carry the full brand attribution ("Christian Dior
+    # Sauvage ... (man)") while the catalog brand is the alias target
+    # ("Dior"): strip either the raw brand phrase or its normalized alias,
+    # longest first, never a substring.
+    brand_forms = sorted(
+        {normalize_text(brand or ""), normalize_brand(brand or "")} - {""},
+        key=len, reverse=True,
+    )
+    for brand_form in brand_forms:
+        if normalized_title.startswith(brand_form + " "):
+            return normalized_title[len(brand_form) + 1:]
+    for brand_form in brand_forms:
+        attribution = f" by {brand_form}"
+        if attribution in f" {normalized_title} ":
+            normalized_title = normalized_title.split(attribution, 1)[0].strip()
+            break
     return normalized_title
 
 
@@ -188,11 +198,28 @@ def _fragrance_ids_for_alias(
     normalized = normalize_fragrance_name(fragrance_value)
     alias_forms = {normalized, normalize_text(fragrance_value)}
     ids = set()
-    for fragrance in session.scalars(
+    fragrances = session.scalars(
         select(Fragrance).where(Fragrance.brand_id.in_(brand_ids))
-    ).all():
+    ).all()
+    for fragrance in fragrances:
         if normalize_fragrance_name(fragrance.name) == normalized:
             ids.add(fragrance.id)
+    if not ids:
+        # Parfumzentrum titles end with a gender descriptor ("... 100 ml
+        # (man)"/"(woman)") that survives normalize_fragrance_name, so the
+        # deterministic match derived "wanted man" against catalog "wanted"
+        # and every such hole fell through to the legacy matcher
+        # (fill-holes 2026-12-11). Exact match above runs first, so a
+        # fragrance genuinely named e.g. "212 Men" still matches itself;
+        # only when nothing matches exactly is the trailing descriptor
+        # dropped on both sides.
+        stripped = _without_trailing_gender_suffix(normalized)
+        if stripped != normalized:
+            for fragrance in fragrances:
+                if _without_trailing_gender_suffix(
+                    normalize_fragrance_name(fragrance.name)
+                ) == stripped:
+                    ids.add(fragrance.id)
     ids.update(session.scalars(
         select(FragranceAlias.fragrance_id).where(
             FragranceAlias.normalized_alias.in_(alias_forms),
