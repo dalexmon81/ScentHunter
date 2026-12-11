@@ -53,6 +53,16 @@ on:
         required: true
         default: "5"
         type: string
+      max_cells:
+        description: "Fill-holes only: (store, fragrance) targets per run (small chunk)"
+        required: true
+        default: "5"
+        type: string
+      max_minutes:
+        description: "Stop starting new targets after this many minutes"
+        required: true
+        default: "3"
+        type: string
 
 permissions:
   contents: read
@@ -71,6 +81,8 @@ jobs:
       MODE: ${{ inputs.mode }}
       APPLY: ${{ inputs.apply }}
       MAX_FRAGRANCES: ${{ inputs.max_fragrances }}
+      MAX_CELLS: ${{ inputs.max_cells }}
+      MAX_MINUTES: ${{ inputs.max_minutes }}
 
     steps:
       - name: Check out
@@ -91,6 +103,10 @@ jobs:
             echo "::error::Invalid mode $MODE"; exit 1;; esac
           case "$MAX_FRAGRANCES" in ''|*[!0-9]*)
             echo "::error::max_fragrances must be a positive integer"; exit 1;; esac
+          case "$MAX_CELLS" in ''|*[!0-9]*)
+            echo "::error::max_cells must be a positive integer"; exit 1;; esac
+          case "$MAX_MINUTES" in ''|*[!0-9.]*)
+            echo "::error::max_minutes must be a positive number"; exit 1;; esac
           machine_id="$(flyctl machine list --app scenthunter --json | python3 -c 'import json,sys; ms=json.load(sys.stdin); s=[m for m in ms if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(s[0]["id"] if s else "")')"
           test -n "$machine_id" || {
             echo "::error::No started app machine; visit https://scenthunter.fly.dev to wake it, then re-run."
@@ -106,7 +122,7 @@ jobs:
           launcher="$(cat <<EOF
           #!/bin/sh
           cd /app/backend || { echo 97 > "$exit_file"; exit 97; }
-          /app/.venv/bin/python -u scripts/coverage_discovery_batch.py $MODE $apply_flag --max-fragrances $MAX_FRAGRANCES > "$log_file" 2>&1
+          /app/.venv/bin/python -u scripts/coverage_discovery_batch.py $MODE $apply_flag --max-fragrances $MAX_FRAGRANCES --max-cells $MAX_CELLS --max-minutes $MAX_MINUTES > "$log_file" 2>&1
           echo \$? > "$exit_file"
           EOF
           )"
@@ -118,9 +134,15 @@ jobs:
           # Poll with short execs until the exit file appears.
           # Deadline 25 minutes; transient exec failures are retried,
           # the batch keeps running on the machine regardless.
-          deadline=$(( $(date +%s) + 1500 ))
+          deadline=$(( $(date +%s) + 600 ))
           poll_failures=0
           while :; do
+            # Keepalive: fly.toml auto_stop_machines="stop" with
+            # min_machines_running=0 stops the machine after a few
+            # minutes without HTTP traffic, killing the background
+            # batch (observed twice 11 Dec 2026, contact lost after
+            # ~4 min of exec polling; exec is not HTTP traffic).
+            curl -fsS -o /dev/null --max-time 15 https://scenthunter.fly.dev/ || true
             sleep 20
             state="$(flyctl machine exec "$machine_id" \
               "sh -c 'cat $exit_file 2>/dev/null || echo RUNNING'" \
@@ -144,7 +166,7 @@ jobs:
                 ;;
             esac
             if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "::error::Batch did not finish within 25 minutes; it may still be running on the machine. Partial log follows."
+              echo "::error::Batch did not finish within 10 minutes; it may still be running on the machine. Partial log follows."
               flyctl machine exec "$machine_id" "sh -c 'cat $log_file 2>/dev/null || true'" \
                 --app scenthunter --timeout 60 || true
               exit 1
