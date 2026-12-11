@@ -18,8 +18,18 @@
 # blocks (ConnectorUnavailable) is stopped, not retried.
 # Requires the coverage_discovery_batch script merged and deployed.
 # Upload via web UI (integration lacks workflows permission).
+#
+# Execution model: the batch runs in BACKGROUND on the app machine,
+# writing to /tmp/coverage-batch-<run_id>.log (+ .exit with the exit
+# code); the workflow polls with short execs until the exit file
+# appears, then prints the full log. A single synchronous
+# `flyctl machine exec` dies with HTTP 408 after ~66s regardless of
+# --timeout (observed twice on fill-holes apply=true, 11 Dec 2026:
+# the remote command kept applying work but the workflow saw only
+# the 408 and lost the per-cell outcomes). Short targeted fetches
+# stay synchronous; this batch does not fit in one exec.
 
-name: Coverage holes + discovery batch (synchronous)
+name: Coverage holes + discovery batch (background + polling)
 
 on:
   workflow_dispatch:
@@ -55,7 +65,7 @@ jobs:
   batch:
     name: Coverage/discovery batch
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     env:
       FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       MODE: ${{ inputs.mode }}
@@ -69,7 +79,7 @@ jobs:
       - name: Install Fly CLI
         uses: superfly/flyctl-actions/setup-flyctl@master
 
-      - name: Run batch on the app machine
+      - name: Run batch in background on the app machine and poll
         shell: bash
         run: |
           set -euo pipefail
@@ -88,12 +98,65 @@ jobs:
           }
           apply_flag=""
           if [ "$APPLY" = "true" ]; then apply_flag="--apply"; fi
-          remote_command="sh -c 'cd /app/backend && /app/.venv/bin/python scripts/coverage_discovery_batch.py $MODE $apply_flag --max-fragrances $MAX_FRAGRANCES'"
-          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 600 2>&1)" || {
-            printf '%s\n' "$remote_output" >&2
-            exit 1
-          }
+          log_file="/tmp/coverage-batch-${GITHUB_RUN_ID}.log"
+          exit_file="/tmp/coverage-batch-${GITHUB_RUN_ID}.exit"
+          # Launcher script for the machine, base64 to avoid quoting
+          # traps through flyctl machine exec. -u: unbuffered output
+          # so the log grows while the batch runs.
+          launcher="$(cat <<EOF
+          #!/bin/sh
+          cd /app/backend || { echo 97 > "$exit_file"; exit 97; }
+          /app/.venv/bin/python -u scripts/coverage_discovery_batch.py $MODE $apply_flag --max-fragrances $MAX_FRAGRANCES > "$log_file" 2>&1
+          echo \$? > "$exit_file"
+          EOF
+          )"
+          launcher_b64="$(printf '%s\n' "$launcher" | base64 -w0)"
+          echo "Launching batch in background on machine $machine_id (mode=$MODE apply=$APPLY); log=$log_file"
+          flyctl machine exec "$machine_id" \
+            "sh -c 'echo $launcher_b64 | base64 -d > /tmp/coverage-batch-launcher.sh && rm -f $exit_file $log_file && nohup sh /tmp/coverage-batch-launcher.sh >/dev/null 2>&1 </dev/null & echo launched'" \
+            --app scenthunter --timeout 60
+          # Poll with short execs until the exit file appears.
+          # Deadline 25 minutes; transient exec failures are retried,
+          # the batch keeps running on the machine regardless.
+          deadline=$(( $(date +%s) + 1500 ))
+          poll_failures=0
+          while :; do
+            sleep 20
+            state="$(flyctl machine exec "$machine_id" \
+              "sh -c 'cat $exit_file 2>/dev/null || echo RUNNING'" \
+              --app scenthunter --timeout 60 2>/dev/null | tr -d '[:space:]')" || state=""
+            case "$state" in
+              RUNNING)
+                poll_failures=0
+                echo "Batch still running ($(date -u +%H:%M:%S) UTC)..."
+                ;;
+              ''|*[!0-9]*)
+                poll_failures=$((poll_failures + 1))
+                echo "Poll failed ($poll_failures in a row); batch state unknown, retrying..."
+                if [ "$poll_failures" -ge 10 ]; then
+                  echo "::error::Lost contact with the app machine while polling; the batch may still be running there. Check $log_file on the machine, then re-run diagnose."
+                  exit 1
+                fi
+                ;;
+              *)
+                echo "Batch finished with exit code $state; full log follows."
+                break
+                ;;
+            esac
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Batch did not finish within 25 minutes; it may still be running on the machine. Partial log follows."
+              flyctl machine exec "$machine_id" "sh -c 'cat $log_file 2>/dev/null || true'" \
+                --app scenthunter --timeout 60 || true
+              exit 1
+            fi
+          done
+          remote_output="$(flyctl machine exec "$machine_id" \
+            "sh -c 'cat $log_file'" --app scenthunter --timeout 60)"
           printf '%s\n' "$remote_output"
+          if [ "$state" != "0" ]; then
+            echo "Remote batch exited with code $state." >&2
+            exit 1
+          fi
           if [ "$MODE" != "diagnose" ]; then
             grep -Fq "COVERAGE_DISCOVERY_BATCH=PASS" <<< "$remote_output" || {
               echo "Remote batch did not complete successfully." >&2
