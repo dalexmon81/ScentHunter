@@ -20,6 +20,14 @@ price history is already appended on every promotion
 differentiator accumulates silently from Fase 0 at zero extra cost.
 
 Kill switch: SCENTHUNTER_AUTOMATION_ENABLED=0.
+
+Fase 1 acceleration (2026-12-12, coverage 47/548): cycle sleep 30->15 min
+and chunk 5->8 targets, but per-target candidates 40->15 so one target
+cannot eat the whole fetch budget; fetch cap (60), 2s between fetches and
+the 6h blocked-retailer cooldown are unchanged. Still one sequential
+thread: peak memory is unchanged, only the duty cycle rises. All pacing
+env values are hard-clamped in pacing_config() so a typo cannot hammer
+retailers or the 1GB machine.
 """
 from __future__ import annotations
 
@@ -99,6 +107,58 @@ def automation_enabled() -> bool:
     }
 
 
+# Fase 1 pacing defaults + hard clamps. The clamps are the safety contract:
+# no env value can raise retailer load or cycle length past these bounds.
+PACING_DEFAULTS = {
+    "chunk": 8,            # targets per cycle (was 5)
+    "max_minutes": 8,      # cycle deadline (unchanged)
+    "max_candidates": 15,  # candidate URLs per target (was 40: breadth > depth)
+    "max_fetches": 60,     # product fetches per cycle (unchanged)
+}
+PACING_LIMITS = {  # (min, max)
+    "chunk": (1, 10),
+    "max_minutes": (1, 10),
+    "max_candidates": (1, 20),
+    "max_fetches": (1, 80),
+}
+SLEEP_SECONDS = 2.0  # between fetches, never lowered by env
+RSS_SKIP_MB = 850    # worker alone near the 1GB machine limit: skip cycle
+
+
+def pacing_config(env: dict | None = None) -> dict:
+    """Clamped pacing from env (defaults: Fase 1 accelerated, still polite)."""
+    env = os.environ if env is None else env
+    config = {}
+    for key, default in PACING_DEFAULTS.items():
+        raw = str(env.get(f"SCENTHUNTER_AUTOMATION_{key.upper()}", "")).strip()
+        try:
+            value = int(raw) if raw else default
+        except ValueError:
+            value = default
+        low, high = PACING_LIMITS[key]
+        config[key] = min(high, max(low, value))
+    config["sleep_seconds"] = SLEEP_SECONDS
+    config["cooldown_hours"] = COOLDOWN_HOURS
+    return config
+
+
+def parse_rss_mb(status_text: str) -> int | None:
+    """VmRSS from /proc/self/status text, in MB (None if absent)."""
+    for line in status_text.splitlines():
+        if line.startswith("VmRSS:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                return int(parts[1]) // 1024
+    return None
+
+
+def worker_rss_mb() -> int | None:
+    try:
+        return parse_rss_mb(Path("/proc/self/status").read_text())
+    except OSError:
+        return None
+
+
 # ---------------------------------------------------------------- DB state
 def _load_batch_module():
     """Load scripts/coverage_discovery_batch.py (not a package) by path."""
@@ -149,9 +209,19 @@ def _ledger(session, kind: str, detail: dict) -> None:
 def run_automation_cycle(session_factory, *, now: datetime | None = None) -> dict:
     """One rotation chunk. Returns the outcome dict written to the ledger."""
     now = now or datetime.now(timezone.utc)
+    pacing = pacing_config()
+    chunk = pacing["chunk"]
+    max_minutes = pacing["max_minutes"]
+    rss_mb = worker_rss_mb()
+    if rss_mb is not None and rss_mb >= RSS_SKIP_MB:
+        # 1GB machine shared with uvicorn: never push it into OOM for
+        # coverage. Skip this cycle; cursor/mode stay put, next cycle
+        # retries. Logged, not ledgered (DB write under memory pressure
+        # is exactly what we avoid).
+        log.warning("AUTOMATION cycle skipped: worker RSS %sMB >= %sMB",
+                    rss_mb, RSS_SKIP_MB)
+        return {"mode": "skipped_memory", "rss_mb": rss_mb, "outcomes": {}}
     batch = _load_batch_module()
-    chunk = env_int("SCENTHUNTER_AUTOMATION_CHUNK", 5)
-    max_minutes = env_int("SCENTHUNTER_AUTOMATION_MAX_MINUTES", 8)
 
     with session_factory() as session, session.begin():
         mode_index = _get_state(session, "mode_index", 0)
@@ -178,7 +248,9 @@ def run_automation_cycle(session_factory, *, now: datetime | None = None) -> dic
 
     outcomes = batch.run_batch(
         session_factory, targets, apply=True,
-        max_candidates=40, max_fetches=60, sleep_seconds=2.0,
+        max_candidates=pacing["max_candidates"],
+        max_fetches=pacing["max_fetches"],
+        sleep_seconds=pacing["sleep_seconds"],
         deadline=time.monotonic() + max_minutes * 60,
     )
     outcome = {k: int(v) for k, v in sorted(outcomes.items())}
@@ -194,7 +266,7 @@ def run_automation_cycle(session_factory, *, now: datetime | None = None) -> dic
         "mode": mode, "cursor_before": cursor,
         "cursor_after": next_cursor(cursor, chunk, len(all_targets)),
         "targets_total": len(all_targets), "targets_run": len(targets),
-        "outcomes": outcome,
+        "outcomes": outcome, "pacing": pacing, "rss_mb": rss_mb,
     }
     with session_factory() as session, session.begin():
         _set_state(session, f"cursor:{mode}", detail["cursor_after"])
