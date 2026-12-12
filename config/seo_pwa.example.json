@@ -1,0 +1,11 @@
+{
+  "enabled": false,
+  "base_url": "https://scenthunter.fly.dev",
+  "languages": ["it", "fr", "de", "en", "nl"],
+  "default_language": "it",
+  "sitemap_path": "/sitemap.xml",
+  "pwa": {"enabled": false, "manifest": "/manifest.webmanifest",
+          "service_worker": "/service-worker.js",
+          "push_alerts": false,
+          "note": "push solo dopo account/GDPR Fase 9 e consenso esplicito"}
+}
