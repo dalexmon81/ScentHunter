@@ -439,7 +439,13 @@ def main(argv=None):
                 "query": t["query"],
                 "label": f"discovery {t['brand']} {t['fragrance']}",
             }
-            for t in zero_fragrance_targets(rows, args.max_fragrances)
+            # Rotate like fill-holes: without offset every discovery
+            # run retries the same first fragrances and never advances
+            # through the ~510 zero variants (run #26: 0 promotions,
+            # same targets would repeat forever).
+            for t in rotate(
+                zero_fragrance_targets(rows, 10**9), args.offset
+            )[: args.max_fragrances]
             for slug in COVERAGE_STORE_SLUGS
         ]
 
