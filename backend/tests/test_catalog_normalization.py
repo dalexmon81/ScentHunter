@@ -208,3 +208,20 @@ class NormalizationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpanishConcentrationTests(unittest.TestCase):
+    def test_sabina_spanish_concentration_field_values(self):
+        # Sabina (ES) explicit field / titles in Spanish stayed
+        # incomplete: none of these phrases were recognised.
+        self.assertEqual(extract_concentration("Agua de Perfume"), "edp")
+        self.assertEqual(extract_concentration("Agua de Colonia"), "edc")
+        self.assertEqual(extract_concentration("Extracto de Perfume"), "extrait")
+        self.assertEqual(extract_concentration("Perfume"), "parfum")
+        self.assertEqual(
+            extract_concentration("The Most Wanted Perfume Spray"), "parfum")
+        self.assertEqual(
+            normalize_fragrance_name("The Most Wanted Perfume Spray"),
+            "the most wanted")
+        # Generic Spanish use inside a name stays unknown.
+        self.assertIsNone(extract_concentration("Perfume para hombre"))

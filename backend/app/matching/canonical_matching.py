@@ -22,7 +22,8 @@ from app.models import (
     ProductVariant, ProductVariantAlias, ProductVariantGtin, Store, StoreProduct,
 )
 from app.catalog.normalization import (
-    build_identity, extract_concentration, normalize_brand, normalize_fragrance_name,
+    build_identity, extract_concentration, extract_size_from_text,
+    normalize_brand, normalize_fragrance_name,
     normalize_gtin, normalize_retailer_product_id, normalize_text,
 )
 
@@ -377,6 +378,13 @@ def resolve_canonical_variant(
         extract_concentration(str(title), market=record.get("market") or record.get("country")) if title else None
     )
     size_ml = record.get("size_ml")
+    if not size_ml and title:
+        # Same explicit-source derivation as concentration above:
+        # Parfumzentrum titles carry "... 100 ml (man)" even when the
+        # scraper size attribute is missing. extract_size_from_text
+        # only accepts one unambiguous volume, so multi-size/set
+        # titles stay incomplete instead of guessing.
+        size_ml = extract_size_from_text(str(title))
     if not all((brand_value, fragrance_value, concentration, size_ml, title)):
         return CanonicalMatchResult(None, "incomplete_variant_identity")
 
