@@ -37,7 +37,7 @@ class CanonicalSQLitePostgresImporterTests(unittest.TestCase):
                 "CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"
             ))
             connection.execute(text(
-                "INSERT INTO alembic_version (version_num) VALUES ('0008_remove_dead_run_tables')"
+                "INSERT INTO alembic_version (version_num) VALUES ('0009_automation_state')"
             ))
 
         cls.brand_id = uuid.uuid4()
