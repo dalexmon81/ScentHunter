@@ -38,9 +38,23 @@ class Country(unittest.TestCase):
         self.assertEqual([o["store"] for o in sort_offers_by_total(offers)],
                          ["c", "b", "a"])
     def test_unverified_never_invented(self):
-        r = shipping_for("easycosmetic-de", "DE", "50")
-        self.assertIsNone(r["total_price"])
-        self.assertEqual(r["shipping_label"], "spedizione non verificata")
+        # Solo combinazioni davvero senza regola verificata: totale None.
+        for slug, dest, price in [("easycosmetic-de", "DE", "54.99"),
+                                  ("sabina-es", "CH", "30"),
+                                  ("parfumzentrum-de", "CH", "37.98"),
+                                  ("notino-de", "LU", "50")]:
+            r = shipping_for(slug, dest, price)
+            self.assertIsNone(r["total_price"], (slug, dest))
+            self.assertIsNone(r["shipping_cost"], (slug, dest))
+            self.assertEqual(r["shipping_status"], "unverified")
+            self.assertEqual(r["shipping_label"], "spedizione non verificata")
+        # Parfumzentrum NL NON e' piu' non verificata: 12,20 verificata
+        # da screenshot Piero 2026-12-12, quindi 37,98+12,20=50,18 e'
+        # un totale verificato, non inventato (vecchio test integrity stale).
+        r = shipping_for("parfumzentrum-de", "NL", "37.98")
+        self.assertEqual((r["shipping_cost"], r["total_price"],
+                          r["shipping_status"]),
+                         ("12.20", "50.18", "verified_rule"))
 
 if __name__ == "__main__":
     unittest.main()
