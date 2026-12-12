@@ -276,6 +276,243 @@ def diagnose(session, now):
     return rows
 
 
+
+# ------------------------------------------------- rescue worker DB hooks
+# Fase 1 (2026-12-12): app.workers.automation._run_rescue expects these
+# hooks on this module. Without them the ledger honestly records
+# rescue.skipped=pending_hooks_missing and coverage stays 54/548.
+# Contract: _pending_rows/_catalog_variants are READ-ONLY exports of
+# already-stored facts (zero retailer requests); the only write path is
+# canonical_matching_gate, which re-verifies identity through the
+# existing canonical matcher + persistence gates before promoting.
+RESCUE_PENDING_LIMIT = 500  # bounded export; rescue dedupes + caps 50/cycle
+RESCUE_EVIDENCE_MAX_AGE_HOURS = 24  # promote_offer stamps captured_at=now,
+# so stale raw evidence must never be promoted as if freshly fetched.
+
+
+def _first(payload, fields):
+    for field in fields:
+        value = payload.get(field)
+        if value is not None and not (isinstance(value, str) and not value.strip()):
+            return value
+    return None
+
+
+def _pending_row_dict(store_slug, raw_id, external_product_id, reason,
+                      updated_at, payload):
+    """Pure export shape consumed by fase1_next_matching/rescue_pass.
+
+    Field aliases mirror app.offers.normalization so stored payloads
+    from any connector export identically. Nothing is inferred here:
+    missing facts stay None and the matcher keeps the row pending.
+    """
+    payload = payload if isinstance(payload, dict) else {}
+    return {
+        "ingestion_raw_id": str(raw_id),
+        "store": store_slug,
+        "store_slug": store_slug,
+        "sku": external_product_id or _first(
+            payload, ("sku", "retailer_product_id", "product_id", "id")),
+        "external_product_id": external_product_id,
+        "brand": _first(payload, ("brand_raw", "brand", "brand_name",
+                                  "brandName", "manufacturer")),
+        "name": _first(payload, ("raw_name", "name", "title",
+                                 "product_name", "productName")),
+        "title": _first(payload, ("title", "raw_name", "name",
+                                  "product_name", "productName")),
+        "concentration": _first(payload, ("concentration",
+                                          "concentration_raw")),
+        "size_ml": _first(payload, ("size_ml", "sizeMl", "volume_ml",
+                                    "volumeMl", "format_ml", "formatMl")),
+        "url": _first(payload, ("product_url", "productUrl", "url",
+                                "link", "canonical_url")),
+        "reason": reason,
+        "updated_at": updated_at.isoformat() if updated_at else None,
+        # kept for the gate only; rescue matching never reads price
+        "_payload": payload,
+    }
+
+
+def _pending_rows(session, limit=RESCUE_PENDING_LIMIT):
+    """Pending stored facts for the 3 fixed retailers, newest first."""
+    from sqlalchemy import select
+
+    from app.models import IngestionRaw, Store
+
+    limit = max(1, min(int(limit), 1000))
+    rows = session.execute(
+        select(Store.slug, IngestionRaw)
+        .join(Store, IngestionRaw.store_id == Store.id)
+        .where(
+            Store.slug.in_(COVERAGE_STORE_SLUGS),
+            Store.status == "active",
+            IngestionRaw.status == "pending",
+        )
+        .order_by(IngestionRaw.updated_at.desc(), IngestionRaw.id)
+        .limit(limit)
+    ).all()
+    return [
+        _pending_row_dict(slug, raw.id, raw.external_product_id,
+                          raw.rejection_reason, raw.updated_at,
+                          raw.raw_payload)
+        for slug, raw in rows
+    ]
+
+
+def _variant_dict(variant_id, brand, fragrance, concentration, size_ml,
+                  aliases=()):
+    return {
+        "id": str(variant_id),
+        "brand": brand,
+        "name": fragrance,
+        "aliases": sorted({a for a in aliases if a}),
+        "concentration": concentration,
+        "size_ml": size_ml,
+    }
+
+
+def _catalog_variants(session):
+    """All catalog variants in matcher shape, verified aliases only."""
+    from sqlalchemy import select
+
+    from app.models import Brand, Fragrance, FragranceAlias, ProductVariant
+
+    aliases = {}
+    for fragrance_id, alias in session.execute(
+        select(FragranceAlias.fragrance_id, FragranceAlias.alias_text).where(
+            FragranceAlias.verification_status.in_(("verified", "legacy"))
+        )
+    ).all():
+        aliases.setdefault(fragrance_id, []).append(alias)
+    return [
+        _variant_dict(variant.id, brand.name, fragrance.name,
+                      variant.concentration, variant.size_ml,
+                      aliases.get(fragrance.id, ()))
+        for variant, fragrance, brand in session.execute(
+            select(ProductVariant, Fragrance, Brand)
+            .join(Fragrance, ProductVariant.fragrance_id == Fragrance.id)
+            .join(Brand, Fragrance.brand_id == Brand.id)
+            .order_by(Brand.name, Fragrance.name,
+                      ProductVariant.concentration,
+                      ProductVariant.size_ml, ProductVariant.id)
+        ).all()
+    ]
+
+
+def _evidence_fresh(updated_at, now=None):
+    """Raw evidence must be <24h old to promote (freshness gate)."""
+    if updated_at is None:
+        return False
+    if isinstance(updated_at, str):
+        try:
+            updated_at = datetime.fromisoformat(
+                updated_at.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+    now = now or datetime.now(timezone.utc)
+    if updated_at.tzinfo is None:
+        updated_at = updated_at.replace(tzinfo=timezone.utc)
+    age = now - updated_at
+    return timedelta(0) <= age < timedelta(
+        hours=RESCUE_EVIDENCE_MAX_AGE_HOURS)
+
+
+def _gate_record(row, proposal):
+    """Canonical-matcher record enriched ONLY with explicit facts.
+
+    Concentration/size come from the proposal, which extracted them
+    from explicit title/field/slug values; brand/title/url/price stay
+    exactly as stored. The canonical matcher re-decides from scratch.
+    """
+    payload = dict(row.get("_payload") or {})
+    record = {
+        **payload,
+        "brand": row.get("brand") or payload.get("brand"),
+        "title": row.get("title") or row.get("name"),
+        "concentration": proposal.get("concentration"),
+        "size_ml": proposal.get("size_ml"),
+        "product_url": row.get("url") or payload.get("product_url"),
+        "external_product_id": row.get("external_product_id"),
+    }
+    return {k: v for k, v in record.items() if v is not None}
+
+
+def canonical_matching_gate(session_factory, row, proposal) -> bool:
+    """ONLY promotion path for rescue proposals. Fail-closed.
+
+    Promotes iff ALL hold, in one transaction: store is a fixed active
+    retailer; raw row still pending; evidence <24h; canonical matcher
+    independently resolves to the SAME variant the rescue proposed;
+    stored price is explicit-currency EUR >0 with explicit
+    availability and absolute URL (normalize_offer + promote_offer
+    gates). Any doubt returns False and the row stays pending.
+    """
+    from decimal import Decimal
+    from uuid import UUID
+
+    slug = row.get("store_slug") or row.get("store")
+    if slug not in COVERAGE_STORE_SLUGS:
+        return False
+    if proposal.get("status") != "propose" or not proposal.get("variant_id"):
+        return False
+    if not _evidence_fresh(row.get("updated_at")):
+        return False
+    try:
+        raw_id = UUID(str(row["ingestion_raw_id"]))
+        proposed_variant_id = UUID(str(proposal["variant_id"]))
+    except (KeyError, ValueError):
+        return False
+
+    from app.matching.canonical_matching import resolve_canonical_variant
+    from app.models import IngestionRaw, Store
+    from app.offers.normalization import normalize_offer
+    from app.offers.persistence import promote_offer, record_match
+
+    record = _gate_record(row, proposal)
+    with session_factory() as session, session.begin():
+        raw = session.get(IngestionRaw, raw_id)
+        if raw is None or raw.status != "pending":
+            return False
+        store = session.get(Store, raw.store_id)
+        if store is None or store.slug != slug or store.status != "active":
+            return False
+        canonical = resolve_canonical_variant(
+            session, store_id=store.id,
+            external_product_id=raw.external_product_id, record=record)
+        if (canonical.match is None
+                or canonical.match.product_variant_id != proposed_variant_id):
+            return False
+        payload = row.get("_payload") or {}
+        if not payload.get("currency_explicit"):
+            return False
+        try:
+            normalized = normalize_offer(record, retailer=slug)
+        except (TypeError, ValueError):
+            return False
+        if (normalized.currency != "EUR"
+                or not isinstance(normalized.price, Decimal)
+                or not normalized.price.is_finite()
+                or normalized.price <= 0
+                or normalized.availability not in ("in_stock", "out_of_stock")
+                or not normalized.product_url):
+            return False
+        record_match(
+            session, ingestion_raw_id=raw_id,
+            product_variant_id=proposed_variant_id,
+            method="fase1_rescue_canonical_gate",
+            confidence=canonical.match.confidence,
+            reason=proposal.get("reason") or "unique_explicit_identity",
+        )
+        promote_offer(
+            session, ingestion_raw_id=raw_id, price=normalized.price,
+            currency=normalized.currency, url=normalized.product_url,
+            availability=normalized.availability,
+            source=str(record.get("source") or f"{slug}_rescue"),
+            confidence=canonical.match.confidence,
+        )
+    return True
+
+
 # ---------------------------------------------------------------- fetching
 def _discover_candidates(store_slug, query, limit):
     """Search one retailer for one query via its legacy connector."""
