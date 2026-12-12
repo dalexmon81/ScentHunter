@@ -1,4 +1,9 @@
-# ScentHunter Fly.io configuration
+# ScentHunter Fly.io configuration — Fase 0 (2026-12-12)
+# Approved by Piero: always-on machine ~7 EUR/month + automation.
+# ONE machine runs app + worker together: two process groups meant two
+# machines (worker group never auto-stops), doubling the always-on cost.
+# 1GB shared-cpu-1x Amsterdam ~= $6.95/month. If OOM is observed, bump
+# memory to "2gb" (~$13.19/month) — that needs a new spend decision.
 
 app = "scenthunter"
 primary_region = "ams"
@@ -9,14 +14,22 @@ primary_region = "ams"
   release_command = "/bin/sh -lc 'cd /app/backend && /app/.venv/bin/alembic upgrade head'"
 
 [processes]
-  app = "sh -c 'cd /app/backend && /app/.venv/bin/uvicorn postgres_main:app --host 0.0.0.0 --port 8080'"
-  worker = "sh -c 'cd /app/backend && /app/.venv/bin/python -m app.workers.postgres_worker'"
+  # Worker in background, uvicorn in foreground: if uvicorn dies the
+  # machine restarts both; worker death is logged and the automation
+  # cursor in DB makes restart resume, never restart from zero.
+  app = "sh -c 'cd /app/backend && /app/.venv/bin/python -m app.workers.postgres_worker & exec /app/.venv/bin/uvicorn postgres_main:app --host 0.0.0.0 --port 8080'"
 
 [build]
 
 [env]
   SCENTHUNTER_QUEUE_BACKEND = "postgres"
   SCENTHUNTER_CATALOG_REQUIRE_POSTGRESQL = "1"
+  # Fase 0 automation: discovery/fill-holes rotation + refresh + daily
+  # diagnosis, no manual launches. Kill switch: set to "0".
+  SCENTHUNTER_AUTOMATION_ENABLED = "1"
+  SCENTHUNTER_AUTOMATION_CYCLE_MINUTES = "30"
+  SCENTHUNTER_AUTOMATION_MAX_MINUTES = "8"
+  SCENTHUNTER_AUTOMATION_CHUNK = "5"
   # Controlled first ingestion: start with one known product; expand only after validation.
   SCENTHUNTER_DISCOVERY_QUERIES_ORIOUDH = "Liquid Brun"
   # Controlled PerfumeMarket pilot: validated live Shopify product URL, parsed generically.
@@ -27,13 +40,13 @@ primary_region = "ams"
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = "stop"
+  auto_stop_machines = "off"
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
   processes = ["app"]
 
 
 [[vm]]
-  memory = "2gb"
+  memory = "1gb"
   cpu_kind = "shared"
   cpus = 1
