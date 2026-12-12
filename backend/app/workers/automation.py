@@ -21,6 +21,12 @@ differentiator accumulates silently from Fase 0 at zero extra cost.
 
 Kill switch: SCENTHUNTER_AUTOMATION_ENABLED=0.
 
+Fase 1 rescue pass (2026-12-12): after each batch, stored pending facts
+are reprocessed by app.workers.rescue_pass (zero extra retailer fetches,
+propose-only; promotion only via the batch module's canonical-matching
+gate hook when present, otherwise dry-run counting in the ledger).
+Kill switch: SCENTHUNTER_RESCUE_ENABLED=0.
+
 Fase 1 acceleration (2026-12-12, coverage 47/548): cycle sleep 30->15 min
 and chunk 5->8 targets, but per-target candidates 40->15 so one target
 cannot eat the whole fetch budget; fetch cap (60), 2s between fetches and
@@ -205,6 +211,45 @@ def _ledger(session, kind: str, detail: dict) -> None:
     )
 
 
+def _run_rescue(session_factory, batch, cooldowns, now) -> dict:
+    """Bounded rescue pass; never raises into the automation cycle.
+
+    Production hooks expected on coverage_discovery_batch (added with the
+    DB pending export): _pending_rows(session) -> retailer fact dicts,
+    _catalog_variants(session) -> variant dicts, and optionally
+    canonical_matching_gate(session_factory, row, proposal) -> bool.
+    Missing hooks = honest skip in the ledger, not a crash and not a
+    silent pretend-success.
+    """
+    try:
+        from app.workers.rescue_pass import rescue_config, run_rescue_pass
+
+        config = rescue_config()
+        if not config["enabled"]:
+            return {"enabled": False}
+        if not (hasattr(batch, "_pending_rows")
+                and hasattr(batch, "_catalog_variants")):
+            return {"enabled": True, "skipped": "pending_hooks_missing"}
+        with session_factory() as session:
+            pending_rows = batch._pending_rows(session)
+            variants = batch._catalog_variants(session)
+        with session_factory() as session, session.begin():
+            seen = _get_state(session, "rescue_seen_keys", []) or []
+        gate = None
+        if hasattr(batch, "canonical_matching_gate"):
+            gate = lambda row, proposal: batch.canonical_matching_gate(
+                session_factory, row, proposal)
+        summary = run_rescue_pass(
+            pending_rows, variants, gate=gate, cooldowns=cooldowns,
+            seen_keys=seen, config=config, now=now)
+        with session_factory() as session, session.begin():
+            _set_state(session, "rescue_seen_keys", summary.pop("seen_keys", []))
+        return summary
+    except Exception as exc:  # rescue must never break coverage rotation
+        log.exception("AUTOMATION rescue pass failed")
+        return {"enabled": True, "error": type(exc).__name__}
+
+
 # ---------------------------------------------------------------- cycle
 def run_automation_cycle(session_factory, *, now: datetime | None = None) -> dict:
     """One rotation chunk. Returns the outcome dict written to the ledger."""
@@ -262,11 +307,13 @@ def run_automation_cycle(session_factory, *, now: datetime | None = None) -> dic
                 now + timedelta(hours=COOLDOWN_HOURS)
             ).isoformat()
 
+    rescue = _run_rescue(session_factory, batch, cooldowns, now)
     detail = {
         "mode": mode, "cursor_before": cursor,
         "cursor_after": next_cursor(cursor, chunk, len(all_targets)),
         "targets_total": len(all_targets), "targets_run": len(targets),
         "outcomes": outcome, "pacing": pacing, "rss_mb": rss_mb,
+        "rescue": rescue,
     }
     with session_factory() as session, session.begin():
         _set_state(session, f"cursor:{mode}", detail["cursor_after"])
