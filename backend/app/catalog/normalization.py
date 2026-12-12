@@ -76,6 +76,10 @@ _CONCENTRATION_ALIASES = {
     # correct retailer association read as a concentration conflict.
     "parfum intense": "parfum",
     "estratto di profumo": "extrait",
+    # Sabina (ES) explicit concentration field / titles in Spanish.
+    "agua de perfume": "edp",
+    "agua de colonia": "edc",
+    "extracto de perfume": "extrait",
     "acqua di profumo": "edp",
     "acqua di toilette": "edt",
     "acqua di colonia": "edc",
@@ -236,8 +240,12 @@ def extract_concentration(value: str | None, *, market: str | None = None) -> st
                 return concentration
     for phrase in _CONCENTRATION_PATTERNS:
         if phrase == "parfum":
-            if normalized == "parfum" or re.search(
-                r"(?<!\w)parfum(?:\s+(?:natural\s+)?(?:spray|vap|vapo|vaporisateur))?"
+            # "parfum" (FR/DE) and Spanish "perfume" are generic words:
+            # accept only as entire value or trailing concentration
+            # marker (optionally spray/vapo and/or size), never inside
+            # a fragrance name.
+            if normalized in {"parfum", "perfume"} or re.search(
+                r"(?<!\w)(?:parfum|perfume)(?:\s+(?:natural\s+)?(?:spray|vap|vapo|vaporisateur))?"
                 r"(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?$",
                 normalized,
             ):
@@ -338,7 +346,7 @@ def normalize_fragrance_name(value: str | None) -> str:
         if token in removable:
             index += 1
             continue
-        if token == "parfum" and (
+        if token in {"parfum", "perfume"} and (
             index == len(tokens) - 1
             or (index + 1 < len(tokens) and re.fullmatch(r"\d+(?:[.,]\d+)?", tokens[index + 1]))
             or (
