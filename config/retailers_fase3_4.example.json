@@ -1,0 +1,8 @@
+{
+  "_note": "Tutti enabled:false. Attivare uno a uno solo dopo gate in docs/scenthunter-fase3-4.md. URL feed/API solo in secret/env, mai in repo.",
+  "retailers": [
+    {"store_slug":"orioudh","enabled":false,"route":null,"feed_env":null,"discovery_queries_env":"SCENTHUNTER_DISCOVERY_QUERIES_ORIOUDH"},
+    {"store_slug":"parfumcity-nl","enabled":false,"route":null,"feed_env":null,"discovery_queries_env":"SCENTHUNTER_DISCOVERY_QUERIES_PARFUMCITY"},
+    {"store_slug":"perfumemarket","enabled":false,"route":null,"feed_env":null,"discovery_queries_env":"SCENTHUNTER_DISCOVERY_QUERIES_PERFUMEMARKET"}
+  ]
+}
