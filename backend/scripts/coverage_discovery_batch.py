@@ -513,6 +513,61 @@ def canonical_matching_gate(session_factory, row, proposal) -> bool:
     return True
 
 
+
+# ------------------------------------------------- refresh-first hooks
+def _expiring_offers(session, now, limit=500):
+    """Active offers of the 3 fixed retailers old enough to plan renewal.
+
+    Read-only. Planner (app.workers.refresh_first.plan_refresh) applies
+    due/urgent/expired buckets and per-retailer caps; here we only
+    export explicit facts, oldest first, nothing inferred.
+    """
+    from sqlalchemy import select
+
+    from app.models import Offer, Store
+
+    rows = session.execute(
+        select(Store.slug, Offer.store_id, Offer.external_product_id,
+               Offer.url, Offer.captured_at, Offer.status)
+        .join(Store, Offer.store_id == Store.id)
+        .where(
+            Store.slug.in_(COVERAGE_STORE_SLUGS),
+            Store.status == "active",
+            Offer.status == "active",
+            Offer.captured_at < now - timedelta(hours=12),
+        )
+        .order_by(Offer.captured_at.asc())
+        .limit(max(1, min(int(limit), 1000)))
+    ).all()
+    return [
+        {"store_slug": slug, "store_id": str(store_id),
+         "external_product_id": external_id, "url": url,
+         "captured_at": captured_at, "status": status}
+        for slug, store_id, external_id, url, captured_at, status in rows
+    ]
+
+
+def _refresh_offer(session_factory, row):
+    """Renew one offer via the existing legacy fetch + promotion gates.
+
+    Returns the fetch status str; a retailer block is reported as
+    "blocked" so automation cools down ONLY that store (6h, never
+    bypassed). No price/offer is invented: identity, matching and
+    freshness gates downstream decide publishability as always.
+    """
+    from app.connectors.base import ConnectorUnavailable
+    from app.workers.legacy_runtime import handle_legacy_fetch
+
+    fetch_id = str(row.get("url") or row.get("external_product_id") or "").strip()
+    if not fetch_id or not row.get("store_id"):
+        return "invalid"
+    try:
+        result = handle_legacy_fetch(
+            {"store_id": row["store_id"], "external_product_id": fetch_id})
+    except ConnectorUnavailable:
+        return "blocked"
+    return str(result.get("status") or "unknown")
+
 # ---------------------------------------------------------------- fetching
 def _discover_candidates(store_slug, query, limit):
     """Search one retailer for one query via its legacy connector."""
@@ -575,6 +630,7 @@ def run_batch(session_factory, targets, *, apply, max_candidates, max_fetches, s
             print(f"BLOCKED store={slug} label={label} error={exc}", file=sys.stderr)
             blocked_stores.add(slug)
             outcomes["blocked"] += 1
+            outcomes[f"blocked:{slug}"] += 1
             continue
         except Exception as exc:  # noqa: BLE001 - report per target, keep going
             print(
