@@ -1058,6 +1058,23 @@ def _extract_size_ml(
     has_variant = bool(parse_qs(urlparse(url).query).get("variant"))
 
     if has_variant:
+        # Variant URLs carry the selected size in the slug itself, e.g.
+        # "...-edp-vapo-30ml.aspx?variant=84322" (title has no size:
+        # "Ariana Grande R.E.M. Eau de Parfum Spray"). That slug is
+        # variant-specific evidence, unlike generic page text listing
+        # every size. Without it size_ml stayed None and the offer
+        # pending incomplete_variant_identity (discovery run #26).
+        slug_text = urlparse(url).path.replace("-", " ")
+        slug_sizes = {
+            parse_size(match.group(0))
+            for match in re.finditer(
+                r"(?<!\d)\d{1,4}(?:[.,]\d{1,2})?\s*"
+                r"(?:ml|milliliter|millilitre|liter|litre|l)\b",
+                slug_text, flags=re.I,
+            )
+        } - {None}
+        if len(slug_sizes) == 1:
+            return slug_sizes.pop()
         # The .de storefront often omits the selected article number from
         # visible text, while the selected main product image contains the
         # bottle size in its alt text or filename (for example "-10ml.png").
