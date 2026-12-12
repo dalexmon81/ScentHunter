@@ -1,0 +1,10 @@
+{
+  "_note": "CENSIMENTO DA VERIFICARE: nessun valore noto per questi 3 retailer. Non inventare. Per ogni cella servono screenshot/pagina ufficiale con data, costo, soglia gratis, tempi, resi. Finche' status!=verified, scheda mostra 'spedizione non verificata' e totale=null.",
+  "destinations": ["LU","BE","FR","DE","IT","NL"],
+  "retailers": {
+    "orioudh":       {"status":"unverified","source_url":null,"verified_on":null,"costs":{},"free_from":null},
+    "parfumcity-nl": {"status":"unverified","source_url":null,"verified_on":null,"costs":{},"free_from":null},
+    "perfumemarket": {"status":"unverified","source_url":null,"verified_on":null,"costs":{},"free_from":null}
+  },
+  "checklist_per_retailer": ["pagina spedizioni ufficiale","costo per LU/BE/FR/DE/IT/NL","soglia spedizione gratis e se stretta (>) o >= ","tempi consegna","costo/termini reso","data verifica + screenshot"]
+}
