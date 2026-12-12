@@ -37,9 +37,9 @@ class ShippingRule:
 # Easycosmetic (Versand ins Ausland): AT 4,99; Benelux/FR 7,99; IT 9,99.
 # Sabina: GLS-EU 7,50 sotto 39, gratis sopra 39 (opzione piu' economica;
 # DHL-EUR 11,95 non usata nel totale). Destinazioni EU target + ES.
-# Parfumzentrum sotto 99: DE 4,99, LU 9,99, FR 10,99, BE 12,20, IT 12,90;
+# Parfumzentrum sotto 99: DE 4,99, LU 9,99, FR 10,99, BE/NL 12,20, IT 12,90;
 # gratis >=99 ovunque (regola "*": sotto soglia resta non verificata
-# per destinazioni senza costo noto, es. NL).
+# per destinazioni senza costo noto). NL 12,20 screenshot Piero 2026-12-12.
 def _rules(store, costs: dict, free_from=None, url="", free_strict=False):
     return tuple(
         ShippingRule(store, dest, Decimal(cost),
@@ -58,7 +58,7 @@ VERIFIED_RULES: tuple[ShippingRule, ...] = (
             free_strict=True),
     *_rules("parfumzentrum-de",
             {"DE": "4.99", "LU": "9.99", "FR": "10.99", "BE": "12.20",
-             "IT": "12.90"},
+             "IT": "12.90", "NL": "12.20"},
             free_from="99.00", url="https://www.parfum-zentrum.de/"),
     ShippingRule("parfumzentrum-de", "*", None, Decimal("99.00"),
                  "https://www.parfum-zentrum.de/", "2026-12-12"),
@@ -102,3 +102,44 @@ def enrich_offer(offer: dict, store_slug: str, destination: str = "LU") -> dict:
                             offer.get("shipping_cost")))
     out["destination_country"] = (destination or "").upper()
     return out
+
+
+# --- Selettore Paese (Fase 1/7) ---
+SUPPORTED_COUNTRIES = ("LU", "BE", "FR", "DE", "IT", "NL")
+COUNTRY_NAMES = {"LU": "Lussemburgo", "BE": "Belgio", "FR": "Francia",
+                 "DE": "Germania", "IT": "Italia", "NL": "Paesi Bassi"}
+DEFAULT_COUNTRY = "LU"
+
+def normalize_country(value) -> str:
+    """Paese supportato o default LU. Mai fidarsi di input libero."""
+    code = str(value or "").strip().upper()[:2]
+    return code if code in SUPPORTED_COUNTRIES else DEFAULT_COUNTRY
+
+def detect_country(headers=None, accept_language=None) -> str:
+    """Rilevamento approssimativo prima visita: header geo CDN se presente,
+    altrimenti regione di Accept-Language (es. fr-LU, de-DE). Solo hint:
+    la scelta utente salvata sul dispositivo ha sempre priorita'."""
+    h = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+    for key in ("cf-ipcountry", "x-vercel-ip-country", "x-country-code"):
+        if h.get(key, "").upper() in SUPPORTED_COUNTRIES:
+            return h[key].upper()
+    lang = accept_language or h.get("accept-language", "")
+    for part in str(lang).split(","):
+        tag = part.split(";")[0].strip()
+        if "-" in tag:
+            region = tag.rsplit("-", 1)[-1].upper()
+            if region in SUPPORTED_COUNTRIES:
+                return region
+    return DEFAULT_COUNTRY
+
+def offer_sort_key(offer: dict):
+    """Ordinamento per totale reale; spedizione non verificata in coda
+    (mai totale inventato), poi prezzo prodotto."""
+    total = offer.get("total_price")
+    return (total is None,
+            float(total) if total is not None else float("inf"),
+            float(offer.get("price") or "inf"),
+            offer.get("store") or "")
+
+def sort_offers_by_total(offers: list) -> list:
+    return sorted(offers, key=offer_sort_key)
