@@ -90,7 +90,7 @@ def _schedule_active_offer_refresh(session_factory) -> None:
             ).order_by(
                 case((Offer.captured_at >= now - timedelta(hours=24), 0), else_=1),
                 Offer.captured_at.asc(),
-            ).limit(200)).all()
+            ).limit(50)).all()  # Fase 0 cap: retailer rate + 1GB machine
         for store_slug, store_id, external_product_id, product_url in rows:
             # Bplatz legacy rows use GTIN as external_product_id; its parser fetches
             # by product URL. Keep canonical identity unchanged and refresh by URL.
@@ -121,6 +121,27 @@ def _stop_heartbeat(stop_event, heartbeat_thread) -> None:
         heartbeat_thread.join(timeout=5)
 
 
+def _automation_loop(session_factory) -> None:
+    """Fase 0: scheduled discovery/fill-holes rotation + daily diagnosis."""
+    from app.workers.automation import (
+        automation_enabled, env_int, run_automation_cycle, run_daily_diagnosis,
+    )
+    if not automation_enabled():
+        log.info("Automation disabled by SCENTHUNTER_AUTOMATION_ENABLED")
+        return
+    cycle_seconds = env_int("SCENTHUNTER_AUTOMATION_CYCLE_MINUTES", 30) * 60
+    while not _STOP:
+        try:
+            run_daily_diagnosis(session_factory)
+            run_automation_cycle(session_factory)
+        except Exception:
+            log.exception("Automation cycle failed; next cycle will retry")
+        for _ in range(cycle_seconds):
+            if _STOP:
+                return
+            time.sleep(1)
+
+
 def main() -> None:
     global _STOP
     signal.signal(signal.SIGTERM, _stop)
@@ -128,6 +149,10 @@ def main() -> None:
     worker_id = f"{socket.gethostname()}:{os.getpid()}"
     session_factory = make_session_factory()
     log.info("PostgreSQL ingestion worker started worker=%s", worker_id)
+    threading.Thread(
+        target=_automation_loop, args=(session_factory,),
+        name="fase0-automation", daemon=True,
+    ).start()
     last_recovery = 0.0
     last_schedule = 0.0
     last_refresh_schedule = 0.0

@@ -110,7 +110,7 @@ try:
     }
 
     command.upgrade(config, "head")
-    require(revision() == "0008_remove_dead_run_tables", "first upgrade did not reach 0008")
+    require(revision() == "0009_automation_state", "first upgrade did not reach 0009")
     inspector = inspect(engine)
     required_tables = {
         "store_products", "brand_aliases", "fragrance_aliases",
@@ -150,7 +150,7 @@ try:
 
     first_store_product_count = count("store_products")
     command.upgrade(config, "head")
-    require(revision() == "0008_remove_dead_run_tables", "second upgrade changed revision")
+    require(revision() == "0009_automation_state", "second upgrade changed revision")
     require(count("store_products") == first_store_product_count,
             "second upgrade unexpectedly changed store product count")
 
@@ -178,7 +178,7 @@ try:
             "downgrade changed the legacy GTIN source column")
 
     command.upgrade(config, "head")
-    require(revision() == "0008_remove_dead_run_tables", "re-upgrade did not reach 0008")
+    require(revision() == "0009_automation_state", "re-upgrade did not reach 0009")
     command.upgrade(config, "head")
     require(count("store_products") == first_store_product_count,
             "re-upgrade did not reproduce the same retailer identity count")

@@ -28,7 +28,7 @@ class PostgreSQLMigrationContractTests(unittest.TestCase):
         self.assertTrue(set(Base.metadata.tables).issubset(tables))
         with self.engine.connect() as connection:
             revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-        self.assertEqual(revision, "0008_remove_dead_run_tables")
+        self.assertEqual(revision, "0009_automation_state")
         for table in ("fragrances", "product_variants", "offers", "ingestion_raw", "store_products", "brand_aliases", "fragrance_aliases", "product_variant_aliases", "product_variant_gtins"):
             self.assertTrue(inspector.get_foreign_keys(table), table)
 

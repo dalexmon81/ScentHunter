@@ -33,8 +33,8 @@ TABLE_ORDER = (
     "ingestion_raw", "offers",
     "price_history", "match_audit",
 )
-EXPECTED_REVISION = "0008_remove_dead_run_tables"
-SUPPORTED_SOURCE_REVISIONS = {EXPECTED_REVISION}
+EXPECTED_REVISION = "0009_automation_state"
+SUPPORTED_SOURCE_REVISIONS = {"0008_remove_dead_run_tables", EXPECTED_REVISION}
 SUPPORTED_TARGET_REVISIONS = {EXPECTED_REVISION}
 
 
