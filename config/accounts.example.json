@@ -1,0 +1,4 @@
+{"enabled": false, "double_opt_in": true, "token_ttl_hours": 48,
+ "alert_cooldown_hours": 24, "marketing_default": false,
+ "email_provider": null, "privacy_policy_url": null,
+ "retention": {"unverified_account_days": 30, "deleted_proof": "anonymous_minimal"}}
