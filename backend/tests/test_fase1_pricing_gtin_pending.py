@@ -17,7 +17,7 @@ class Pricing(unittest.TestCase):
         r = shipping_for("parfumzentrum-de", "DE", "120")
         self.assertEqual(r["total_price"], "120.00")
     def test_shipping_unverified_never_invented(self):
-        for slug, dest, price in [("parfumzentrum-de","NL","37.98"),
+        for slug, dest, price in [("parfumzentrum-de","CH","37.98"),
                                   ("easycosmetic-de","DE","54.99"),
                                   ("sabina-es","CH","30")]:
             r = shipping_for(slug, dest, price)
