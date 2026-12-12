@@ -26,22 +26,42 @@ def price_per_ml(price, size_ml) -> str | None:
 @dataclass(frozen=True)
 class ShippingRule:
     store_slug: str
-    destination: str  # ISO2
+    destination: str  # ISO2, "*" = solo soglia gratis verificata ovunque
     cost: Decimal | None  # None = solo soglia gratis verificata
     free_from: Decimal | None
     source_url: str
     verified_on: str
+    free_strict: bool = False  # True: gratis solo sopra free_from (>), non >=
 
-# Solo valori visti su pagine retailer (2026-12-12).
-# Parfumzentrum: scheda prodotto "Versand ab 4,99 €, gratis ab 99 € (nur DE)".
-# Sabina: banner retailer "Envío gratis en pedidos superiores a 39€"
-# (costo base NON verificato su pagina retailer -> cost=None).
-# Easycosmetic: nessun valore verificato -> nessuna regola.
+# Valori verificati da screenshot Piero 2026-12-12 (ARCHITETTURA.md).
+# Easycosmetic (Versand ins Ausland): AT 4,99; Benelux/FR 7,99; IT 9,99.
+# Sabina: GLS-EU 7,50 sotto 39, gratis sopra 39 (opzione piu' economica;
+# DHL-EUR 11,95 non usata nel totale). Destinazioni EU target + ES.
+# Parfumzentrum sotto 99: DE 4,99, LU 9,99, FR 10,99, BE 12,20, IT 12,90;
+# gratis >=99 ovunque (regola "*": sotto soglia resta non verificata
+# per destinazioni senza costo noto, es. NL).
+def _rules(store, costs: dict, free_from=None, url="", free_strict=False):
+    return tuple(
+        ShippingRule(store, dest, Decimal(cost),
+                     Decimal(free_from) if free_from else None,
+                     url, "2026-12-12", free_strict)
+        for dest, cost in costs.items())
+
 VERIFIED_RULES: tuple[ShippingRule, ...] = (
-    ShippingRule("parfumzentrum-de", "DE", Decimal("4.99"), Decimal("99.00"),
+    *_rules("easycosmetic-de",
+            {"AT": "4.99", "LU": "7.99", "BE": "7.99", "NL": "7.99",
+             "FR": "7.99", "IT": "9.99"},
+            url="https://www.easycosmetic.de/"),
+    *_rules("sabina-es",
+            {d: "7.50" for d in ("ES", "LU", "BE", "FR", "DE", "IT", "NL")},
+            free_from="39.00", url="https://www.sabina.com/",
+            free_strict=True),
+    *_rules("parfumzentrum-de",
+            {"DE": "4.99", "LU": "9.99", "FR": "10.99", "BE": "12.20",
+             "IT": "12.90"},
+            free_from="99.00", url="https://www.parfum-zentrum.de/"),
+    ShippingRule("parfumzentrum-de", "*", None, Decimal("99.00"),
                  "https://www.parfum-zentrum.de/", "2026-12-12"),
-    ShippingRule("sabina-es", "ES", None, Decimal("39.00"),
-                 "https://www.sabina.com/", "2026-12-12"),
 )
 
 def shipping_for(store_slug: str, destination: str, price,
@@ -55,9 +75,13 @@ def shipping_for(store_slug: str, destination: str, price,
                     "total_price": str((p + c).quantize(CENT)),
                     "shipping_status": "verified_offer"}
     dest = (destination or "").upper()
-    for rule in VERIFIED_RULES:
-        if rule.store_slug == store_slug and rule.destination == dest and p is not None:
-            if rule.free_from is not None and p >= rule.free_from:
+    # Regola destinazione esatta prima della wildcard "*" (solo gratis).
+    rules = sorted(VERIFIED_RULES, key=lambda r: r.destination == "*")
+    for rule in rules:
+        if rule.store_slug == store_slug and rule.destination in (dest, "*") and p is not None:
+            free = rule.free_from is not None and (
+                p > rule.free_from if rule.free_strict else p >= rule.free_from)
+            if free:
                 return {"shipping_cost": "0.00", "total_price": str(p.quantize(CENT)),
                         "shipping_status": "verified_free_threshold",
                         "shipping_source": rule.source_url}

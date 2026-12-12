@@ -17,13 +17,31 @@ class Pricing(unittest.TestCase):
         r = shipping_for("parfumzentrum-de", "DE", "120")
         self.assertEqual(r["total_price"], "120.00")
     def test_shipping_unverified_never_invented(self):
-        for slug, dest, price in [("parfumzentrum-de","LU","37.98"),
+        for slug, dest, price in [("parfumzentrum-de","NL","37.98"),
                                   ("easycosmetic-de","DE","54.99"),
-                                  ("sabina-es","ES","30")]:
+                                  ("sabina-es","CH","30")]:
             r = shipping_for(slug, dest, price)
             self.assertIsNone(r["total_price"]); self.assertEqual(r["shipping_status"], "unverified")
-    def test_sabina_free_threshold_only(self):
+    def test_easycosmetic_verified(self):
+        for dest, cost in [("LU","7.99"),("BE","7.99"),("NL","7.99"),
+                           ("FR","7.99"),("IT","9.99"),("AT","4.99")]:
+            r = shipping_for("easycosmetic-de", dest, "50")
+            self.assertEqual(r["shipping_cost"], cost, dest)
+        self.assertEqual(shipping_for("easycosmetic-de","LU","50")["total_price"], "57.99")
+    def test_sabina_below_and_above_39(self):
+        r = shipping_for("sabina-es","LU","30")
+        self.assertEqual((r["shipping_cost"], r["total_price"]), ("7.50", "37.50"))
         self.assertEqual(shipping_for("sabina-es","ES","54.10")["total_price"], "54.10")
+        # Gratis solo sopra 39: a 39 esatti si paga ancora 7,50.
+        self.assertEqual(shipping_for("sabina-es","ES","39")["shipping_cost"], "7.50")
+    def test_parfumzentrum_countries_and_free_everywhere(self):
+        for dest, cost in [("LU","9.99"),("FR","10.99"),("BE","12.20"),
+                           ("IT","12.90"),("DE","4.99")]:
+            r = shipping_for("parfumzentrum-de", dest, "50")
+            self.assertEqual(r["shipping_cost"], cost, dest)
+        # Gratis >=99 ovunque, anche destinazione senza costo sotto soglia.
+        self.assertEqual(shipping_for("parfumzentrum-de","NL","99")["total_price"], "99.00")
+        self.assertEqual(shipping_for("parfumzentrum-de","LU","120")["shipping_cost"], "0.00")
     def test_enrich(self):
         o = enrich_offer({"price":"43.98","size_ml":100,"shipping_cost":None},
                          "parfumzentrum-de", "DE")
