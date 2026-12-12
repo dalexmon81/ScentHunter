@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.search.pricing import enrich_offer
+from app.search.pricing import enrich_offer, normalize_country, offer_sort_key
 from app.models import Brand, Fragrance, IngestionRaw, MatchAudit, Offer, ProductVariant, Store
 
 # Notino is direct-only: public search accepts only offers whose persisted
@@ -142,12 +142,13 @@ def _eligible_offer_rows(session: Session, now: datetime, variant_ids: list | No
     return eligible
 
 
-def search_catalog(session: Session, query: str, *, now: datetime | None = None) -> dict:
+def search_catalog(session: Session, query: str, *, now: datetime | None = None,
+                   destination_country: str = "LU") -> dict:
     """Search the database only; never contact a retailer or mutate catalog data."""
     now = _utc(now or datetime.now(timezone.utc))
     tokens = re.findall(r"[^\W\d_]+|\d+", query.casefold(), flags=re.UNICODE)
     if not tokens or all(token == "ml" for token in tokens):
-        return {"query": query, "count": 0, "offer_count": 0, "results": [], "status": "completed", "completed": True}
+        return {"query": query, "count": 0, "offer_count": 0, "results": [], "status": "completed", "completed": True, "destination_country": normalize_country(destination_country)}
 
     text_fields = (Brand.name, Fragrance.name, ProductVariant.concentration)
     statement = select(ProductVariant, Fragrance, Brand).join(
@@ -163,7 +164,7 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
             continue
         if token.isdecimal():
             if len(token) > 5 or int(token) > 10000:
-                return {"query": query, "count": 0, "offer_count": 0, "results": [], "status": "completed", "completed": True}
+                return {"query": query, "count": 0, "offer_count": 0, "results": [], "status": "completed", "completed": True, "destination_country": normalize_country(destination_country)}
             statement = statement.where(ProductVariant.size_ml == int(token))
         elif token in {"edp", "edt"}:
             concentration = "eau de parfum" if token == "edp" else "eau de toilette"
@@ -253,7 +254,8 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
             "shipping_cost": str(offer.shipping_cost) if offer.shipping_cost is not None else None,
         })
         offers_by_variant[offer.product_variant_id][-1] = enrich_offer(
-            offers_by_variant[offer.product_variant_id][-1], store.slug)
+            offers_by_variant[offer.product_variant_id][-1], store.slug,
+            normalize_country(destination_country))
 
     # One public result represents one fragrance + concentration + packaging
     # identity. The commercial sizes remain nested formats, never separate
@@ -313,11 +315,12 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
         if not group["offers"] or not group["formats"]:
             continue
         group["formats"].sort(key=lambda item: item["size_ml"])
+        # Per formato: totale reale (prezzo+spedizione verificata) crescente;
+        # spedizione non verificata in coda, mai totale inventato.
         group["offers"].sort(key=lambda item: (
             item.get("size_ml") is None,
             item.get("size_ml") or 0,
-            float(item["price"]),
-            item.get("store") or "",
+            *offer_sort_key(item),
         ))
         visible_results.append(group)
 
@@ -327,7 +330,8 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
     results.sort(key=lambda item: (item["brand"].casefold(), item["name"].casefold()))
 
     return {
-        "query": query, "count": len(results),
+        "query": query, "destination_country": normalize_country(destination_country),
+        "count": len(results),
         "offer_count": sum(len(result["offers"]) for result in results),
         "results": results, "status": "completed", "completed": True,
     }
