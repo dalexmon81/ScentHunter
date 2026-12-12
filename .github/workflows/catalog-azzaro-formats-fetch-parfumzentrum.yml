@@ -71,7 +71,7 @@ jobs:
       - name: Install Fly CLI
         uses: superfly/flyctl-actions/setup-flyctl@master
 
-      - name: Verify Fly access and worker machine state
+      - name: Verify Fly access and app machine state (Fase 0 single app+worker machine)
         shell: bash
         run: |
           set -euo pipefail
@@ -86,13 +86,13 @@ jobs:
           for m in machines:
               group = (m.get("config") or {}).get("metadata", {}).get("fly_process_group", "")
               print("MACHINE group=" + group + " id=" + str(m.get("id")) + " state=" + str(m.get("state")))
-          workers = [m for m in machines
-                     if (m.get("config") or {}).get("metadata", {}).get("fly_process_group") == "worker"
+          app_machines = [m for m in machines
+                     if (m.get("config") or {}).get("metadata", {}).get("fly_process_group") == "app"
                      and m.get("state") == "started"]
-          if not workers:
-              print("::error::No started worker machine found for app scenthunter.", file=sys.stderr)
+          if not app_machines:
+              print("::error::No started app machine found for app scenthunter (Fase 0 single app+worker machine).", file=sys.stderr)
               sys.exit(1)
-          print("WORKER_MACHINE_STARTED=" + str(len(workers)))
+          print("APP_MACHINE_STARTED=" + str(len(app_machines)))
           PYEOF
 
       - name: Fetch Azzaro 50 ml formats synchronously and verify the offers
