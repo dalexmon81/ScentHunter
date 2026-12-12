@@ -79,6 +79,19 @@ class CanonicalMatchingTests(unittest.TestCase):
         # Historical v1-shaped keys remain readable and are not rewritten.
         self.assertEqual(self.variant.canonical_key, "dior|sauvage|edp|100|regular")
 
+    def test_size_derived_from_title_when_size_attribute_missing(self):
+        # Parfumzentrum pattern: "... Eau de Parfum 100 ml (man)" with
+        # no size_ml attribute stayed incomplete_variant_identity.
+        result = resolve_canonical_variant(
+            self.session, store_id=self.store.id, external_product_id="SKU-2B",
+            record={
+                "brand_raw": "Christian Dior",
+                "raw_name": "Christian Dior Sauvage Eau de Parfum 100 ml (man)",
+            },
+        )
+        self.assertIsNotNone(result.match)
+        self.assertEqual(result.match.product_variant_id, self.variant.id)
+
     def test_shopify_brand_attribution_title_matches_exact_variant(self):
         result = resolve_canonical_variant(
             self.session, store_id=self.store.id, external_product_id="SHOPIFY-1",

@@ -105,3 +105,27 @@ class EasycosmeticAvailabilityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EasycosmeticVariantSlugSizeTests(unittest.TestCase):
+    def test_size_from_variant_slug_when_title_has_no_size(self):
+        # Real Easycosmetic variant URL: title "Ariana Grande R.E.M.
+        # Eau de Parfum Spray" (no size), slug "...-edp-vapo-30ml.aspx
+        # ?variant=84322". Size stayed None -> incomplete_variant_identity.
+        url = ("https://www.easycosmetic.de/ariana-grande/rem/"
+               "ariana-grande-rem-edp-vapo-30ml.aspx?variant=84322")
+        html = """
+        <html><head><script type="application/ld+json">
+          {"@type":"Product",
+           "name":"Ariana Grande R.E.M. Eau de Parfum Spray",
+           "brand":{"@type":"Brand","name":"Ariana Grande"},
+           "offers":{"@type":"Offer","price":"33.99",
+                     "priceCurrency":"EUR",
+                     "availability":"https://schema.org/InStock"}}
+        </script></head><body>
+          <h1>Ariana Grande R.E.M. Eau de Parfum Spray</h1>
+          <div>30 ml 50 ml 100 ml auf Lager</div>
+        </body></html>"""
+        result = _parse_product_html(url, html)
+        self.assertIsNotNone(result)
+        self.assertEqual(result["size_ml"], 30)

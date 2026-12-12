@@ -93,3 +93,14 @@ def test_rotate_advances_past_stuck_targets():
     assert batch.rotate(targets, 5)[:2] == ["f", "a"]
     assert batch.rotate(targets, 12) == targets
     assert batch.rotate([], 3) == []
+
+
+def test_discovery_offset_rotates_zero_targets():
+    rows = [row(f"Brand{i}", f"Frag{i}") for i in range(8)]
+    first = [t["fragrance"] for t in
+             batch.rotate(batch.zero_fragrance_targets(rows, 10**9), 0)[:5]]
+    second = [t["fragrance"] for t in
+              batch.rotate(batch.zero_fragrance_targets(rows, 10**9), 5)[:5]]
+    assert first == ["Frag0", "Frag1", "Frag2", "Frag3", "Frag4"]
+    assert second == ["Frag5", "Frag6", "Frag7", "Frag0", "Frag1"]
+    assert first != second
