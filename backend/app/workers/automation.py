@@ -21,6 +21,15 @@ differentiator accumulates silently from Fase 0 at zero extra cost.
 
 Kill switch: SCENTHUNTER_AUTOMATION_ENABLED=0.
 
+Refresh-first (2026-12-12 evening, published 118 -> 79): renewals of
+expiring offers run BEFORE discovery every cycle, expiry-ordered under
+per-retailer caps (app.workers.refresh_first); discovery gets only the
+leftover fetch budget and pauses while urgent renewals are undrained.
+Cooldown applies ONLY to stores that actually blocked (per-store
+"blocked:<slug>" outcomes) — previously one block cooled down every
+target's store for 6h. Cooldown filtering happens before chunking.
+Kill switch: SCENTHUNTER_REFRESH_FIRST_ENABLED=0.
+
 Fase 1 rescue pass (2026-12-12): after each batch, stored pending facts
 are reprocessed by app.workers.rescue_pass (zero extra retailer fetches,
 propose-only; promotion only via the batch module's canonical-matching
@@ -250,6 +259,58 @@ def _run_rescue(session_factory, batch, cooldowns, now) -> dict:
         return {"enabled": True, "error": type(exc).__name__}
 
 
+def _run_refresh_first(session_factory, batch, cooldowns, now, pacing):
+    """Renew expiring offers before discovery; never raises into cycle.
+
+    Hooks expected on coverage_discovery_batch:
+    _expiring_offers(session, now) -> offer dicts (store_slug, store_id,
+    url/external_product_id, captured_at, status) and
+    _refresh_offer(session_factory, row) -> status str ("promoted",
+    "blocked", ...). Missing hooks = honest ledger skip, not pretend
+    renewal. Returns (summary, allocation, blocked_slugs).
+    """
+    try:
+        from app.workers.refresh_first import (
+            allocate_budget, plan_refresh, refresh_config)
+
+        config = refresh_config()
+        if not config["enabled"]:
+            return {"enabled": False}, None, []
+        if not (hasattr(batch, "_expiring_offers")
+                and hasattr(batch, "_refresh_offer")):
+            return {"enabled": True, "skipped": "refresh_hooks_missing"}, None, []
+        with session_factory() as session:
+            offers = batch._expiring_offers(session, now)
+        plan = plan_refresh(offers, now=now, cooldowns=cooldowns, config=config)
+        allocation = allocate_budget(pacing["max_fetches"], plan)
+        outcomes: dict[str, int] = {}
+        blocked: list[str] = []
+        deadline = time.monotonic() + pacing["max_minutes"] * 60 / 2
+        for row in plan["selected"][:allocation["refresh_budget"]]:
+            if time.monotonic() >= deadline:
+                outcomes["deferred_time_limit"] = outcomes.get(
+                    "deferred_time_limit", 0) + 1
+                continue
+            try:
+                status = str(batch._refresh_offer(session_factory, row))
+            except Exception as exc:  # one bad offer never kills renewal
+                log.exception("AUTOMATION refresh failed store=%s",
+                              row["store_slug"])
+                status = f"error:{type(exc).__name__}"
+            outcomes[status] = outcomes.get(status, 0) + 1
+            if status == "blocked" and row["store_slug"] not in blocked:
+                blocked.append(row["store_slug"])
+            time.sleep(config["sleep_seconds"])
+        summary = {"enabled": True, "counts": plan["counts"],
+                   "deferred": plan["deferred"],
+                   "per_retailer": plan["per_retailer"],
+                   "outcomes": outcomes, "allocation": allocation}
+        return summary, allocation, blocked
+    except Exception as exc:
+        log.exception("AUTOMATION refresh-first failed")
+        return {"enabled": True, "error": type(exc).__name__}, None, []
+
+
 # ---------------------------------------------------------------- cycle
 def run_automation_cycle(session_factory, *, now: datetime | None = None) -> dict:
     """One rotation chunk. Returns the outcome dict written to the ledger."""
@@ -289,31 +350,51 @@ def run_automation_cycle(session_factory, *, now: datetime | None = None) -> dic
             for t in batch.zero_fragrance_targets(rows, 10**9)
             for slug in batch.COVERAGE_STORE_SLUGS
         ]
-    targets = filter_cooldown(chunk_targets(all_targets, cursor, chunk), cooldowns, now)
+    # Renewals first: protecting published coverage beats new debt.
+    refresh, allocation, refresh_blocked = _run_refresh_first(
+        session_factory, batch, cooldowns, now, pacing)
+    if refresh_blocked:
+        from app.workers.refresh_first import apply_cooldowns
+        cooldowns = apply_cooldowns(cooldowns, refresh_blocked, now)
+    discovery_budget = (allocation["discovery_budget"] if allocation
+                        else pacing["max_fetches"])
 
-    outcomes = batch.run_batch(
-        session_factory, targets, apply=True,
-        max_candidates=pacing["max_candidates"],
-        max_fetches=pacing["max_fetches"],
-        sleep_seconds=pacing["sleep_seconds"],
-        deadline=time.monotonic() + max_minutes * 60,
-    )
-    outcome = {k: int(v) for k, v in sorted(outcomes.items())}
+    # Filter cooldown BEFORE chunking: a chunk of cooled-down targets
+    # previously wasted the whole cycle and the cursor skipped them.
+    eligible = filter_cooldown(all_targets, cooldowns, now)
+    targets = chunk_targets(eligible, cursor, chunk) if discovery_budget else []
 
-    # A blocked retailer rests; the cycle never retries it in a loop.
-    if outcome.get("blocked"):
-        for target in targets:
-            cooldowns[target["store_slug"]] = (
-                now + timedelta(hours=COOLDOWN_HOURS)
-            ).isoformat()
+    if targets:
+        outcomes = batch.run_batch(
+            session_factory, targets, apply=True,
+            max_candidates=pacing["max_candidates"],
+            max_fetches=discovery_budget,
+            sleep_seconds=pacing["sleep_seconds"],
+            deadline=time.monotonic() + max_minutes * 60,
+        )
+        outcome = {k: int(v) for k, v in sorted(outcomes.items())}
+    else:
+        outcome = {"discovery_paused": 1} if allocation and \
+            allocation["discovery_paused"] else {"no_eligible_targets": 1}
+
+    # ONLY stores that actually blocked rest 6h; never bypassed, never
+    # mass-cooldown of innocent retailers (12 Dec evening outage).
+    from app.workers.refresh_first import (
+        apply_cooldowns, blocked_stores_from_outcomes)
+    blocked_slugs, unknown_block = blocked_stores_from_outcomes(outcome)
+    if blocked_slugs:
+        cooldowns = apply_cooldowns(cooldowns, blocked_slugs, now)
+    if unknown_block:
+        log.warning("AUTOMATION blocked without store slug; no cooldown "
+                    "applied (fail-safe, check run_batch outcomes)")
 
     rescue = _run_rescue(session_factory, batch, cooldowns, now)
     detail = {
         "mode": mode, "cursor_before": cursor,
-        "cursor_after": next_cursor(cursor, chunk, len(all_targets)),
+        "cursor_after": next_cursor(cursor, chunk, len(eligible)),
         "targets_total": len(all_targets), "targets_run": len(targets),
         "outcomes": outcome, "pacing": pacing, "rss_mb": rss_mb,
-        "rescue": rescue,
+        "rescue": rescue, "refresh": refresh,
     }
     with session_factory() as session, session.begin():
         _set_state(session, f"cursor:{mode}", detail["cursor_after"])
