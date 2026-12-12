@@ -27,9 +27,15 @@ primary_region = "ams"
   # Fase 0 automation: discovery/fill-holes rotation + refresh + daily
   # diagnosis, no manual launches. Kill switch: set to "0".
   SCENTHUNTER_AUTOMATION_ENABLED = "1"
-  SCENTHUNTER_AUTOMATION_CYCLE_MINUTES = "30"
+  # Fase 1 acceleration (2026-12-12): cycle sleep 30->15, chunk 5->8,
+  # candidates/target 40->15; fetch cap 60, 2s between fetches and 6h
+  # blocked-retailer cooldown unchanged. Values hard-clamped in code
+  # (automation.pacing_config). Still one sequential thread on 1GB.
+  SCENTHUNTER_AUTOMATION_CYCLE_MINUTES = "15"
   SCENTHUNTER_AUTOMATION_MAX_MINUTES = "8"
-  SCENTHUNTER_AUTOMATION_CHUNK = "5"
+  SCENTHUNTER_AUTOMATION_CHUNK = "8"
+  SCENTHUNTER_AUTOMATION_MAX_CANDIDATES = "15"
+  SCENTHUNTER_AUTOMATION_MAX_FETCHES = "60"
   # Controlled first ingestion: start with one known product; expand only after validation.
   SCENTHUNTER_DISCOVERY_QUERIES_ORIOUDH = "Liquid Brun"
   # Controlled PerfumeMarket pilot: validated live Shopify product URL, parsed generically.
