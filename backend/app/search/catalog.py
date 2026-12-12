@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.search.pricing import enrich_offer
 from app.models import Brand, Fragrance, IngestionRaw, MatchAudit, Offer, ProductVariant, Store
 
 # Notino is direct-only: public search accepts only offers whose persisted
@@ -36,11 +37,6 @@ def _offer_url_valid(url: str, domain: str | None) -> bool:
         parsed = urlsplit(url)
         host = (parsed.hostname or "").lower().rstrip(".")
         allowed = (domain or "").lower().rstrip(".")
-        # Apex and www are the same storefront: Easycosmetic product URLs
-        # fetched as easycosmetic.de were rejected against the seeded
-        # www.easycosmetic.de domain, hiding a promoted offer (2026-12-11).
-        host = host[4:] if host.startswith("www.") else host
-        allowed = allowed[4:] if allowed.startswith("www.") else allowed
         return (
             parsed.scheme in {"http", "https"} and bool(allowed)
             and (host == allowed or host.endswith("." + allowed))
@@ -251,6 +247,8 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
             "captured_at": _utc(offer.captured_at).isoformat(),
             "shipping_cost": str(offer.shipping_cost) if offer.shipping_cost is not None else None,
         })
+        offers_by_variant[offer.product_variant_id][-1] = enrich_offer(
+            offers_by_variant[offer.product_variant_id][-1], store.slug)
 
     # One public result represents one fragrance + concentration + packaging
     # identity. The commercial sizes remain nested formats, never separate
