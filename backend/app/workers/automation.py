@@ -36,13 +36,17 @@ propose-only; promotion only via the batch module's canonical-matching
 gate hook when present, otherwise dry-run counting in the ledger).
 Kill switch: SCENTHUNTER_RESCUE_ENABLED=0.
 
-Shopify Orioudh daily (Piano B, 13 Dec 2026 dry-run: 1172 proposals,
-Liquid Brun 31.85 EUR available): once per day (>=20h) the full
-products.json catalog is collected and proposals are promoted ONLY
-through app.workers.shopify_promote.make_promote (fail-closed canonical
-gate; store must be active). Opt-in: SCENTHUNTER_SHOPIFY_ENABLED=1,
-default off even after merge. Never raises into the cycle; ledger
-under "shopify". 403/429/5xx = stop + 6h cooldown, never bypass.
+Shopify daily per retailer (Piano B, 13 Dec 2026): Orioudh (1172
+proposals dry-run, Liquid Brun 31.85 EUR) and Perfumemarket (only
+product_type=Perfume, GTIN-first; wired 13 Dec after activation alone
+produced 0 offers because no worker ran it). Once per day (>=20h)
+each full products.json catalog is collected and proposals are
+promoted ONLY through app.workers.shopify_promote.make_promote
+(fail-closed canonical gate; store must be active). Opt-in:
+SCENTHUNTER_SHOPIFY_ENABLED=1, plus SCENTHUNTER_PERFUMEMARKET_ENABLED=1
+for Perfumemarket; default off even after merge. Never raises into
+the cycle; ledger under "shopify" per retailer. 403/429/5xx = stop
++ 6h cooldown, never bypass. Shipping unverified = total null.
 
 Fase 1 acceleration (2026-12-12, coverage 47/548): cycle sleep 30->15 min
 and chunk 5->8 targets, but per-target candidates 40->15 so one target
@@ -344,64 +348,129 @@ SHOPIFY_CHECKED_AT = datetime(2026, 12, 13, tzinfo=timezone.utc)
 # campione Fig Cream 38,90 EUR = products.json. Scadenze nei gate:
 # robots/termini 90 giorni, valuta 30 giorni -> poi skipped onesto.
 SHOPIFY_CURRENCY_SOURCE = "https://orioudh.com/"
+# Perfumemarket evidenza datata 13 Dec 2026 (config example + doc
+# scenthunter-perfumemarket-live.md): Liquid Brun 30,99 EUR InStock,
+# UPC 6290360375694 == sku JSON (SKU=GTIN provato sul campione).
+PERFUMEMARKET_EVIDENCE_URL = (
+    "https://perfumemarket.eu/products/"
+    "french-avenue-liquid-brun-100ml-edp-men")
 
 
-def _shopify_fetch_page(page: int):
-    """1 GET products.json, UA identificabile, nessun retry."""
-    import urllib.error
-    import urllib.request
+def _shopify_fetch_page(host):
+    """fetch_page(page): 1 GET products.json, UA identificabile."""
+    def fetch_page(page: int):
+        import urllib.error
+        import urllib.request
 
-    url = f"https://orioudh.com/products.json?limit=250&page={int(page)}"
-    req = urllib.request.Request(url, headers={
-        "User-Agent": "ScentHunter/1.0 (+https://scenthunter.fly.dev; "
-                      "price-comparison)",
-        "Accept": "application/json",
-    })
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return resp.status, json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        return exc.code, None
-    except Exception:
-        return 0, None
+        url = f"https://{host}/products.json?limit=250&page={int(page)}"
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "ScentHunter/1.0 (+https://scenthunter.fly.dev; "
+                          "price-comparison)",
+            "Accept": "application/json",
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.status, json.loads(
+                    resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            return exc.code, None
+        except Exception:
+            return 0, None
+    return fetch_page
+
+
+def _perfumemarket_collect(fetch_page, retailer, *, captured_at,
+                           currency_evidence, max_pages, delay_s,
+                           sleep, now):
+    """Adapter: connettore Perfumemarket (Perfume esatto, GTIN-first)
+    con la firma collect di shopify_daily. currency_evidence Orioudh
+    ignorata: qui vale StoreEvidence datata Perfumemarket."""
+    from app.connectors.perfumemarket_shopify import (
+        StoreEvidence, collect_catalog)
+
+    evidence = StoreEvidence(
+        currency="EUR",
+        currency_source_url=PERFUMEMARKET_EVIDENCE_URL,
+        sample_price_match=True, sku_is_gtin_sample=True,
+        gtin_source_url=PERFUMEMARKET_EVIDENCE_URL,
+        checked_at=SHOPIFY_CHECKED_AT)
+    return collect_catalog(
+        fetch_page, captured_at=captured_at, evidence=evidence,
+        max_pages=max_pages, delay_s=delay_s, sleep=sleep, now=now)
+
+
+# retailer -> (host, state key, env opt-in aggiuntivo o None, collect)
+SHOPIFY_RETAILERS = {
+    "orioudh": ("orioudh.com", "shopify_orioudh_state", None, None),
+    "perfumemarket": ("perfumemarket.eu", "shopify_perfumemarket_state",
+                      "SCENTHUNTER_PERFUMEMARKET_ENABLED",
+                      _perfumemarket_collect),
+}
+
+
+def _run_shopify_retailer(session_factory, now, retailer) -> dict:
+    from app.connectors.shopify_orioudh_live import CurrencyEvidence
+    from app.workers.shopify_daily import run_shopify_daily
+    from app.workers.shopify_promote import make_promote
+
+    host, state_key, env_opt_in, collect = SHOPIFY_RETAILERS[retailer]
+    if env_opt_in and str(os.environ.get(env_opt_in, "0")).strip() != "1":
+        return {"retailer": retailer, "skipped": "retailer_not_enabled"}
+    promotion_reasons = {}
+    with session_factory() as session, session.begin():
+        raw_state = _get_state(session, state_key, {}) or {}
+    state = {}
+    for key in ("last_fetch_at", "cooldown_until"):
+        value = raw_state.get(key)
+        state[key] = (datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")) if value else None)
+    ledger = run_shopify_daily(
+        retailer=retailer, enabled=True, state=state,
+        fetch_page=_shopify_fetch_page(host),
+        currency_evidence=CurrencyEvidence(
+            retailer=retailer, currency="EUR",
+            source_url=(SHOPIFY_CURRENCY_SOURCE
+                        if retailer == "orioudh"
+                        else PERFUMEMARKET_EVIDENCE_URL),
+            checked_at=SHOPIFY_CHECKED_AT, sample_price_match=True),
+        robots_checked_at=SHOPIFY_CHECKED_AT,
+        terms_checked_at=SHOPIFY_CHECKED_AT,
+        promote=make_promote(
+            session_factory, now=now, reasons=promotion_reasons,
+            retailer=retailer, host=host,
+            source=f"{retailer}_shopify_products"),
+        now=now, sleep=time.sleep, collect=collect)
+    # Expose exact fail-closed gate reasons in the automation ledger.
+    ledger["promotion_reasons"] = dict(promotion_reasons)
+    with session_factory() as session, session.begin():
+        _set_state(session, state_key, {
+            k: (v.isoformat() if v else None)
+            for k, v in state.items()})
+    return ledger
 
 
 def _run_shopify(session_factory, now) -> dict:
-    """Shopify Orioudh 1x/giorno; mai solleva nel ciclo automazione."""
-    try:
-        from app.connectors.shopify_orioudh_live import CurrencyEvidence
-        from app.workers.shopify_daily import run_shopify_daily
-        from app.workers.shopify_promote import make_promote, shopify_enabled
+    """Shopify daily per retailer; mai solleva nel ciclo automazione.
 
-        promotion_reasons = {}
+    Orioudh come prima; Perfumemarket collegato 13 Dec 2026 (prima
+    store attivo + env ma nessun worker lo eseguiva: 0 offerte).
+    Un retailer che fallisce non blocca l'altro ne' il ciclo.
+    """
+    try:
+        from app.workers.shopify_promote import shopify_enabled
+
         if not shopify_enabled():
             return {"enabled": False}
-        with session_factory() as session, session.begin():
-            raw_state = _get_state(session, "shopify_orioudh_state", {}) or {}
-        state = {}
-        for key in ("last_fetch_at", "cooldown_until"):
-            value = raw_state.get(key)
-            state[key] = (datetime.fromisoformat(
-                str(value).replace("Z", "+00:00")) if value else None)
-        ledger = run_shopify_daily(
-            retailer="orioudh", enabled=True, state=state,
-            fetch_page=_shopify_fetch_page,
-            currency_evidence=CurrencyEvidence(
-                retailer="orioudh", currency="EUR",
-                source_url=SHOPIFY_CURRENCY_SOURCE,
-                checked_at=SHOPIFY_CHECKED_AT, sample_price_match=True),
-            robots_checked_at=SHOPIFY_CHECKED_AT,
-            terms_checked_at=SHOPIFY_CHECKED_AT,
-            promote=make_promote(
-                session_factory, now=now, reasons=promotion_reasons),
-            now=now, sleep=time.sleep)
-        # Expose exact fail-closed gate reasons in the automation ledger.
-        ledger["promotion_reasons"] = dict(promotion_reasons)
-        with session_factory() as session, session.begin():
-            _set_state(session, "shopify_orioudh_state", {
-                k: (v.isoformat() if v else None)
-                for k, v in state.items()})
-        return {"enabled": True, **ledger}
+        out = {"enabled": True}
+        for retailer in SHOPIFY_RETAILERS:
+            try:
+                out[retailer] = _run_shopify_retailer(
+                    session_factory, now, retailer)
+            except Exception as exc:  # per-retailer isolation
+                log.exception("AUTOMATION shopify %s failed", retailer)
+                out[retailer] = {"retailer": retailer,
+                                 "error": type(exc).__name__}
+        return out
     except Exception as exc:  # shopify must never break the cycle
         log.exception("AUTOMATION shopify daily failed")
         return {"enabled": True, "error": type(exc).__name__}

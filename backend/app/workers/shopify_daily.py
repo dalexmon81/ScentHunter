@@ -26,7 +26,8 @@ except ImportError:  # test/staging da root repo: backend.app.*
 def run_shopify_daily(*, retailer, enabled, state, fetch_page,
                       currency_evidence, robots_checked_at,
                       terms_checked_at, promote=None, now=None,
-                      max_pages=20, delay_s=2.0, sleep=lambda s: None):
+                      max_pages=20, delay_s=2.0, sleep=lambda s: None,
+                      collect=None):
     """state: dict mutabile persistito {last_fetch_at, cooldown_until}
     (datetime tz-aware o None). Ritorna ledger dict per automation_state."""
     now = now or datetime.now(timezone.utc)
@@ -46,7 +47,11 @@ def run_shopify_daily(*, retailer, enabled, state, fetch_page,
     if last and now - last < MIN_INTERVAL:
         ledger["skipped"] = "too_soon_1x_day"; return ledger
 
-    result = collect_catalog(
+    # collect iniettata per retailer con connettore proprio
+    # (Perfumemarket: filtro product_type=Perfume esatto, GTIN-first);
+    # default = percorso Orioudh invariato. Stessa firma e stesso
+    # CollectionResult (proposals/rejected/pages/complete/cooldown).
+    result = (collect or collect_catalog)(
         fetch_page, retailer, captured_at=now,
         currency_evidence=currency_evidence, max_pages=max_pages,
         delay_s=delay_s, sleep=sleep, now=now)
