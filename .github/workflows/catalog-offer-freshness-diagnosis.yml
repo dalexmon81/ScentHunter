@@ -7,7 +7,7 @@
 # store and per gate and spot checks for Liquid Brun and Hawas Kobra.
 #
 # Read-only by construction:
-# - workflow_dispatch only: no schedule, no push trigger, no deploy.
+# - workflow_dispatch plus one isolated diagnostics branch push trigger; no deploy.
 # - permissions: contents: read.
 # - No database writes: backend/scripts/diagnose_offer_freshness.py opens
 #   the catalog through a PostgreSQL connection the server enforces as
@@ -38,6 +38,9 @@ name: Catalog offer freshness diagnosis (read-only)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - diagnostics/read-only-queue-20261213
 
 permissions:
   contents: read
