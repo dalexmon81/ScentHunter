@@ -170,7 +170,7 @@ jobs:
             remote_command="sh -c 'cd /app/backend && export TARGET_LABEL=\"$label\" TARGET_SLUG=\"$slug\" TARGET_LEGACY_ID=\"$legacy_id\" && echo $encoded | base64 -d | /app/.venv/bin/python'"
             log_file="/tmp/azzaro-${GITHUB_RUN_ID}-$(echo "$label" | tr ' ' '-').log"
             exit_file="/tmp/azzaro-${GITHUB_RUN_ID}-$(echo "$label" | tr ' ' '-').exit"
-            launcher_b64="$(printf '%s\n' '#!/bin/sh' "$remote_command > \"$AZZARO_LOG\" 2>&1" 'echo $? > "$AZZARO_EXIT"' | base64 -w0)"
+            launcher_b64="$(printf '%s\n' '#!/bin/sh' "$remote_command > \"\$AZZARO_LOG\" 2>&1" 'echo $? > "$AZZARO_EXIT"' | base64 -w0)"
             echo "Launching Azzaro target $label in background; log=$log_file"
             flyctl machine exec "$machine_id" "sh -c 'echo $launcher_b64 | base64 -d > /tmp/azzaro-launcher.sh && rm -f $exit_file $log_file && AZZARO_LOG=$log_file AZZARO_EXIT=$exit_file nohup sh /tmp/azzaro-launcher.sh >/dev/null 2>&1 </dev/null & echo launched'" --app scenthunter --timeout 60 || {
               echo "::error::Remote fetch launch failed for $label; later formats were not attempted."
