@@ -46,8 +46,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: catalog-offer-freshness-diagnosis
-  cancel-in-progress: true
+  group: catalog-offer-freshness-diagnosis-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   diagnose:
