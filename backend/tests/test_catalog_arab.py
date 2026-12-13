@@ -84,3 +84,22 @@ def test_batch_cap_clamped():
     r = expand_catalog(props, max_batch=2)
     assert r["counts"]["seed_variants"] == 2
     assert r["counts"]["truncated_over_cap"] == 1
+
+
+def test_same_fragrance_variants_share_one_product_identity():
+    edp_100_a = dict(LB_OR, retailer="orioudh", size_ml=100)
+    edp_100_b = dict(LB_OR, retailer="parfumcity", size_ml=100)
+    edp_50_a = dict(LB_OR, retailer="orioudh", size_ml=50)
+    edp_50_b = dict(LB_OR, retailer="parfumcity", size_ml=50)
+    extrait_100_a = dict(LB_OR, retailer="orioudh",
+                         title="Liquid Brun by French Avenue - Extrait - 100 ml",
+                         concentration="Extrait", size_ml=100)
+    extrait_100_b = dict(extrait_100_a, retailer="parfumcity")
+    r = expand_catalog([edp_100_a, edp_100_b, edp_50_a, edp_50_b,
+                        extrait_100_a, extrait_100_b])
+    products = r["additions"]["products"]
+    variants = r["additions"]["variants"]
+    assert len(products) == 1
+    assert len(variants) == 3
+    assert len({v["product_id"] for v in variants}) == 1
+    assert len({v["variant_id"] for v in variants}) == 3
