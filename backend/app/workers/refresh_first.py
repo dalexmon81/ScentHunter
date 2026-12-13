@@ -179,26 +179,40 @@ def plan_refresh(offers: list[dict], *, now: datetime | None = None,
         buckets[bucket].append(row)
         counts[bucket] += 1
 
-    # Strict earliest-deadline-first (13 Dec fix): round-robin order
-    # plus a 4-minute execution deadline starved the tail of the
-    # urgent queue every cycle (Hawas Kobra, sole offer, expired
-    # unattempted). Sole-offer variants first within a bucket: losing
-    # them loses the whole variant (and the deploy gate), losing one
-    # of three offers does not. Per-retailer caps still apply.
+    # EDF + sole-offer priority, round-robin across retailers (13 Dec
+    # Hawas fix, reconciled with fairness): pure round-robin plus a
+    # 4-minute execution deadline starved the tail of the urgent queue
+    # (Hawas Kobra, sole offer, expired unattempted), while strict EDF
+    # lets one retailer's backlog starve the others. Hybrid: each
+    # retailer's queue is sorted sole-offer first, then earliest
+    # expiry; selection proceeds in rounds taking at most one offer
+    # per retailer per round, retailers ordered within each round by
+    # their head's (sole_offer, expires_at) priority. So the sole /
+    # earliest-expiring offer overall goes first, no retailer waits
+    # behind another's whole backlog, and per-retailer caps apply.
     selected: list[dict] = []
     per_retailer: Counter = Counter()
     deferred: Counter = Counter()
     for bucket in ("urgent", "due", "expired"):
-        rows = sorted(buckets[bucket],
-                      key=lambda r: (0 if r.get("sole_offer") else 1,
-                                     r["expires_at"]))
-        for row in rows:
-            if (len(selected) >= config["max_per_cycle"]
-                    or per_retailer[row["store_slug"]] >= config["max_per_retailer"]):
-                deferred[bucket] += 1
-                continue
-            selected.append(row)
-            per_retailer[row["store_slug"]] += 1
+        by_store: dict[str, list[dict]] = defaultdict(list)
+        for row in sorted(buckets[bucket],
+                          key=lambda r: (0 if r.get("sole_offer") else 1,
+                                         r["expires_at"])):
+            by_store[row["store_slug"]].append(row)
+        while any(by_store.values()):
+            heads = sorted(
+                (q[0] for q in by_store.values() if q),
+                key=lambda r: (0 if r.get("sole_offer") else 1,
+                               r["expires_at"], r["store_slug"]))
+            for head in heads:
+                slug = head["store_slug"]
+                row = by_store[slug].pop(0)
+                if (len(selected) >= config["max_per_cycle"]
+                        or per_retailer[slug] >= config["max_per_retailer"]):
+                    deferred[bucket] += 1
+                    continue
+                selected.append(row)
+                per_retailer[slug] += 1
     return {
         "selected": selected,
         "counts": dict(counts),
