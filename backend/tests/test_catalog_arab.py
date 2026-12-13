@@ -90,8 +90,10 @@ def test_batch_cap_clamped():
 def test_same_fragrance_variants_share_one_product_identity():
     edp_100_a = dict(LB_OR, retailer="orioudh", size_ml=100)
     edp_100_b = dict(LB_OR, retailer="parfumcity", size_ml=100)
-    edp_50_a = dict(LB_OR, retailer="orioudh", size_ml=50)
-    edp_50_b = dict(LB_OR, retailer="parfumcity", size_ml=50)
+    edp_50_a = dict(LB_OR, retailer="orioudh",
+                    title="Liquid Brun by French Avenue - Men Perfume - EDP - 50 ml",
+                    size_ml=50)
+    edp_50_b = dict(edp_50_a, retailer="parfumcity")
     extrait_100_a = dict(LB_OR, retailer="orioudh",
                          title="Liquid Brun by French Avenue - Extrait - 100 ml",
                          concentration="Extrait", size_ml=100)
