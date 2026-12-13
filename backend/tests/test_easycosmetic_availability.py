@@ -148,7 +148,7 @@ class EasycosmeticConcentrationTests(unittest.TestCase):
 
     def test_does_not_infer_concentration_from_non_perfume_title(self):
         result = self._parse_title("Creed Aventus Scented Candle")
-        self.assertIsNone(result["concentration"])
+        self.assertIsNone(result)
 
 
 if __name__ == "__main__":
