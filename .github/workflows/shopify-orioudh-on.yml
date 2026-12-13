@@ -1,0 +1,65 @@
+# Attivazione Shopify Orioudh (Piano B, decisione Piero 2026-12-13).
+#
+# Ordine deliberato:
+#   1. store 'orioudh' active in DB via scripts/activate_orioudh.py
+#      sulla macchina app esistente (SSH, stesso pattern dei fetch
+#      mirati; guardia anti-riattivazione: store quarantined/inactive
+#      rifiutato senza input confirm_reactivate=true);
+#   2. SCENTHUNTER_SHOPIFY_ENABLED=1 via flyctl secrets set: Fly
+#      riavvia le macchine, il worker riparte con il flag e il primo
+#      ciclo automazione esegue il fetch giornaliero Orioudh
+#      (propose-only -> gate promozione, ledger `shopify`).
+# Kill switch: flyctl secrets unset SCENTHUNTER_SHOPIFY_ENABLED
+# (o =0) -- il worker torna spento al riavvio.
+#
+# workflow_dispatch only, permissions contents:read, unico secret
+# FLY_API_TOKEN. Timeout job 5 minuti (regola Piero: mai attese
+# oltre 5 minuti; il riavvio macchine Fly può proseguire oltre il
+# job, la verifica env avviene via secrets list, non attesa).
+name: Activate Shopify Orioudh
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_reactivate:
+        description: "Riattiva anche se store quarantined/inactive"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shopify-orioudh-on
+  cancel-in-progress: false
+
+jobs:
+  activate:
+    name: Store active + SHOPIFY_ENABLED=1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Activate Orioudh store in DB (guarded)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLY_API_TOKEN" || { echo "::error::FLY_API_TOKEN missing"; exit 1; }
+          flag=""
+          if [ "${{ inputs.confirm_reactivate }}" = "true" ]; then
+            flag="--confirmed-reactivate"
+          fi
+          flyctl ssh console --app scenthunter --select=false \
+            -C "/bin/sh -lc 'cd /app/backend && /app/.venv/bin/python scripts/activate_orioudh.py $flag'"
+
+      - name: Enable Shopify worker (secret + machine restart)
+        shell: bash
+        run: |
+          set -euo pipefail
+          flyctl secrets set SCENTHUNTER_SHOPIFY_ENABLED=1 --app scenthunter
+          flyctl secrets list --app scenthunter | grep -q SCENTHUNTER_SHOPIFY_ENABLED
+          echo "SHOPIFY_ENABLED=set (machines restarting; first automation cycle runs the daily Orioudh fetch)"
