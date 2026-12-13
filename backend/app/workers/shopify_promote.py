@@ -39,11 +39,32 @@ def shopify_enabled(env=None) -> bool:
 
 
 def proposal_record(prop) -> dict:
-    """Record esplicito per matcher/normalize; niente inferito."""
+    """Record esplicito per matcher/normalize; niente inferito.
+
+    Fix matching 13 Dec: fragranza pulita esplicita nel record
+    (prima il matcher la derivava dal titolo con suffissi
+    concentrazione/formato/gender e perdeva match) e
+    concentrazione normalizzata inclusi typo Extract/Extrait
+    de Perfume. Import con fallback package Fly backend.app.*.
+    """
+    try:
+        from app.catalog.orioudh_match import (
+            extract_fragrance_name, normalize_concentration)
+    except ModuleNotFoundError:
+        from backend.app.catalog.orioudh_match import (
+            extract_fragrance_name, normalize_concentration)
     return {
         "brand": prop.vendor,
+        "fragrance": extract_fragrance_name(prop.title, prop.vendor),
         "title": prop.title,
-        "concentration": prop.concentration,
+        # titolo specifico vince sul generico Parfum del parser
+        # (Extract de parfum -> Extrait, non Parfum)
+        "concentration": (
+            normalize_concentration(prop.title)
+            if normalize_concentration(prop.concentration)
+            in (None, "Parfum")
+            else normalize_concentration(prop.concentration))
+        or prop.concentration,
         "size_ml": prop.size_ml,
         "price": str(prop.price_eur),
         "currency": "EUR",
@@ -85,10 +106,21 @@ def proposal_valid(prop, now=None) -> str | None:
     return None
 
 
-def make_promote(session_factory, now=None):
-    """Ritorna promote(prop)->bool per shopify_daily.run_shopify_daily."""
+def make_promote(session_factory, now=None, reasons=None):
+    """Ritorna promote(prop)->bool per shopify_daily.run_shopify_daily.
+
+    reasons: Counter opzionale; ogni esito conteggiato per motivo
+    esatto (prima bool silenzioso: 1172 proposte/1 promossa senza
+    sapere se brand, fragranza, variante o concentrazione).
+    """
+    def _count(reason):
+        if reasons is not None:
+            reasons[reason] = reasons.get(reason, 0) + 1
+
     def promote(prop) -> bool:
-        if proposal_valid(prop, now=now) is not None:
+        invalid = proposal_valid(prop, now=now)
+        if invalid is not None:
+            _count(invalid)
             return False
         from app.matching.canonical_matching import \
             resolve_canonical_variant
@@ -103,15 +135,18 @@ def make_promote(session_factory, now=None):
                 select(Store).where(Store.slug == STORE_SLUG)
             ).scalar_one_or_none()
             if store is None or store.status != "active":
+                _count("store_not_active")
                 return False
             canonical = resolve_canonical_variant(
                 session, store_id=store.id,
                 external_product_id=str(prop.variant_id), record=record)
             if canonical.match is None:
+                _count(canonical.reason or "no_canonical_variant_match")
                 return False
             try:
                 normalized = normalize_offer(record, retailer=STORE_SLUG)
             except (TypeError, ValueError):
+                _count("normalize_offer_failed")
                 return False
             if (normalized.currency != "EUR"
                     or not isinstance(normalized.price, Decimal)
@@ -120,6 +155,7 @@ def make_promote(session_factory, now=None):
                     or normalized.availability
                     not in ("in_stock", "out_of_stock")
                     or not normalized.product_url):
+                _count("normalized_offer_invalid")
                 return False
             raw = IngestionRaw(
                 store_id=store.id,
@@ -143,6 +179,7 @@ def make_promote(session_factory, now=None):
                 source="orioudh_shopify_products",
                 confidence=canonical.match.confidence,
             )
+        _count("promoted")
         return True
 
     return promote
