@@ -128,7 +128,7 @@ class SabinaDiscoveryDeadlineTests(unittest.TestCase):
             report = scraper.search_stream("Dior Sauvage", deadline=123.0)
 
         search.assert_called_once_with("Dior Sauvage", deadline=123.0)
-        self.assertEqual(report["status"], "success")
+        self.assertEqual(report["status"], "partial")
 
 
 if __name__ == "__main__":
