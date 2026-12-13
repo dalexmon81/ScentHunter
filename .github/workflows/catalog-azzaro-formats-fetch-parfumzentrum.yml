@@ -194,7 +194,7 @@ jobs:
           if not targets:
                 print("ERROR: no Azzaro 50 ml format resolved; nothing to fetch", file=sys.stderr)
                 raise SystemExit(1)
-            failures = []
+          failures = []
           for label, url in targets:
               print(f"TARGET {label} url={url}")
               try:
