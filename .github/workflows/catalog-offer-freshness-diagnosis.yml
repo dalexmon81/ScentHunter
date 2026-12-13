@@ -17,8 +17,8 @@
 #   machine over SSH/SFTP); no database URL leaves Fly.
 # - The diagnosis script is uploaded to /tmp on the app machine and run
 #   there, so it reads the production catalog the app itself sees. The
-#   existing coverage report runs from the deployed code instead, because
-#   it already ships with the app.
+#   coverage report, freshness diagnosis, queue inspection and pending
+#   identity samples are all uploaded from this branch and run from /tmp.
 #
 # Related: backend/scripts/ingestion_coverage_report.py (per-store
 # fresh/stale counts only; it cannot say which gate fails for which offer).
@@ -171,6 +171,42 @@ jobs:
         run: |
           set -euo pipefail
           remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/inspect_offer_queue.py'"
+          flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
+
+      - name: Verify diagnostic scripts compile
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile backend/scripts/diagnose_offer_freshness.py backend/scripts/pending_identity_samples.py
+
+      - name: Refuse any write statement in pending identity sample script
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -Ein '\b(INSERT|UPDATE|DELETE|DROP|TRUNCATE|ALTER)\b|make_engine|session\.commit|session\.flush|\.add\(|\.delete\(|promote\(|refresh\(' backend/scripts/pending_identity_samples.py; then
+            echo "::error::Pending identity sample script must stay read-only; a write statement was found." >&2
+            exit 1
+          fi
+          echo "Pending identity sample script contains no write statement."
+
+      - name: Upload pending identity sample script to the app machine (read-only copy in /tmp)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f backend/scripts/pending_identity_samples.py || {
+            echo "::error::backend/scripts/pending_identity_samples.py is missing from this branch." >&2
+            exit 1
+          }
+          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<'EOF'
+          cd /tmp
+          put backend/scripts/pending_identity_samples.py
+          EOF
+
+      - name: Run pending identity samples (read-only, branch script)
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/pending_identity_samples.py'"
           flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
 
       - name: Confirm diagnostic boundary
