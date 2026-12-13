@@ -371,6 +371,7 @@ def _run_shopify(session_factory, now) -> dict:
         from app.workers.shopify_daily import run_shopify_daily
         from app.workers.shopify_promote import make_promote, shopify_enabled
 
+        promotion_reasons = {}
         if not shopify_enabled():
             return {"enabled": False}
         with session_factory() as session, session.begin():
@@ -389,8 +390,13 @@ def _run_shopify(session_factory, now) -> dict:
                 checked_at=SHOPIFY_CHECKED_AT, sample_price_match=True),
             robots_checked_at=SHOPIFY_CHECKED_AT,
             terms_checked_at=SHOPIFY_CHECKED_AT,
-            promote=make_promote(session_factory, now=now),
+            promote=make_promote(
+                session_factory, now=now, reasons=promotion_reasons),
             now=now, sleep=time.sleep)
+        # Expose exact fail-closed gate reasons (brand/name/variant,
+        # stale evidence, inactive store, etc.) in the automation ledger.
+        # A promoted count alone cannot tell catalog gaps from bad data.
+        ledger["promotion_reasons"] = dict(promotion_reasons)
         with session_factory() as session, session.begin():
             _set_state(session, "shopify_orioudh_state", {
                 k: (v.isoformat() if v else None)
