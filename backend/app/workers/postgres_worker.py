@@ -34,6 +34,14 @@ def _stop(_signum, _frame):
     _STOP = True
 
 
+def _legacy_discovery_enabled(store_slug: str, env=None) -> bool:
+    """Keep OriOudh legacy discovery opt-in; Shopify activation is separate."""
+    env = os.environ if env is None else env
+    if store_slug == "orioudh":
+        return str(env.get("SCENTHUNTER_ORIOUDH_LEGACY_DISCOVERY_ENABLED", "0")).strip() == "1"
+    return True
+
+
 def _schedule_daily_discovery(session_factory) -> None:
     day = datetime.now(timezone.utc).date().isoformat()
     try:
@@ -49,6 +57,9 @@ def _schedule_daily_discovery(session_factory) -> None:
                 Store.status == "active", Store.slug.in_(tuple(STORE_SLUGS))
             )).all()
         for store_id, slug in stores:
+            if not _legacy_discovery_enabled(slug):
+                log.info("Skipping legacy discovery store=%s; explicit opt-in is disabled", slug)
+                continue
             connector_key = STORE_SLUGS[slug]
             if not os.environ.get("SCENTHUNTER_DISCOVERY_QUERIES_" + connector_key.upper(), "").strip():
                 continue

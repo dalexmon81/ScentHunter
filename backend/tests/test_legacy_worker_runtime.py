@@ -11,6 +11,7 @@ from app.connectors.base import DiscoveredProduct
 from app.models import Base, IngestionRun, Store
 from app.offers.ingestion import ConnectorIngestionResult
 from app.workers import legacy_runtime, notino_runtime
+from app.workers.postgres_worker import _legacy_discovery_enabled
 
 
 class FakeLegacyConnector:
@@ -38,6 +39,23 @@ class FakeLegacyConnector:
 
 
 class LegacyWorkerRuntimeTests(unittest.TestCase):
+    def test_orioudh_legacy_discovery_is_disabled_by_default(self):
+        self.assertFalse(_legacy_discovery_enabled("orioudh", {}))
+
+    def test_orioudh_legacy_discovery_requires_exact_explicit_opt_in(self):
+        self.assertTrue(_legacy_discovery_enabled(
+            "orioudh",
+            {"SCENTHUNTER_ORIOUDH_LEGACY_DISCOVERY_ENABLED": "1"},
+        ))
+        self.assertFalse(_legacy_discovery_enabled(
+            "orioudh",
+            {"SCENTHUNTER_ORIOUDH_LEGACY_DISCOVERY_ENABLED": "true"},
+        ))
+
+    def test_other_legacy_retailers_keep_existing_discovery_behavior(self):
+        self.assertTrue(_legacy_discovery_enabled("deloox-be", {}))
+        self.assertTrue(_legacy_discovery_enabled("sabina-es", {}))
+
     def setUp(self):
         self.engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(self.engine)
