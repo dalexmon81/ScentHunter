@@ -134,7 +134,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "STEP9_TIMING $(date -u +%Y-%m-%dT%H:%M:%SZ) phase=ssh-start elapsed=${SECONDS}s"
-          remote_command="/bin/sh -lc 'echo STEP9_TIMING \$(date -u +%Y-%m-%dT%H:%M:%SZ) phase=alembic-start; cd /app/backend && /app/.venv/bin/alembic upgrade head && echo STEP9_TIMING \$(date -u +%Y-%m-%dT%H:%M:%SZ) phase=seed-start && /app/.venv/bin/python scripts/seed_catalog.py --apply --seed-bplatz-store --seed-deloox-store --seed-sabina-store --seed-easycosmetic-store --seed-parfumzentrum-store && echo STEP9_TIMING \$(date -u +%Y-%m-%dT%H:%M:%SZ) phase=verify-start && /app/.venv/bin/python scripts/verify_catalog.py --catalog-only && echo STEP9_TIMING \$(date -u +%Y-%m-%dT%H:%M:%SZ) phase=verify-end'"
+          remote_command="/bin/sh -lc 'echo STEP9_TIMING \$(date -u +%Y-%m-%dT%H:%M:%SZ) phase=alembic-start; cd /app/backend && /app/.venv/bin/alembic upgrade head && echo STEP9_TIMING \$(date -u +%Y-%m-%dT%H:%M:%SZ) phase=seed-start && /app/.venv/bin/python scripts/seed_catalog.py --apply --skip-if-unchanged --seed-bplatz-store --seed-deloox-store --seed-sabina-store --seed-easycosmetic-store --seed-parfumzentrum-store && echo STEP9_TIMING \$(date -u +%Y-%m-%dT%H:%M:%SZ) phase=verify-start && /app/.venv/bin/python scripts/verify_catalog.py --catalog-only && echo STEP9_TIMING \$(date -u +%Y-%m-%dT%H:%M:%SZ) phase=verify-end'"
           flyctl ssh console --app scenthunter --select=false -C "$remote_command"
           echo "STEP9_TIMING $(date -u +%Y-%m-%dT%H:%M:%SZ) phase=ssh-end elapsed=${SECONDS}s"
 
