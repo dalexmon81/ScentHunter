@@ -75,6 +75,7 @@ GATE_MATCH_AUDIT_PRESENT = "match_audit_present"
 GATE_CURRENCY_EXPLICIT = "currency_explicit"
 GATE_URL_VALID = "url_valid"
 GATE_NOTINO_SOURCE_FRESH_12H = "notino_source_fresh_12h"
+GATE_DUPLICATE_STORE_VARIANT = "duplicate_store_variant_offer"
 
 GATES = (
     GATE_STORE_ACTIVE,
@@ -89,6 +90,7 @@ GATES = (
     GATE_CURRENCY_EXPLICIT,
     GATE_URL_VALID,
     GATE_NOTINO_SOURCE_FRESH_12H,
+    GATE_DUPLICATE_STORE_VARIANT,
 )
 
 # Retailers whose coverage holes must surface on their own (owner rule
@@ -487,6 +489,11 @@ def build_report(session, now):
                 variant.concentration,
             )
 
+    # The public search path deduplicates mirrors to one offer per store/variant.
+    # Use its returned IDs so this report counts the same rows the API can publish.
+    eligible = _eligible_offer_rows(session, now)
+    eligible_ids = {str(offer.id) for offer, _store, _raw in eligible}
+
     offer_rows = []
     by_store = {}
     by_gate = Counter()
@@ -495,6 +502,8 @@ def build_report(session, now):
         failed, detail = _evaluate_offer(
             offer, store, raw, variant_rows.get(offer.product_variant_id), audit_present, now
         )
+        if not failed and str(offer.id) not in eligible_ids:
+            failed.append(GATE_DUPLICATE_STORE_VARIANT)
         row = _offer_row(
             offer, store, raw, variant_rows.get(offer.product_variant_id), failed, detail, now
         )
@@ -513,7 +522,6 @@ def build_report(session, now):
 
     # Cross-check against the search path itself: the publishable count must
     # equal the number of rows _eligible_offer_rows returns right now.
-    eligible = _eligible_offer_rows(session, now)
     publishable = sum(1 for row in offer_rows if row["publishable"])
 
     liquid_found, liquid_ids = _resolve_liquid_brun(session)
