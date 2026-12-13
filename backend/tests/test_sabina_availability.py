@@ -108,10 +108,6 @@ class SabinaAvailabilityTests(unittest.TestCase):
         self.assertEqual(source, "sabina_purchase_control")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SabinaDiscoveryDeadlineTests(unittest.TestCase):
     def test_expired_deadline_returns_timeout_without_network_request(self):
         from unittest.mock import patch
@@ -133,3 +129,7 @@ class SabinaDiscoveryDeadlineTests(unittest.TestCase):
 
         search.assert_called_once_with("Dior Sauvage", deadline=123.0)
         self.assertEqual(report["status"], "success")
+
+
+if __name__ == "__main__":
+    unittest.main()
