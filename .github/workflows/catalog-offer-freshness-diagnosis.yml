@@ -86,7 +86,7 @@ jobs:
           echo "=== Fly machines ==="
           flyctl machine list --app scenthunter --json | python3 -c 'import json,sys; ms=json.load(sys.stdin); [print(json.dumps({"id":m.get("id"),"state":m.get("state"),"region":m.get("region"),"created_at":m.get("created_at"),"updated_at":m.get("updated_at"),"process_group":m.get("config",{}).get("metadata",{}).get("fly_process_group"),"image":m.get("config",{}).get("image")},sort_keys=True)) for m in ms]'
           echo "=== Worker processes on selected started app machine ==="
-          remote_command="/bin/sh -lc 'ps -eo pid,ppid,etime,args | grep -E \"[p]ostgres_worker|[u]vicorn\"'"
+          remote_command="/bin/sh -lc 'for f in /proc/[0-9]*/cmdline; do [ -r \"$f\" ] || continue; cmd=$(tr \"\\000\" \" \" < \"$f\" 2>/dev/null || true); case \"$cmd\" in *postgres_worker*|*uvicorn*) printf \"%s %s\\n\" \"$f\" \"$cmd\";; esac; done'"
           flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
 
       - name: Refuse any write statement in the diagnosis script
