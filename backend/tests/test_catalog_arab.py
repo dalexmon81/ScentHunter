@@ -1,4 +1,5 @@
 import sys
+import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -103,3 +104,25 @@ def test_same_fragrance_variants_share_one_product_identity():
     assert len(variants) == 3
     assert len({v["product_id"] for v in variants}) == 1
     assert len({v["variant_id"] for v in variants}) == 3
+
+
+class TestStableArabProductIdentity(unittest.TestCase):
+    def test_same_fragrance_variants_share_one_product_identity(self):
+        edp_100_a = dict(LB_OR, retailer="orioudh", size_ml=100)
+        edp_100_b = dict(LB_OR, retailer="parfumcity", size_ml=100)
+        edp_50_a = dict(LB_OR, retailer="orioudh", size_ml=50)
+        edp_50_b = dict(LB_OR, retailer="parfumcity", size_ml=50)
+        extrait_100_a = dict(
+            LB_OR, retailer="orioudh",
+            title="Liquid Brun by French Avenue - Extrait - 100 ml",
+            concentration="Extrait", size_ml=100)
+        extrait_100_b = dict(extrait_100_a, retailer="parfumcity")
+        result = expand_catalog([
+            edp_100_a, edp_100_b, edp_50_a, edp_50_b,
+            extrait_100_a, extrait_100_b])
+        products = result["additions"]["products"]
+        variants = result["additions"]["variants"]
+        self.assertEqual(len(products), 1)
+        self.assertEqual(len(variants), 3)
+        self.assertEqual(len({v["product_id"] for v in variants}), 1)
+        self.assertEqual(len({v["variant_id"] for v in variants}), 3)
