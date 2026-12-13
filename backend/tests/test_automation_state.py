@@ -1,5 +1,10 @@
 """Regression tests for already-decoded SQLAlchemy JSON values."""
-from app.workers.automation import _get_state
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.workers.automation import _get_state  # noqa: E402
 
 
 class _Result:
