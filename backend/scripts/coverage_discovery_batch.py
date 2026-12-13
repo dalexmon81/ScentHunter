@@ -528,7 +528,8 @@ def _expiring_offers(session, now, limit=500):
 
     rows = session.execute(
         select(Store.slug, Offer.store_id, Offer.external_product_id,
-               Offer.url, Offer.captured_at, Offer.status)
+               Offer.url, Offer.captured_at, Offer.status,
+               Offer.product_variant_id)
         .join(Store, Offer.store_id == Store.id)
         .where(
             Store.slug.in_(COVERAGE_STORE_SLUGS),
@@ -539,11 +540,24 @@ def _expiring_offers(session, now, limit=500):
         .order_by(Offer.captured_at.asc())
         .limit(max(1, min(int(limit), 1000)))
     ).all()
+    # sole_offer: variant has exactly one active offer among the 3
+    # fixed retailers in this export window's store set — losing it
+    # loses the variant (Hawas Kobra, 13 Dec). Planner prioritises it.
+    from sqlalchemy import func as _func
+    _counts = {str(vid): n for vid, n in session.execute(
+        select(Offer.product_variant_id, _func.count())
+        .join(Store, Offer.store_id == Store.id)
+        .where(Store.slug.in_(COVERAGE_STORE_SLUGS),
+               Store.status == "active", Offer.status == "active",
+               Offer.product_variant_id.is_not(None))
+        .group_by(Offer.product_variant_id)).all()}
     return [
         {"store_slug": slug, "store_id": str(store_id),
          "external_product_id": external_id, "url": url,
-         "captured_at": captured_at, "status": status}
-        for slug, store_id, external_id, url, captured_at, status in rows
+         "captured_at": captured_at, "status": status,
+         "variant_id": str(variant_id) if variant_id else None,
+         "sole_offer": bool(variant_id) and _counts.get(str(variant_id), 0) == 1}
+        for slug, store_id, external_id, url, captured_at, status, variant_id in rows
     ]
 
 
