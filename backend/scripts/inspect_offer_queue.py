@@ -126,7 +126,10 @@ LIMIT 5
 # 'queued' with backoff, so they never appear here until the 5th miss.
 Q5_FAILED_FETCH_JOBS = """
 SELECT j.id, j.status, j.attempts, j.created_at, j.finished_at,
+       j.payload->>'store_id' AS payload_store_id,
+       s.id::text AS matched_store_id,
        s.slug AS store_slug,
+       s.status AS store_status,
        j.payload->>'external_product_id' AS external_product_id,
        left(j.last_error, 500) AS last_error
 FROM ingestion_queue_jobs j
