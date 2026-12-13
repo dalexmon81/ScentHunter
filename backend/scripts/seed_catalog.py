@@ -32,10 +32,14 @@ try:
         decide_skip,
         plan_incremental,
         progress_line,
+        state_table_ddl,
+        state_upsert_params,
+        state_upsert_statement,
     )
 except Exception:  # pragma: no cover - seed must never break on the optimiser
     PRODUCT_HASHES_KEY = STATE_KEY = None
     catalog_fingerprint = decide_skip = plan_incremental = progress_line = None
+    state_table_ddl = state_upsert_params = state_upsert_statement = None
 
 
 def _seed_state_get(session, key):
@@ -51,17 +55,17 @@ def _seed_state_get(session, key):
 
 
 def _seed_state_set(session, key, value) -> None:
-    session.execute(text(
-        "CREATE TABLE IF NOT EXISTS automation_state "
-        "(key TEXT PRIMARY KEY, value JSON, updated_at TIMESTAMPTZ)"
-    ))
+    # Portable PG/SQLite: no now() (absent on SQLite) and no CAST AS JSON
+    # off PostgreSQL (SQLite coerces the JSON text to 0). The timestamp is
+    # computed in Python and bound as a parameter.
+    try:
+        dialect = session.get_bind().dialect.name
+    except Exception:
+        dialect = "postgresql"
+    session.execute(text(state_table_ddl(dialect)))
     session.execute(
-        text(
-            "INSERT INTO automation_state (key, value, updated_at) "
-            "VALUES (:key, CAST(:value AS JSON), now()) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()"
-        ),
-        {"key": key, "value": json.dumps(value)},
+        text(state_upsert_statement(dialect)),
+        state_upsert_params(key, value),
     )
 
 NAMESPACE = uuid.UUID("f12f2c2b-4c1f-4f4e-9b14-67d59d4b7f21")
