@@ -1863,9 +1863,8 @@ def search(query, deadline=None):
         if deadline is not None and time.time() >= deadline:
             raise requests.Timeout("Sabina discovery deadline expired before search")
         candidates = _discover_product_candidates(session, query)
-        # Do not start product-page requests after the connector total budget expires.
-        if deadline is not None and time.time() >= deadline:
-            return []
+        # Finish this already-started query and let the connector stop before
+        # starting another one; this preserves partial results at the deadline.
         if not candidates:
             return []
 
