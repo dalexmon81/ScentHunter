@@ -107,9 +107,9 @@ jobs:
             echo "::error::backend/scripts/diagnose_offer_freshness.py is missing from this branch." >&2
             exit 1
           }
-          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<'EOF'
+          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<EOF
           cd /tmp
-          put backend/scripts/diagnose_offer_freshness.py
+          put backend/scripts/diagnose_offer_freshness.py /tmp/diagnose_offer_freshness-${GITHUB_SHA}.py
           EOF
 
       - name: Refuse any write statement in the coverage report script
@@ -134,23 +134,23 @@ jobs:
             echo "::error::backend/scripts/ingestion_coverage_report.py is missing from this branch." >&2
             exit 1
           }
-          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<'EOF'
+          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<EOF
           cd /tmp
-          put backend/scripts/ingestion_coverage_report.py
+          put backend/scripts/ingestion_coverage_report.py /tmp/ingestion_coverage_report-${GITHUB_SHA}.py
           EOF
 
       - name: Run ingestion coverage report (read-only, branch script)
         shell: bash
         run: |
           set -euo pipefail
-          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/ingestion_coverage_report.py --hours 168'"
+          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/ingestion_coverage_report-${GITHUB_SHA}.py --hours 168'"
           flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
 
       - name: Run offer freshness diagnosis (read-only, branch script)
         shell: bash
         run: |
           set -euo pipefail
-          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/diagnose_offer_freshness.py'"
+          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/diagnose_offer_freshness-${GITHUB_SHA}.py'"
           flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
 
       - name: Refuse any write statement in the queue inspection script
@@ -171,16 +171,16 @@ jobs:
             echo "::error::backend/scripts/inspect_offer_queue.py is missing from this branch." >&2
             exit 1
           }
-          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<'EOF'
+          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<EOF
           cd /tmp
-          put backend/scripts/inspect_offer_queue.py
+          put backend/scripts/inspect_offer_queue.py /tmp/inspect_offer_queue-${GITHUB_SHA}.py
           EOF
 
       - name: Inspect ingestion queue (read-only, branch script)
         shell: bash
         run: |
           set -euo pipefail
-          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/inspect_offer_queue.py'"
+          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/inspect_offer_queue-${GITHUB_SHA}.py'"
           flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
 
       - name: Verify diagnostic scripts compile
@@ -207,16 +207,16 @@ jobs:
             echo "::error::backend/scripts/pending_identity_samples.py is missing from this branch." >&2
             exit 1
           }
-          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<'EOF'
+          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<EOF
           cd /tmp
-          put backend/scripts/pending_identity_samples.py
+          put backend/scripts/pending_identity_samples.py /tmp/pending_identity_samples-${GITHUB_SHA}.py
           EOF
 
       - name: Run pending identity samples (read-only, branch script)
         shell: bash
         run: |
           set -euo pipefail
-          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/pending_identity_samples.py'"
+          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/pending_identity_samples-${GITHUB_SHA}.py'"
           flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
 
       - name: Confirm diagnostic boundary
