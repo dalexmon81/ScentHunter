@@ -139,7 +139,33 @@ def _eligible_offer_rows(session: Session, now: datetime, variant_ids: list | No
             if source_time < now - timedelta(hours=12):
                 continue
         eligible.append((offer, store, raw))
-    return eligible
+    return _dedupe_offers(eligible)
+
+
+def _dedupe_offers(rows):
+    """One public offer per (store, canonical variant).
+
+    Live 2026-12-13: mirrors of one listing were published twice
+    (Easycosmetic Dior/Azzaro URL with/without ?variant=, Orioudh
+    Liquid Brun legacy vs Shopify identity, Sabina /es/ vs /it/),
+    inflating search results and the status total. The dedupe rules
+    already existed in app.catalog.offer_dedupe but had no production
+    caller; wiring them here, the single read path, keeps search and
+    status coherent. Freshest capture wins. Read-side only: no
+    database rows are deleted.
+    """
+    from app.catalog.offer_dedupe import dedupe_offers
+
+    dicts = [{
+        "store_slug": store.slug,
+        "variant_id": str(offer.product_variant_id),
+        "captured_at": offer.captured_at,
+        "url": offer.url,
+        "price": str(offer.price),
+        "_row": row,
+    } for row in rows for offer, store, _raw in [row]]
+    kept, _dropped = dedupe_offers(dicts)
+    return [item["_row"] for item in kept]
 
 
 def search_catalog(session: Session, query: str, *, now: datetime | None = None,
