@@ -38,7 +38,7 @@ def shopify_enabled(env=None) -> bool:
     return str(env.get("SCENTHUNTER_SHOPIFY_ENABLED", "0")).strip() == "1"
 
 
-def proposal_record(prop) -> dict:
+def proposal_record(prop, source="orioudh_shopify_products") -> dict:
     """Record esplicito per matcher/normalize; niente inferito.
 
     Fix matching 13 Dec: fragranza pulita esplicita nel record
@@ -53,7 +53,7 @@ def proposal_record(prop) -> dict:
     except ModuleNotFoundError:
         from backend.app.catalog.orioudh_match import (
             extract_fragrance_name, normalize_concentration)
-    return {
+    record = {
         "brand": prop.vendor,
         "fragrance": extract_fragrance_name(prop.title, prop.vendor),
         "title": prop.title,
@@ -71,17 +71,24 @@ def proposal_record(prop) -> dict:
         "currency_explicit": True,  # da evidenza valuta-store datata
         "availability": "in_stock" if prop.available else "out_of_stock",
         "product_url": prop.url,
-        "external_product_id": str(prop.variant_id),
+        "external_product_id": prop.url,
         "sku": prop.sku,
-        "source": "orioudh_shopify_products",
+        "source": source,
     }
+    # GTIN only when the connector proved SKU=GTIN with dated store
+    # evidence (Perfumemarket); absent for Orioudh, where
+    # products.json carries no usable GTIN.
+    if getattr(prop, "gtin", None):
+        record["gtin"] = prop.gtin
+    return record
 
 
-def proposal_valid(prop, now=None) -> str | None:
+def proposal_valid(prop, now=None, retailer=STORE_SLUG,
+                   host=HOST) -> str | None:
     """Gate puri pre-DB; ritorna motivo rifiuto o None."""
     now = now or datetime.now(timezone.utc)
-    if prop.retailer != STORE_SLUG:
-        return "retailer_not_orioudh"
+    if prop.retailer != retailer:
+        return f"retailer_not_{retailer}"
     if not isinstance(prop.available, bool):
         return "availability_ambiguous"
     if not isinstance(prop.price_eur, Decimal) \
@@ -98,15 +105,19 @@ def proposal_valid(prop, now=None) -> str | None:
     if not (timedelta(0) <= now - captured < EVIDENCE_MAX_AGE):
         return "evidence_stale_or_future"
     url = urlparse(prop.url or "")
-    if url.scheme != "https" or url.hostname != HOST:
+    if url.scheme != "https" or url.hostname != host:
         return "url_host_not_allowlisted"
     variant = parse_qs(url.query).get("variant", [None])[0]
     if variant != str(prop.variant_id):
         return "variant_id_mismatch"
+    if len(prop.url) > 240:  # external_product_id column bound
+        return "url_too_long_for_external_id"
     return None
 
 
-def make_promote(session_factory, now=None, reasons=None):
+def make_promote(session_factory, now=None, reasons=None,
+                 retailer=STORE_SLUG, host=HOST,
+                 source="orioudh_shopify_products"):
     """Ritorna promote(prop)->bool per shopify_daily.run_shopify_daily.
 
     reasons: Counter opzionale; ogni esito conteggiato per motivo
@@ -118,7 +129,8 @@ def make_promote(session_factory, now=None, reasons=None):
             reasons[reason] = reasons.get(reason, 0) + 1
 
     def promote(prop) -> bool:
-        invalid = proposal_valid(prop, now=now)
+        invalid = proposal_valid(prop, now=now, retailer=retailer,
+                                 host=host)
         if invalid is not None:
             _count(invalid)
             return False
@@ -129,22 +141,22 @@ def make_promote(session_factory, now=None, reasons=None):
         from app.offers.persistence import promote_offer, record_match
         from sqlalchemy import select
 
-        record = proposal_record(prop)
+        record = proposal_record(prop, source=source)
         with session_factory() as session, session.begin():
             store = session.execute(
-                select(Store).where(Store.slug == STORE_SLUG)
+                select(Store).where(Store.slug == retailer)
             ).scalar_one_or_none()
             if store is None or store.status != "active":
                 _count("store_not_active")
                 return False
             canonical = resolve_canonical_variant(
                 session, store_id=store.id,
-                external_product_id=str(prop.variant_id), record=record)
+                external_product_id=prop.url, record=record)
             if canonical.match is None:
                 _count(canonical.reason or "no_canonical_variant_match")
                 return False
             try:
-                normalized = normalize_offer(record, retailer=STORE_SLUG)
+                normalized = normalize_offer(record, retailer=retailer)
             except (TypeError, ValueError):
                 _count("normalize_offer_failed")
                 return False
@@ -159,7 +171,7 @@ def make_promote(session_factory, now=None, reasons=None):
                 return False
             raw = IngestionRaw(
                 store_id=store.id,
-                external_product_id=str(prop.variant_id),
+                external_product_id=prop.url,
                 raw_payload=record,
                 status="pending",
             )
@@ -168,7 +180,7 @@ def make_promote(session_factory, now=None, reasons=None):
             record_match(
                 session, ingestion_raw_id=raw.id,
                 product_variant_id=canonical.match.product_variant_id,
-                method="shopify_orioudh_canonical_gate",
+                method=f"shopify_{retailer}_canonical_gate",
                 confidence=canonical.match.confidence,
                 reason="unique_explicit_identity",
             )
@@ -176,7 +188,7 @@ def make_promote(session_factory, now=None, reasons=None):
                 session, ingestion_raw_id=raw.id, price=normalized.price,
                 currency=normalized.currency, url=normalized.product_url,
                 availability=normalized.availability,
-                source="orioudh_shopify_products",
+                source=source,
                 confidence=canonical.match.confidence,
             )
         _count("promoted")
