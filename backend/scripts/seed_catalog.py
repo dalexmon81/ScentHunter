@@ -51,7 +51,10 @@ def _seed_state_get(session, key):
     except Exception:
         return None
     if parse_state_value is not None:
-        return parse_state_value(row)
+        parsed = parse_state_value(row)
+        if parsed is None and row is not None:
+            print("SEED_STATE_WARNING", file=sys.stderr)
+        return parsed
     if row is None:
         return None
     try:
