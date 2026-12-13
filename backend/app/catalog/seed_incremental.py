@@ -101,3 +101,42 @@ def decide_skip(previous_fingerprint, current_fingerprint: str) -> bool:
 def progress_line(phase: str, done: int, total: int, elapsed_s: float) -> str:
     pct = (100.0 * done / total) if total else 100.0
     return f"SEED_PROGRESS phase={phase} done={done}/{total} pct={pct:.0f} elapsed={elapsed_s:.1f}s"
+
+
+def state_table_ddl(dialect_name: str) -> str:
+    """CREATE TABLE for automation_state, portable PG/SQLite.
+
+    TIMESTAMPTZ is PostgreSQL-only vocabulary; SQLite accepts unknown type
+    names but we keep the DDL honest per dialect anyway.
+    """
+    ts_type = "TIMESTAMPTZ" if dialect_name == "postgresql" else "TIMESTAMP"
+    return (
+        "CREATE TABLE IF NOT EXISTS automation_state "
+        f"(key TEXT PRIMARY KEY, value JSON, updated_at {ts_type})"
+    )
+
+
+def state_upsert_statement(dialect_name: str) -> str:
+    """Portable upsert for the seed fingerprint in automation_state.
+
+    Never uses now(): SQLite has no such function (it broke the fingerprint
+    write there), so the timestamp is always a bound parameter computed in
+    Python. CAST(:value AS JSON) is PostgreSQL-only too: on SQLite it
+    silently coerces the JSON text to 0, so only PostgreSQL gets the cast.
+    """
+    value_expr = "CAST(:value AS JSON)" if dialect_name == "postgresql" else ":value"
+    return (
+        "INSERT INTO automation_state (key, value, updated_at) "
+        f"VALUES (:key, {value_expr}, :updated_at) "
+        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, "
+        "updated_at = EXCLUDED.updated_at"
+    )
+
+
+def state_upsert_params(key: str, value, updated_at: str | None = None) -> dict:
+    """Bind params for state_upsert_statement; ISO-8601 UTC timestamp."""
+    if updated_at is None:
+        from datetime import datetime, timezone
+
+        updated_at = datetime.now(timezone.utc).isoformat()
+    return {"key": key, "value": json.dumps(value), "updated_at": updated_at}
