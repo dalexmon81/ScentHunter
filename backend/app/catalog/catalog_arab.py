@@ -198,20 +198,29 @@ def expand_catalog(props, catalog_index=None, *, max_batch=200):
             review.append({**entry, "reason": "single_retailer_no_gtin"})
             continue
         gtin = next(iter(gtins), None)
-        digest = hashlib.sha256("|".join(map(str, key)).encode()) \
-            .hexdigest()[:12]
-        product_id = f"SH-ARAB-{gtin}" if gtin else f"SH-ARAB-{digest}"
-        if isinstance(catalog_index, dict) and \
-                catalog_index.get(key[:2]):
-            product_id = catalog_index[key[:2]]  # variante su esistente
-        else:
+        # Product identity is the fragrance (brand + canonical name),
+        # NOT its GTIN, size or concentration. Those identify variants.
+        # Hashing the full variant key here split one fragrance into
+        # several duplicate products when 50/100 ml or EDP/Extrait
+        # appeared in separate retailer proposals.
+        product_key = key[:2]
+        product_digest = hashlib.sha256(
+            "|".join(map(str, product_key)).encode()
+        ).hexdigest()[:12]
+        variant_digest = hashlib.sha256(
+            "|".join(map(str, key)).encode()
+        ).hexdigest()[:12]
+        product_id = f"SH-ARAB-{product_digest}"
+        if isinstance(catalog_index, dict) and catalog_index.get(product_key):
+            product_id = catalog_index[product_key]
+        elif product_id not in {p["product_id"] for p in additions_p}:
             additions_p.append({
                 "product_id": product_id, "brand_name": base["brand"],
                 "canonical_name": base["fragrance"], "aliases": [],
                 "concentration": CONC_LONG[base["concentration"]],
             })
         additions_v.append({
-            "variant_id": f"VAR-ARAB-{gtin or digest}",
+            "variant_id": f"VAR-ARAB-{gtin or variant_digest}",
             "product_id": product_id,
             "size_ml": int(base["size_ml"])
             if float(base["size_ml"]).is_integer() else base["size_ml"],
