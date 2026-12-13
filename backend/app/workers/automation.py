@@ -195,12 +195,16 @@ def _load_batch_module():
 def _get_state(session, key: str, default):
     from sqlalchemy import text
 
+    from app.catalog.seed_incremental import parse_state_value
+
     row = session.execute(
         text("SELECT value FROM automation_state WHERE key = :key"), {"key": key}
     ).scalar()
-    if row is None:
-        return default
-    return json.loads(row) if isinstance(row, str) else row
+    parsed = parse_state_value(row)
+    # Corrupt/concatenated legacy JSONB state must never crash the
+    # automation loop. Treat it as absent and let the caller use its
+    # safe default; the next normal state write replaces the bad value.
+    return default if parsed is None else parsed
 
 
 def _set_state(session, key: str, value) -> None:
