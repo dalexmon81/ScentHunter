@@ -129,3 +129,25 @@ class EasycosmeticVariantSlugSizeTests(unittest.TestCase):
         result = _parse_product_html(url, html)
         self.assertIsNotNone(result)
         self.assertEqual(result["size_ml"], 30)
+
+
+class EasycosmeticConcentrationTests(unittest.TestCase):
+    def _parse_title(self, title):
+        html = f"<html><body><h1>{title}</h1></body></html>"
+        return _parse_product_html(URL, html)
+
+    def test_extracts_eau_de_parfum_from_selected_h1(self):
+        result = self._parse_title("Guerlain Shalimar Eau de Parfum Refill 93 ml")
+        self.assertEqual(result["concentration"], "edp")
+
+    def test_extracts_eau_de_toilette_from_selected_h1(self):
+        result = self._parse_title("Hermes Eau des Merveilles Eau de Toilette 100 ml")
+        self.assertEqual(result["concentration"], "edt")
+
+    def test_extracts_extrait_from_selected_h1(self):
+        result = self._parse_title("Mancera Red Tobacco Extrait de Parfum 120 ml")
+        self.assertEqual(result["concentration"], "extrait")
+
+    def test_does_not_infer_concentration_from_non_perfume_title(self):
+        result = self._parse_title("Creed Aventus Scented Candle")
+        self.assertIsNone(result["concentration"])
