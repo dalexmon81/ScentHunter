@@ -13,9 +13,14 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from backend.app.connectors.shopify_orioudh_live import (
-    collect_catalog, dated_check_valid)
-from backend.app.connectors.shopify_products import MIN_INTERVAL
+try:  # produzione Fly: cwd/PYTHONPATH=/app/backend, root import = app.*
+    from app.connectors.shopify_orioudh_live import (
+        collect_catalog, dated_check_valid)
+    from app.connectors.shopify_products import MIN_INTERVAL
+except ImportError:  # test/staging da root repo: backend.app.*
+    from backend.app.connectors.shopify_orioudh_live import (
+        collect_catalog, dated_check_valid)
+    from backend.app.connectors.shopify_products import MIN_INTERVAL
 
 
 def run_shopify_daily(*, retailer, enabled, state, fetch_page,
