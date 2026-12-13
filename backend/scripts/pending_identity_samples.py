@@ -30,28 +30,45 @@ def _diagnose_rows(rows: list[dict], examples_per_reason: int = 8) -> dict:
         if len(examples[reason]) >= examples_per_reason:
             continue
         payload = row.get("_payload") if isinstance(row.get("_payload"), dict) else {}
-        def first(*keys):
-            for key in keys:
-                value = payload.get(key)
+        source = payload.get("source") if isinstance(payload.get("source"), dict) else {}
+        attributes = payload.get("attributes") if isinstance(payload.get("attributes"), dict) else {}
+        identity = payload.get("identity") if isinstance(payload.get("identity"), dict) else {}
+        offer = payload.get("offer") if isinstance(payload.get("offer"), dict) else {}
+
+        def unwrap(value):
+            return value.get("value") if isinstance(value, dict) else value
+
+        def first(*values):
+            for value in values:
+                value = unwrap(value)
                 if value is not None and value != "":
                     return value
             return None
+
         examples[reason].append({
             "store": row.get("store"),
             "reason": reason,
-            "title": row.get("title"),
-            "brand": row.get("brand"),
-            "name": row.get("name"),
-            "concentration": row.get("concentration"),
-            "size_ml": row.get("size_ml"),
-            "sku": row.get("sku"),
-            "gtin": first("gtin", "ean", "ean13", "barcode"),
-            "price": first("price", "price_amount", "sale_price"),
-            "currency": first("currency", "currency_code"),
-            "currency_explicit": payload.get("currency_explicit"),
-            "availability": first("availability", "availability_status", "stock_status"),
+            "title": first(payload.get("raw_name"), payload.get("name"), payload.get("title"),
+                           source.get("source_name"), source.get("name"), row.get("title")),
+            "brand": first(payload.get("brand_raw"), payload.get("brand"),
+                           source.get("source_brand"), source.get("brand"), row.get("brand")),
+            "name": first(payload.get("raw_name"), payload.get("name"),
+                          source.get("source_name"), source.get("name"), row.get("name")),
+            "concentration": first(payload.get("concentration"), attributes.get("concentration"),
+                                   row.get("concentration")),
+            "size_ml": first(payload.get("size_ml"), attributes.get("size_ml"), row.get("size_ml")),
+            "sku": first(payload.get("sku"), identity.get("sku"), row.get("sku")),
+            "gtin": first(payload.get("gtin"), identity.get("gtin"),
+                          payload.get("ean"), payload.get("ean13"), identity.get("barcode")),
+            "price": first(payload.get("price"), payload.get("price_num"),
+                           offer.get("price"), payload.get("price_amount"), payload.get("sale_price")),
+            "currency": first(payload.get("currency"), offer.get("currency"), payload.get("currency_code")),
+            "currency_explicit": first(payload.get("currency_explicit"), offer.get("currency_explicit")),
+            "availability": first(payload.get("availability"), offer.get("availability"),
+                                  payload.get("availability_status"), payload.get("stock_status")),
             "updated_at": row.get("updated_at"),
-            "url": row.get("url"),
+            "url": first(payload.get("product_url"), payload.get("url"),
+                         source.get("url"), row.get("url")),
         })
     groups = [{
         "reason": reason,
