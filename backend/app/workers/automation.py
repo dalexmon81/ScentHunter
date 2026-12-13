@@ -36,6 +36,14 @@ propose-only; promotion only via the batch module's canonical-matching
 gate hook when present, otherwise dry-run counting in the ledger).
 Kill switch: SCENTHUNTER_RESCUE_ENABLED=0.
 
+Shopify Orioudh daily (Piano B, 13 Dec 2026 dry-run: 1172 proposals,
+Liquid Brun 31.85 EUR available): once per day (>=20h) the full
+products.json catalog is collected and proposals are promoted ONLY
+through app.workers.shopify_promote.make_promote (fail-closed canonical
+gate; store must be active). Opt-in: SCENTHUNTER_SHOPIFY_ENABLED=1,
+default off even after merge. Never raises into the cycle; ledger
+under "shopify". 403/429/5xx = stop + 6h cooldown, never bypass.
+
 Fase 1 acceleration (2026-12-12, coverage 47/548): cycle sleep 30->15 min
 and chunk 5->8 targets, but per-target candidates 40->15 so one target
 cannot eat the whole fetch budget; fetch cap (60), 2s between fetches and
@@ -327,6 +335,73 @@ def _run_refresh_first(session_factory, batch, cooldowns, now, pacing, attempts=
         return {"enabled": True, "error": type(exc).__name__}, None, []
 
 
+# ------------------------------------------------- shopify daily hook
+SHOPIFY_CHECKED_AT = datetime(2026, 12, 13, tzinfo=timezone.utc)
+# robots/termini ricontrollati e datati 13 Dec 2026 (nessun divieto su
+# /products.json); evidenza valuta EUR da pagina prodotto JSON-LD,
+# campione Fig Cream 38,90 EUR = products.json. Scadenze nei gate:
+# robots/termini 90 giorni, valuta 30 giorni -> poi skipped onesto.
+SHOPIFY_CURRENCY_SOURCE = "https://orioudh.com/"
+
+
+def _shopify_fetch_page(page: int):
+    """1 GET products.json, UA identificabile, nessun retry."""
+    import urllib.error
+    import urllib.request
+
+    url = f"https://orioudh.com/products.json?limit=250&page={int(page)}"
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "ScentHunter/1.0 (+https://scenthunter.fly.dev; "
+                      "price-comparison)",
+        "Accept": "application/json",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        return exc.code, None
+    except Exception:
+        return 0, None
+
+
+def _run_shopify(session_factory, now) -> dict:
+    """Shopify Orioudh 1x/giorno; mai solleva nel ciclo automazione."""
+    try:
+        from app.connectors.shopify_orioudh_live import CurrencyEvidence
+        from app.workers.shopify_daily import run_shopify_daily
+        from app.workers.shopify_promote import make_promote, shopify_enabled
+
+        if not shopify_enabled():
+            return {"enabled": False}
+        with session_factory() as session, session.begin():
+            raw_state = _get_state(session, "shopify_orioudh_state", {}) or {}
+        state = {}
+        for key in ("last_fetch_at", "cooldown_until"):
+            value = raw_state.get(key)
+            state[key] = (datetime.fromisoformat(
+                str(value).replace("Z", "+00:00")) if value else None)
+        ledger = run_shopify_daily(
+            retailer="orioudh", enabled=True, state=state,
+            fetch_page=_shopify_fetch_page,
+            currency_evidence=CurrencyEvidence(
+                retailer="orioudh", currency="EUR",
+                source_url=SHOPIFY_CURRENCY_SOURCE,
+                checked_at=SHOPIFY_CHECKED_AT, sample_price_match=True),
+            robots_checked_at=SHOPIFY_CHECKED_AT,
+            terms_checked_at=SHOPIFY_CHECKED_AT,
+            promote=make_promote(session_factory, now=now),
+            now=now, sleep=time.sleep)
+        with session_factory() as session, session.begin():
+            _set_state(session, "shopify_orioudh_state", {
+                k: (v.isoformat() if v else None)
+                for k, v in state.items()})
+        return {"enabled": True, **ledger}
+    except Exception as exc:  # shopify must never break the cycle
+        log.exception("AUTOMATION shopify daily failed")
+        return {"enabled": True, "error": type(exc).__name__}
+
+
+
 # ---------------------------------------------------------------- cycle
 def run_automation_cycle(session_factory, *, now: datetime | None = None) -> dict:
     """One rotation chunk. Returns the outcome dict written to the ledger."""
@@ -406,12 +481,13 @@ def run_automation_cycle(session_factory, *, now: datetime | None = None) -> dic
                     "applied (fail-safe, check run_batch outcomes)")
 
     rescue = _run_rescue(session_factory, batch, cooldowns, now)
+    shopify = _run_shopify(session_factory, now)
     detail = {
         "mode": mode, "cursor_before": cursor,
         "cursor_after": next_cursor(cursor, chunk, len(eligible)),
         "targets_total": len(all_targets), "targets_run": len(targets),
         "outcomes": outcome, "pacing": pacing, "rss_mb": rss_mb,
-        "rescue": rescue, "refresh": refresh,
+        "rescue": rescue, "refresh": refresh, "shopify": shopify,
     }
     with session_factory() as session, session.begin():
         _set_state(session, f"cursor:{mode}", detail["cursor_after"])
