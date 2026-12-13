@@ -18,8 +18,10 @@ class _Session:
         return _Result(self.value)
 
 
-def test_get_state_uses_default_for_concatenated_json():
-    assert _get_state(_Session('truefalse'), "diagnosis_day", None) is None
+def test_get_state_preserves_plain_jsonb_string_scalar():
+    # psycopg decodes a JSONB string scalar to a Python str; it is not
+    # raw JSON text and must not be passed through json.loads again.
+    assert _get_state(_Session("truefalse"), "diagnosis_day", None) == "truefalse"
 
 
 def test_get_state_uses_default_for_invalid_json_fragment():
