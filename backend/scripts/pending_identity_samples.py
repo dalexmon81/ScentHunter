@@ -8,7 +8,62 @@ from sqlalchemy.orm import Session
 
 from scripts.coverage_discovery_batch import _pending_rows
 from scripts.diagnose_offer_freshness import _read_only_engine, _verify_session_read_only
-from scripts.pending_diagnosis import diagnose
+
+
+def _diagnose_rows(rows: list[dict], examples_per_reason: int = 8) -> dict:
+    from collections import Counter, defaultdict
+
+    classes = {
+        "no_exact_canonical_name_and_brand_match": "fixable_matching",
+        "incomplete_variant_identity": "fixable_matching",
+        "canonical_concentration_conflict": "fixable_matching",
+        "retailer_identity_metadata_conflict:concentration": "fixable_matching",
+        "canonical_product_has_no_declared_variants": "catalog_gap",
+        "explicit_size_has_no_canonical_variant": "catalog_gap",
+        "retailer_fragrance_not_in_catalog": "catalog_gap",
+        "no_candidates": "not_sellable_or_unknown",
+    }
+    counts = Counter(row.get("reason") or "unknown" for row in rows)
+    examples = defaultdict(list)
+    for row in rows:
+        reason = row.get("reason") or "unknown"
+        if len(examples[reason]) >= examples_per_reason:
+            continue
+        payload = row.get("_payload") if isinstance(row.get("_payload"), dict) else {}
+        def first(*keys):
+            for key in keys:
+                value = payload.get(key)
+                if value is not None and value != "":
+                    return value
+            return None
+        examples[reason].append({
+            "store": row.get("store"),
+            "reason": reason,
+            "title": row.get("title"),
+            "brand": row.get("brand"),
+            "name": row.get("name"),
+            "concentration": row.get("concentration"),
+            "size_ml": row.get("size_ml"),
+            "sku": row.get("sku"),
+            "gtin": first("gtin", "ean", "ean13", "barcode"),
+            "price": first("price", "price_amount", "sale_price"),
+            "currency": first("currency", "currency_code"),
+            "currency_explicit": payload.get("currency_explicit"),
+            "availability": first("availability", "availability_status", "stock_status"),
+            "updated_at": row.get("updated_at"),
+            "url": row.get("url"),
+        })
+    groups = [{
+        "reason": reason,
+        "count": count,
+        "class": classes.get(reason, "not_sellable_or_unknown"),
+        "examples": examples[reason],
+    } for reason, count in counts.most_common()]
+    return {
+        "total_pending": len(rows),
+        "groups": groups,
+        "summary_line": "PENDING " + " ".join(f"{g['reason']}={g['count']}" for g in groups),
+    }
 
 
 def main() -> int:
@@ -27,7 +82,7 @@ def main() -> int:
                     reports = {}
                     for store in ("easycosmetic-de", "parfumzentrum-de", "sabina-es"):
                         selected = [row for row in rows if row.get("store") == store]
-                        reports[store] = diagnose(selected, examples_per_reason=8)
+                        reports[store] = _diagnose_rows(selected, examples_per_reason=8)
                 print(json.dumps({
                     "read_only": True,
                     "sample_limit_total": 1000,
