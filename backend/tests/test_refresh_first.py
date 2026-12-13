@@ -31,6 +31,22 @@ class PlanRefreshTest(unittest.TestCase):
                          ["urgent", "urgent", "due", "expired"])
         self.assertTrue(plan["selected"][0]["url"].endswith("/3"))
 
+    def test_recently_attempted_sole_offer_due_under_one_hour_is_retried(self):
+        row = offer("sabina-es", 9, 23)
+        row["sole_offer"] = True
+        row["last_attempt_at"] = (NOW - timedelta(minutes=5)).isoformat()
+        plan = plan_refresh([row], now=NOW)
+        self.assertEqual(len(plan["selected"]), 1)
+        self.assertEqual(plan["selected"][0]["bucket"], "urgent")
+        self.assertEqual(plan["counts"].get("attempt_backoff", 0), 0)
+
+    def test_recently_attempted_non_sole_offer_is_backed_off(self):
+        row = offer("sabina-es", 10, 23)
+        row["last_attempt_at"] = (NOW - timedelta(minutes=5)).isoformat()
+        plan = plan_refresh([row], now=NOW)
+        self.assertEqual(plan["selected"], [])
+        self.assertEqual(plan["counts"]["attempt_backoff"], 1)
+
     def test_not_due_invalid_inactive_duplicate_counted_not_selected(self):
         offers = [offer("sabina-es", 1, 5), offer("sabina-es", 2, 23, "inactive"),
                   offer("sabina-es", 3, 23), offer("sabina-es", 3, 23),
