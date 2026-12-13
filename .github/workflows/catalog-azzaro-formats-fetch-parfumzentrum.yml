@@ -15,8 +15,9 @@
 # this workflow resolves them through the store's own live search
 # (scrapers.parfumzentrum.scraper.search_stream, same proven path as
 # the Hawas Kobra discovery workflow) and matches the size slug. No
-# guessed URL is ever fetched: if a slug is not found, the workflow
-# fails loudly with the URLs the search did return.
+# guessed URL is ever fetched: if a slug is not found, that format
+# is skipped with a loud warning and the other formats still fetch;
+# the workflow fails only when no target resolves at all.
 #
 # Mechanism: same proven synchronous path as PR #1141/#1145. For each
 # target it calls app.workers.legacy_runtime.handle_legacy_fetch
@@ -181,16 +182,19 @@ jobs:
               matches = [u for u in found_urls if slug in u.lower()]
               if len(matches) != 1:
                   print(
-                      f"ERROR: expected exactly 1 search result for {label} "
-                      f"(slug {slug}), found {len(matches)}: {matches}",
+                      f"WARNING: expected exactly 1 search result for {label} "
+                      f"(slug {slug}), found {len(matches)}: {matches}; skipping this format",
                       file=sys.stderr,
                   )
-                  raise SystemExit(1)
+                  continue
               targets.append((label, matches[0]))
 
           from app.workers.legacy_runtime import handle_legacy_fetch
 
-          failures = []
+          if not targets:
+                print("ERROR: no Azzaro 50 ml format resolved; nothing to fetch", file=sys.stderr)
+                raise SystemExit(1)
+            failures = []
           for label, url in targets:
               print(f"TARGET {label} url={url}")
               try:
