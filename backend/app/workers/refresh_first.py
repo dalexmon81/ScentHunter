@@ -151,7 +151,17 @@ def plan_refresh(offers: list[dict], *, now: datetime | None = None,
             counts["duplicate"] += 1
             continue
         seen.add((slug, key_id))
+        # Per-URL attempt backoff (13 Dec Hawas starvation): a failing
+        # head-of-queue offer was retried every cycle, eating the 4min
+        # refresh deadline before the tail was ever attempted. Skip
+        # recently-attempted offers unless expiry is <1h away.
+        last_attempt = _parse_dt(offer.get("last_attempt_at"))
         age_h = (now - captured).total_seconds() / 3600
+        if (last_attempt is not None
+                and (now - last_attempt).total_seconds() < 45 * 60
+                and age_h < FRESHNESS_HOURS - 1):
+            counts["attempt_backoff"] += 1
+            continue
         expires_at = captured + timedelta(hours=FRESHNESS_HOURS)
         left_h = (expires_at - now).total_seconds() / 3600
         if age_h < config["due_age_hours"]:
@@ -169,20 +179,33 @@ def plan_refresh(offers: list[dict], *, now: datetime | None = None,
         buckets[bucket].append(row)
         counts[bucket] += 1
 
-    # Round-robin across retailers inside each bucket (earliest expiry
-    # first per retailer): a Sabina backlog cannot starve Easycosmetic.
+    # EDF + sole-offer priority, round-robin across retailers (13 Dec
+    # Hawas fix, reconciled with fairness): pure round-robin plus a
+    # 4-minute execution deadline starved the tail of the urgent queue
+    # (Hawas Kobra, sole offer, expired unattempted), while strict EDF
+    # lets one retailer's backlog starve the others. Hybrid: each
+    # retailer's queue is sorted sole-offer first, then earliest
+    # expiry; selection proceeds in rounds taking at most one offer
+    # per retailer per round, retailers ordered within each round by
+    # their head's (sole_offer, expires_at) priority. So the sole /
+    # earliest-expiring offer overall goes first, no retailer waits
+    # behind another's whole backlog, and per-retailer caps apply.
     selected: list[dict] = []
     per_retailer: Counter = Counter()
     deferred: Counter = Counter()
     for bucket in ("urgent", "due", "expired"):
         by_store: dict[str, list[dict]] = defaultdict(list)
-        for row in sorted(buckets[bucket], key=lambda r: r["expires_at"]):
+        for row in sorted(buckets[bucket],
+                          key=lambda r: (0 if r.get("sole_offer") else 1,
+                                         r["expires_at"])):
             by_store[row["store_slug"]].append(row)
-        stores = sorted(by_store)
-        while any(by_store[s] for s in stores):
-            for slug in stores:
-                if not by_store[slug]:
-                    continue
+        while any(by_store.values()):
+            heads = sorted(
+                (q[0] for q in by_store.values() if q),
+                key=lambda r: (0 if r.get("sole_offer") else 1,
+                               r["expires_at"], r["store_slug"]))
+            for head in heads:
+                slug = head["store_slug"]
                 row = by_store[slug].pop(0)
                 if (len(selected) >= config["max_per_cycle"]
                         or per_retailer[slug] >= config["max_per_retailer"]):

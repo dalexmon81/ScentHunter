@@ -259,7 +259,7 @@ def _run_rescue(session_factory, batch, cooldowns, now) -> dict:
         return {"enabled": True, "error": type(exc).__name__}
 
 
-def _run_refresh_first(session_factory, batch, cooldowns, now, pacing):
+def _run_refresh_first(session_factory, batch, cooldowns, now, pacing, attempts=None):
     """Renew expiring offers before discovery; never raises into cycle.
 
     Hooks expected on coverage_discovery_batch:
@@ -281,12 +281,24 @@ def _run_refresh_first(session_factory, batch, cooldowns, now, pacing):
             return {"enabled": True, "skipped": "refresh_hooks_missing"}, None, []
         with session_factory() as session:
             offers = batch._expiring_offers(session, now)
+        attempts = attempts if attempts is not None else {}
+        for offer in offers:  # per-URL backoff input for the planner
+            key = f"{offer.get('store_slug')}|{offer.get('url') or offer.get('external_product_id')}"
+            if key in attempts:
+                offer["last_attempt_at"] = attempts[key]
         plan = plan_refresh(offers, now=now, cooldowns=cooldowns, config=config)
         allocation = allocate_budget(pacing["max_fetches"], plan)
         outcomes: dict[str, int] = {}
         blocked: list[str] = []
         deadline = time.monotonic() + pacing["max_minutes"] * 60 / 2
         for row in plan["selected"][:allocation["refresh_budget"]]:
+            if row["store_slug"] in blocked:
+                # 13 Dec fix: never keep fetching a retailer that just
+                # blocked in this cycle (hammering prolongs the block
+                # and burns the deadline). It rests 6h, never bypassed.
+                outcomes["skipped_blocked_store"] = outcomes.get(
+                    "skipped_blocked_store", 0) + 1
+                continue
             if time.monotonic() >= deadline:
                 outcomes["deferred_time_limit"] = outcomes.get(
                     "deferred_time_limit", 0) + 1
@@ -298,9 +310,13 @@ def _run_refresh_first(session_factory, batch, cooldowns, now, pacing):
                               row["store_slug"])
                 status = f"error:{type(exc).__name__}"
             outcomes[status] = outcomes.get(status, 0) + 1
+            attempts[f"{row['store_slug']}|{row.get('url') or row.get('external_product_id')}"] = now.isoformat()
             if status == "blocked" and row["store_slug"] not in blocked:
                 blocked.append(row["store_slug"])
             time.sleep(config["sleep_seconds"])
+        cutoff = (now - timedelta(hours=2)).isoformat()
+        for key in [k for k, v in attempts.items() if str(v) < cutoff]:
+            del attempts[key]
         summary = {"enabled": True, "counts": plan["counts"],
                    "deferred": plan["deferred"],
                    "per_retailer": plan["per_retailer"],
@@ -334,6 +350,7 @@ def run_automation_cycle(session_factory, *, now: datetime | None = None) -> dic
         mode = MODES[int(mode_index) % len(MODES)]
         cursor = int(_get_state(session, f"cursor:{mode}", 0))
         cooldowns = _get_state(session, "retailer_cooldowns", {}) or {}
+        refresh_attempts = _get_state(session, "refresh_attempts", {}) or {}
 
     with session_factory() as session:
         rows = batch._variant_rows(session, now)
@@ -352,7 +369,7 @@ def run_automation_cycle(session_factory, *, now: datetime | None = None) -> dic
         ]
     # Renewals first: protecting published coverage beats new debt.
     refresh, allocation, refresh_blocked = _run_refresh_first(
-        session_factory, batch, cooldowns, now, pacing)
+        session_factory, batch, cooldowns, now, pacing, refresh_attempts)
     if refresh_blocked:
         from app.workers.refresh_first import apply_cooldowns
         cooldowns = apply_cooldowns(cooldowns, refresh_blocked, now)
@@ -400,6 +417,7 @@ def run_automation_cycle(session_factory, *, now: datetime | None = None) -> dic
         _set_state(session, f"cursor:{mode}", detail["cursor_after"])
         _set_state(session, "mode_index", int(mode_index) + 1)
         _set_state(session, "retailer_cooldowns", cooldowns)
+        _set_state(session, "refresh_attempts", refresh_attempts)
         _ledger(session, "cycle", detail)
     log.info("AUTOMATION cycle %s", json.dumps(detail))
     return detail
