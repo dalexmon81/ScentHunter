@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.catalog.seed_incremental import (  # noqa: E402
     catalog_fingerprint,
     decide_skip,
+    parse_state_value,
     plan_incremental,
     progress_line,
     state_table_ddl,
@@ -133,6 +134,34 @@ def test_state_upsert_sqlite_roundtrip():
     params = state_upsert_params("k", {"a": 1})
     assert params["updated_at"].endswith("+00:00")
     assert _json.loads(params["value"]) == {"a": 1}
+
+def test_parse_state_value_extra_data_is_corrupt_not_crash():
+    # Deploy crash: concatenated JSON documents in automation_state.
+    assert parse_state_value('{"a": 1}{"b": 2}') is None
+    assert parse_state_value('"abc123"extra') is None
+    assert parse_state_value('{"a": 1} garbage') is None
+
+
+def test_parse_state_value_corrupt_shapes_return_none():
+    assert parse_state_value(None) is None
+    assert parse_state_value("") is None
+    assert parse_state_value("   ") is None
+    assert parse_state_value("{not json") is None
+    assert parse_state_value("[1, 2") is None
+    assert parse_state_value(b"\xff\xfe{") is None
+    assert parse_state_value(object()) is None
+
+
+def test_parse_state_value_valid_shapes():
+    assert parse_state_value({"x": 1}) == {"x": 1}          # JSON column
+    assert parse_state_value('{"x": 1}') == {"x": 1}        # JSON text
+    assert parse_state_value('"abc123"') == "abc123"        # fingerprint
+    assert parse_state_value("abc123") == "abc123"          # plain token
+    assert parse_state_value(b'{"x": 1}') == {"x": 1}       # bytes
+    # Double-encoded hashes unwrap to the dict plan_incremental expects.
+    assert parse_state_value('"{\\"p1\\": \\"h1\\"}"') == {"p1": "h1"}
+    # Corrupt previous state can never authorise a skip.
+    assert decide_skip(parse_state_value('{"a":1}{"b":2}'), "abc123") is False
 
 
 if __name__ == "__main__":

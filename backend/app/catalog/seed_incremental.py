@@ -140,3 +140,52 @@ def state_upsert_params(key: str, value, updated_at: str | None = None) -> dict:
 
         updated_at = datetime.now(timezone.utc).isoformat()
     return {"key": key, "value": json.dumps(value), "updated_at": updated_at}
+
+
+def parse_state_value(row):
+    """Tolerant read of an automation_state value; corrupt => None.
+
+    The deploy crashed with json.JSONDecodeError "Extra data" when the
+    stored value was not a single JSON document (concatenated/legacy
+    writes). Seed state is only an optimisation hint: any doubt must
+    mean "no previous state" => full seed, which then overwrites the
+    corrupt row via the upsert. Never raise, never guess a skip.
+
+    Accepted shapes: already-parsed dict/list/number/bool (JSON column),
+    JSON text, double-encoded JSON text (unwrapped), bytes, and a plain
+    fingerprint token stored without JSON quoting. Anything else --
+    empty, truncated, concatenated documents ("Extra data"), invalid
+    UTF-8 -- returns None.
+    """
+    if row is None or isinstance(row, (dict, list, int, float, bool)):
+        return row
+    if isinstance(row, (bytes, bytearray)):
+        try:
+            row = bytes(row).decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    if not isinstance(row, str):
+        return None
+    text_value = row.strip()
+    if not text_value:
+        return None
+    # Unwrap (possibly double-encoded) JSON, at most twice.
+    for _ in range(3):
+        if not text_value[:1] in ('"', "{", "["):
+            # Plain token (e.g. unquoted hex fingerprint): return as-is;
+            # decide_skip only skips on an exact match, so garbage here
+            # simply mismatches and forces a full seed.
+            return text_value
+        try:
+            parsed = json.loads(text_value)
+        except (ValueError, TypeError):
+            # Includes "Extra data" from concatenated documents: corrupt
+            # state, do not trust even the first document.
+            return None
+        if isinstance(parsed, str):
+            text_value = parsed.strip()
+            if not text_value:
+                return None
+            continue
+        return parsed
+    return None

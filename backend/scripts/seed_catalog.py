@@ -30,6 +30,7 @@ try:
         STATE_KEY,
         catalog_fingerprint,
         decide_skip,
+        parse_state_value,
         plan_incremental,
         progress_line,
         state_table_ddl,
@@ -38,7 +39,7 @@ try:
     )
 except Exception:  # pragma: no cover - seed must never break on the optimiser
     PRODUCT_HASHES_KEY = STATE_KEY = None
-    catalog_fingerprint = decide_skip = plan_incremental = progress_line = None
+    catalog_fingerprint = decide_skip = plan_incremental = progress_line = parse_state_value = None
     state_table_ddl = state_upsert_params = state_upsert_statement = None
 
 
@@ -49,9 +50,17 @@ def _seed_state_get(session, key):
         ).scalar()
     except Exception:
         return None
+    if parse_state_value is not None:
+        parsed = parse_state_value(row)
+        if parsed is None and row is not None:
+            print("SEED_STATE_WARNING", file=sys.stderr)
+        return parsed
     if row is None:
         return None
-    return json.loads(row) if isinstance(row, str) else row
+    try:
+        return json.loads(row) if isinstance(row, str) else row
+    except (TypeError, ValueError):
+        return None
 
 
 def _seed_state_set(session, key, value) -> None:
