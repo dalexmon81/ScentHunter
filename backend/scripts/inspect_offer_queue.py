@@ -282,7 +282,7 @@ def _run_postgresql_inspection(engine, now):
                         try:
                             job["worker_process_present"] = True
                             job["worker_process_cmdline"] = proc_cmdline.read_bytes().replace(
-                                b"\\x00", b" "
+                                b"\x00", b" "
                             ).decode("utf-8", errors="replace").strip()
                         except OSError as exc:
                             job["worker_process_present"] = None
