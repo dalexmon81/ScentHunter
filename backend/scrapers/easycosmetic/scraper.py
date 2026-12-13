@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -583,6 +584,13 @@ def _extract_brand(product_json: Dict[str, Any]) -> str:
     return _clean(brand)
 
 
+def _brand_comparison_text(value: str) -> str:
+    """Compare retailer URL slugs and titles without accent-only mismatches."""
+    normalized = _normalise_text(value)
+    decomposed = unicodedata.normalize("NFKD", normalized)
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
 def _brand_from_product_url_title(url: str, name: str) -> str:
     """Use the URL's brand category only when the visible title repeats it."""
     try:
@@ -593,7 +601,7 @@ def _brand_from_product_url_title(url: str, name: str) -> str:
     if not slug_brand or not name:
         return ""
     title_prefix = " ".join(str(name).split()[:len(slug_brand.split())])
-    if _normalise_text(title_prefix) == _normalise_text(slug_brand):
+    if _brand_comparison_text(title_prefix) == _brand_comparison_text(slug_brand):
         return title_prefix
     return ""
 
