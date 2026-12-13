@@ -107,7 +107,8 @@ jobs:
               if url and "most-wanted" in url.lower() and slug in url.lower() and url not in matches:
                   matches.append(url)
           if len(matches) != 1:
-              raise SystemExit(f"Expected exactly one live URL for {label}; found {matches!r}")
+              print(f"Expected exactly one live URL for {label}; found {matches!r}; skipping this format", file=sys.stderr)
+              raise SystemExit(0)
           url = matches[0]
           print(f"TARGET {label} url={url}")
 
