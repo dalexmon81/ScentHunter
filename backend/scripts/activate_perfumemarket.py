@@ -5,14 +5,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.db import SessionLocal
+from app.db import make_session_factory
 from app.models import Store
 
 SLUG = "perfumemarket"
 
 
 def main() -> int:
-    db = SessionLocal()
+    db = make_session_factory()()
     try:
         store = db.query(Store).filter(Store.slug == SLUG).first()
         created = store is None
