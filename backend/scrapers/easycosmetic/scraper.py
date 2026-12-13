@@ -683,7 +683,8 @@ NON_FRAGRANCE_PRODUCT_MARKERS = (
     "luminizer", "highlighter", "illuminator", "star filter",
     "spezialprodukt", "serum", "serum yeux", "augenserum", "dermo system",
     "nail polish", "nagellack", "sunscreen", "sun cream", "sonnencreme",
-    "aftershave balm", "after shave balm", "aftershave lotion", "rasiergel",
+    "aftershave balm", "after shave balm", "aftershave lotion", "after shave lotion", "rasiergel",
+    "scented candle", "candle", "duftkerze", "kerze", "vela aromatica", "bougie",
 )
 
 
@@ -1311,6 +1312,11 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
         availability = page_availability
 
     if not name:
+        return None
+
+    # Search-page filtering is not enough: queued URLs and direct callers can
+    # bypass it. Enforce the fragrance-only boundary on every parsed product.
+    if _is_non_fragrance_product(f"{name} {url}"):
         return None
 
     size_ml = _extract_size_ml(
