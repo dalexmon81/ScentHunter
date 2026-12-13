@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 import sys
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -270,6 +271,25 @@ def _run_postgresql_inspection(engine, now):
                 q2 = _rows(session, Q2_REFRESH_JOBS_FOR_STORES)
                 q3 = _rows(session, Q3_SCHEDULER_ELIGIBILITY)
                 q4 = _rows(session, Q4_RUNNING_JOBS)
+                # Compare each running job's recorded PID with procfs on this
+                # same Fly machine. This distinguishes a live worker from a
+                # stale lease without using ps or changing queue state.
+                for job in q4:
+                    worker_id = str(job.get("worker_id") or "")
+                    pid = worker_id.rsplit(":", 1)[-1] if ":" in worker_id else ""
+                    proc_cmdline = Path(f"/proc/{pid}/cmdline") if pid.isdigit() else None
+                    if proc_cmdline is not None and proc_cmdline.is_file():
+                        try:
+                            job["worker_process_present"] = True
+                            job["worker_process_cmdline"] = proc_cmdline.read_bytes().replace(
+                                b"\\x00", b" "
+                            ).decode("utf-8", errors="replace").strip()
+                        except OSError as exc:
+                            job["worker_process_present"] = None
+                            job["worker_process_cmdline"] = f"unreadable: {type(exc).__name__}"
+                    else:
+                        job["worker_process_present"] = False
+                        job["worker_process_cmdline"] = None
                 q5 = _rows(session, Q5_FAILED_FETCH_JOBS)
                 q6 = _rows(session, Q6_QUEUED_FETCH_BY_STORE)
                 q7 = _rows(session, Q7_FETCH_CUTOFF_SPLIT)
