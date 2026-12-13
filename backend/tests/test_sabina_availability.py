@@ -110,3 +110,26 @@ class SabinaAvailabilityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SabinaDiscoveryDeadlineTests(unittest.TestCase):
+    def test_expired_deadline_returns_timeout_without_network_request(self):
+        from unittest.mock import patch
+        from time import time
+        from scrapers.sabina import scraper
+
+        with patch.object(scraper, "_discover_product_candidates", side_effect=AssertionError("network discovery must not start")):
+            report = scraper.search_stream("Dior Sauvage", deadline=time() - 1)
+
+        self.assertEqual(report["status"], "timeout")
+        self.assertEqual(report["details"]["exception"], "Timeout")
+
+    def test_search_stream_passes_deadline_to_search(self):
+        from unittest.mock import patch
+        from scrapers.sabina import scraper
+
+        with patch.object(scraper, "search", return_value=[]) as search:
+            report = scraper.search_stream("Dior Sauvage", deadline=123.0)
+
+        search.assert_called_once_with("Dior Sauvage", deadline=123.0)
+        self.assertEqual(report["status"], "success")
