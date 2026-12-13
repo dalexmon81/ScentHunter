@@ -175,6 +175,50 @@ def extract_variant_gtin(variant: dict) -> str | None:
     return next(iter(normalized), None)
 
 
+FORMAT_FLAG_FIELDS = ("is_tester", "is_refill", "is_gift_set", "is_mini")
+
+
+def variant_format_flags(variant: dict) -> dict[str, bool]:
+    """Return explicit sellable-format flags for a seed variant.
+
+    Seed variants are regular bottles unless a flag says otherwise: the
+    canonical key built in main() already treats an absent flag as False.
+    Persisting None instead made almost every seeded variant unmatchable
+    by the deterministic database matcher, which requires the variant
+    format to be explicitly regular (identity flags are False for a
+    normal retailer title, and None is not False). Azzaro The Most
+    Wanted Sabina re-fetch, 2026-12-11: both pages fell through to the
+    legacy matcher and stopped at canonical_concentration_conflict.
+    """
+    flags: dict[str, bool] = {}
+    for field in FORMAT_FLAG_FIELDS:
+        value = variant.get(field)
+        if value is not None and not isinstance(value, bool):
+            raise ValueError(f"{field} must be a boolean when supplied: {value!r}")
+        flags[field] = bool(value)
+    return flags
+
+
+def reconcile_variant_format_flags(variant_row, variant: dict, source_id: str) -> None:
+    """Fill missing format flags on an existing seeded variant.
+
+    Only NULLs are filled (with the seed value, or False when the seed
+    omits the flag), so re-running the seed at deploy time backfills
+    variants created before flags were persisted. A non-NULL value is
+    never overwritten by an absent seed flag; an explicit seed value
+    that contradicts the stored one still stops the seed.
+    """
+    flags = variant_format_flags(variant)
+    for field in FORMAT_FLAG_FIELDS:
+        existing = getattr(variant_row, field)
+        if existing is None:
+            setattr(variant_row, field, flags[field])
+        elif variant.get(field) is not None and existing != flags[field]:
+            raise RuntimeError(
+                f"Legacy variant ID {source_id} has conflicting {field} metadata."
+            )
+
+
 def get_or_create_brand(session: Session, normalized_name: str, name: str) -> Brand:
     """Resolve an existing brand by either canonical name or unique slug.
 
@@ -307,7 +351,7 @@ def main() -> int:
     parser.add_argument(
         "--skip-if-unchanged",
         action="store_true",
-        help="skip the catalog walk when the catalog fingerprint matches the last successful seed (deploy speed); store seeding still runs",
+        help="deploy speed: skip the catalog walk when the fingerprint matches the last successful seed, otherwise process only changed products; store seeding still runs. Without this flag the seed is a full walk/reconcile",
     )
     args = parser.parse_args()
 
@@ -389,13 +433,20 @@ def main() -> int:
             and decide_skip(previous_fingerprint, fingerprint)
         )
         plan = plan_incremental(products, by_product, previous_hashes) if plan_incremental else None
-        changed_ids = set(plan["changed"]) if plan else None
+        # Incremental filtering is opt-in with --skip-if-unchanged (the
+        # deploy path). Without it the seed keeps main behaviour exactly:
+        # a full walk that also backfills/reconciles existing rows (e.g.
+        # NULL format flags) even when the catalog itself is unchanged.
+        changed_ids = (
+            set(plan["changed"]) if plan and args.skip_if_unchanged else None
+        )
         print(
             f"SEED_PLAN skip_catalog={skip_catalog} "
             f"changed={len(plan['changed']) if plan else len(products)} "
             f"unchanged={len(plan['unchanged']) if plan else 0} "
             f"removed={len(plan['removed']) if plan else 0}",
-            flush=True,
+            # Progress goes to stderr: stdout must stay the pure JSON report.
+            file=sys.stderr, flush=True,
         )
         if skip_catalog:
             report["seed_skipped_unchanged"] = True
@@ -412,7 +463,7 @@ def main() -> int:
                     if changed_ids is not None and pid not in changed_ids:
                         continue
                     if index == 1 or index % 25 == 0 or index == total_products:
-                        print(progress_line("products", index, total_products, time.monotonic() - seed_started) if progress_line else f"SEED_PROGRESS {index}/{total_products}", flush=True)
+                        print(progress_line("products", index, total_products, time.monotonic() - seed_started) if progress_line else f"SEED_PROGRESS {index}/{total_products}", file=sys.stderr, flush=True)
                     brand = brand_rows[normalize_brand(str(product["brand_name"]))]
                     name = str(product["canonical_name"]).strip()
                     fragrance = session.scalar(select(Fragrance).where(
@@ -471,10 +522,7 @@ def main() -> int:
                                 fragrance_id=fragrance.id,
                                 concentration=concentration,
                                 size_ml=int(size) if size not in (None, "") else None,
-                                is_tester=variant.get("is_tester"),
-                                is_refill=variant.get("is_refill"),
-                                is_gift_set=variant.get("is_gift_set"),
-                                is_mini=variant.get("is_mini"),
+                                **variant_format_flags(variant),
                                 gtin=gtin,
                                 canonical_key=str(variant.get("canonical_key") or key[:320]),
                             )
@@ -489,15 +537,9 @@ def main() -> int:
                                         f"Legacy variant ID {source_id} already has a different GTIN."
                                     )
                                 variant_row.gtin = gtin
-                            for field in ("is_tester", "is_refill", "is_gift_set", "is_mini"):
-                                incoming = variant.get(field)
-                                existing = getattr(variant_row, field)
-                                if incoming is not None:
-                                    if existing is not None and existing != incoming:
-                                        raise RuntimeError(
-                                            f"Legacy variant ID {source_id} has conflicting {field} metadata."
-                                        )
-                                    setattr(variant_row, field, incoming)
+                            reconcile_variant_format_flags(
+                                variant_row, variant, source_id
+                            )
 
                         if gtin:
                             evidence = session.scalar(select(ProductVariantGtin).where(
@@ -540,7 +582,7 @@ def main() -> int:
                 _seed_state_set(session, STATE_KEY, fingerprint)
                 if plan:
                     _seed_state_set(session, PRODUCT_HASHES_KEY, plan["hashes"])
-            print(progress_line("catalog-done", len(products), len(products), time.monotonic() - seed_started) if progress_line else "SEED_PROGRESS catalog-done", flush=True)
+            print(progress_line("catalog-done", len(products), len(products), time.monotonic() - seed_started) if progress_line else "SEED_PROGRESS catalog-done", file=sys.stderr, flush=True)
 
         # Retailer activation is opt-in. Canonical catalog seeding must not
         # silently activate Bplatz (or any other store) in staging.
