@@ -165,7 +165,7 @@ jobs:
           for target in "${targets[@]}"; do
             IFS='|' read -r label slug legacy_id <<< "$target"
             echo "Starting one isolated remote fetch: $label"
-            remote_command="sh -c 'cd /app/backend && export TARGET_LABEL="$label" TARGET_SLUG="$slug" TARGET_LEGACY_ID="$legacy_id" && echo $encoded | base64 -d | /app/.venv/bin/python'"
+            remote_command="sh -c 'cd /app/backend && export TARGET_LABEL=\"$label\" TARGET_SLUG=\"$slug\" TARGET_LEGACY_ID=\"$legacy_id\" && echo $encoded | base64 -d | /app/.venv/bin/python'"
             remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 300 2>&1)" || {
               printf '%s\n' "$remote_output" >&2
               echo "::error::Remote fetch failed for $label; later formats were not attempted."
