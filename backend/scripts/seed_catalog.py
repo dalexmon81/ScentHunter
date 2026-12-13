@@ -10,6 +10,7 @@ import argparse
 import json
 import re
 import sys
+import time
 import unicodedata
 import uuid
 from pathlib import Path
@@ -23,6 +24,45 @@ sys.path.insert(0, str(BACKEND_DIR))
 from app.db import make_engine
 from app.models import Brand, Fragrance, ProductVariant, ProductVariantGtin, Store, LegacyProductIdMap, LegacyVariantIdMap
 from scenthunter_next_engine.catalog_repository import merge_supplemental_catalog
+try:
+    from app.catalog.seed_incremental import (
+        PRODUCT_HASHES_KEY,
+        STATE_KEY,
+        catalog_fingerprint,
+        decide_skip,
+        plan_incremental,
+        progress_line,
+    )
+except Exception:  # pragma: no cover - seed must never break on the optimiser
+    PRODUCT_HASHES_KEY = STATE_KEY = None
+    catalog_fingerprint = decide_skip = plan_incremental = progress_line = None
+
+
+def _seed_state_get(session, key):
+    try:
+        row = session.execute(
+            text("SELECT value FROM automation_state WHERE key = :key"), {"key": key}
+        ).scalar()
+    except Exception:
+        return None
+    if row is None:
+        return None
+    return json.loads(row) if isinstance(row, str) else row
+
+
+def _seed_state_set(session, key, value) -> None:
+    session.execute(text(
+        "CREATE TABLE IF NOT EXISTS automation_state "
+        "(key TEXT PRIMARY KEY, value JSON, updated_at TIMESTAMPTZ)"
+    ))
+    session.execute(
+        text(
+            "INSERT INTO automation_state (key, value, updated_at) "
+            "VALUES (:key, CAST(:value AS JSON), now()) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()"
+        ),
+        {"key": key, "value": json.dumps(value)},
+    )
 
 NAMESPACE = uuid.UUID("f12f2c2b-4c1f-4f4e-9b14-67d59d4b7f21")
 
@@ -129,50 +169,6 @@ def extract_variant_gtin(variant: dict) -> str | None:
     if len(normalized) > 1:
         raise ValueError("multiple GTINs supplied but ProductVariant stores one GTIN")
     return next(iter(normalized), None)
-
-
-FORMAT_FLAG_FIELDS = ("is_tester", "is_refill", "is_gift_set", "is_mini")
-
-
-def variant_format_flags(variant: dict) -> dict[str, bool]:
-    """Return explicit sellable-format flags for a seed variant.
-
-    Seed variants are regular bottles unless a flag says otherwise: the
-    canonical key built in main() already treats an absent flag as False.
-    Persisting None instead made almost every seeded variant unmatchable
-    by the deterministic database matcher, which requires the variant
-    format to be explicitly regular (identity flags are False for a
-    normal retailer title, and None is not False). Azzaro The Most
-    Wanted Sabina re-fetch, 2026-12-11: both pages fell through to the
-    legacy matcher and stopped at canonical_concentration_conflict.
-    """
-    flags: dict[str, bool] = {}
-    for field in FORMAT_FLAG_FIELDS:
-        value = variant.get(field)
-        if value is not None and not isinstance(value, bool):
-            raise ValueError(f"{field} must be a boolean when supplied: {value!r}")
-        flags[field] = bool(value)
-    return flags
-
-
-def reconcile_variant_format_flags(variant_row, variant: dict, source_id: str) -> None:
-    """Fill missing format flags on an existing seeded variant.
-
-    Only NULLs are filled (with the seed value, or False when the seed
-    omits the flag), so re-running the seed at deploy time backfills
-    variants created before flags were persisted. A non-NULL value is
-    never overwritten by an absent seed flag; an explicit seed value
-    that contradicts the stored one still stops the seed.
-    """
-    flags = variant_format_flags(variant)
-    for field in FORMAT_FLAG_FIELDS:
-        existing = getattr(variant_row, field)
-        if existing is None:
-            setattr(variant_row, field, flags[field])
-        elif variant.get(field) is not None and existing != flags[field]:
-            raise RuntimeError(
-                f"Legacy variant ID {source_id} has conflicting {field} metadata."
-            )
 
 
 def get_or_create_brand(session: Session, normalized_name: str, name: str) -> Brand:
@@ -304,6 +300,11 @@ def main() -> int:
     parser.add_argument("--seed-sabina-store", action="store_true", help="explicitly seed Sabina for catalog-first ingestion")
     parser.add_argument("--seed-easycosmetic-store", action="store_true", help="explicitly seed Easycosmetic.de for catalog-first ingestion")
     parser.add_argument("--seed-parfumzentrum-store", action="store_true", help="explicitly seed Parfum-Zentrum.de for catalog-first ingestion")
+    parser.add_argument(
+        "--skip-if-unchanged",
+        action="store_true",
+        help="skip the catalog walk when the catalog fingerprint matches the last successful seed (deploy speed); store seeding still runs",
+    )
     args = parser.parse_args()
 
     catalog_path = Path(args.catalog).expanduser().resolve()
@@ -361,128 +362,181 @@ def main() -> int:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
 
+    store_flags = {
+        "bplatz": args.seed_bplatz_store,
+        "notino": args.seed_notino_store,
+        "deloox": args.seed_deloox_store,
+        "sabina": args.seed_sabina_store,
+        "easycosmetic": args.seed_easycosmetic_store,
+        "parfumzentrum": args.seed_parfumzentrum_store,
+    }
+    fingerprint = catalog_fingerprint(raw, store_flags) if catalog_fingerprint else None
+    seed_started = time.monotonic()
     engine = make_engine()
     try:
-        with Session(engine) as session, session.begin():
-            brand_rows = {}
-            for key, name in names.items():
-                brand_rows[key] = get_or_create_brand(session, key, name)
-            session.flush()
-
-            for product in products:
-                pid = str(product["product_id"]).strip()
-                brand = brand_rows[normalize_brand(str(product["brand_name"]))]
-                name = str(product["canonical_name"]).strip()
-                fragrance = session.scalar(select(Fragrance).where(
-                    Fragrance.brand_id == brand.id,
-                    Fragrance.slug == slugify(name),
-                ))
-                if fragrance is None:
-                    fragrance = Fragrance(
-                        id=stable_id("fragrance", pid),
-                        brand_id=brand.id,
-                        name=name,
-                        slug=slugify(name),
-                        gender=product.get("gender"),
-                        family=product.get("family_name"),
-                        description=product.get("description"),
-                        image_url=product.get("canonical_image"),
-                    )
-                    session.add(fragrance)
+        previous_fingerprint = None
+        previous_hashes = None
+        if fingerprint and STATE_KEY:
+            with Session(engine) as session:
+                previous_fingerprint = _seed_state_get(session, STATE_KEY)
+                previous_hashes = _seed_state_get(session, PRODUCT_HASHES_KEY)
+        skip_catalog = bool(
+            args.skip_if_unchanged and fingerprint
+            and decide_skip(previous_fingerprint, fingerprint)
+        )
+        plan = plan_incremental(products, by_product, previous_hashes) if plan_incremental else None
+        changed_ids = set(plan["changed"]) if plan else None
+        print(
+            f"SEED_PLAN skip_catalog={skip_catalog} "
+            f"changed={len(plan['changed']) if plan else len(products)} "
+            f"unchanged={len(plan['unchanged']) if plan else 0} "
+            f"removed={len(plan['removed']) if plan else 0}",
+            flush=True,
+        )
+        if skip_catalog:
+            report["seed_skipped_unchanged"] = True
+        else:
+            with Session(engine) as session, session.begin():
+                brand_rows = {}
+                for key, name in names.items():
+                    brand_rows[key] = get_or_create_brand(session, key, name)
                 session.flush()
 
-                product_map = session.get(LegacyProductIdMap, pid)
-                if product_map is None:
-                    session.add(LegacyProductIdMap(legacy_product_id=pid, fragrance_id=fragrance.id))
-                elif product_map.fragrance_id != fragrance.id:
-                    raise RuntimeError(f"Legacy product ID {pid} is already mapped to a different fragrance UUID.")
-
-                for variant in by_product.get(pid, []):
-                    source_id = str(variant["variant_id"]).strip()
-                    concentration = variant.get("concentration") or product.get("concentration")
-                    size = variant.get("size_ml")
-                    key = "|".join((
-                        normalize_brand(str(product["brand_name"])),
-                        norm(name),
-                        norm(str(concentration or "")),
-                        str(size or ""),
-                        str(bool(variant.get("is_tester", False))),
-                        str(bool(variant.get("is_refill", False))),
-                        str(bool(variant.get("is_gift_set", False))),
-                        source_id,
+                total_products = len(products)
+                for index, product in enumerate(products, start=1):
+                    pid = str(product["product_id"]).strip()
+                    if changed_ids is not None and pid not in changed_ids:
+                        continue
+                    if index == 1 or index % 25 == 0 or index == total_products:
+                        print(progress_line("products", index, total_products, time.monotonic() - seed_started) if progress_line else f"SEED_PROGRESS {index}/{total_products}", flush=True)
+                    brand = brand_rows[normalize_brand(str(product["brand_name"]))]
+                    name = str(product["canonical_name"]).strip()
+                    fragrance = session.scalar(select(Fragrance).where(
+                        Fragrance.brand_id == brand.id,
+                        Fragrance.slug == slugify(name),
                     ))
-                    gtin = extract_variant_gtin(variant)
-                    variant_id = stable_id("variant", source_id)
-                    if gtin:
-                        duplicate_gtin = session.scalar(select(ProductVariant).where(
-                            ProductVariant.gtin == gtin,
-                            ProductVariant.id != variant_id,
-                        ))
-                        if duplicate_gtin is not None:
-                            raise RuntimeError(
-                                f"GTIN {gtin} is already assigned to another canonical variant."
-                            )
-                    variant_row = session.get(ProductVariant, variant_id)
-                    if variant_row is None:
-                        variant_row = ProductVariant(
-                            id=variant_id,
-                            fragrance_id=fragrance.id,
-                            concentration=concentration,
-                            size_ml=int(size) if size not in (None, "") else None,
-                            **variant_format_flags(variant),
-                            gtin=gtin,
-                            canonical_key=str(variant.get("canonical_key") or key[:320]),
+                    if fragrance is None:
+                        fragrance = Fragrance(
+                            id=stable_id("fragrance", pid),
+                            brand_id=brand.id,
+                            name=name,
+                            slug=slugify(name),
+                            gender=product.get("gender"),
+                            family=product.get("family_name"),
+                            description=product.get("description"),
+                            image_url=product.get("canonical_image"),
                         )
-                        session.add(variant_row)
-                        session.flush()
-                    elif variant_row.fragrance_id != fragrance.id:
-                        raise RuntimeError(f"Legacy variant ID {source_id} resolves to a variant of another fragrance.")
-                    else:
+                        session.add(fragrance)
+                    session.flush()
+
+                    product_map = session.get(LegacyProductIdMap, pid)
+                    if product_map is None:
+                        session.add(LegacyProductIdMap(legacy_product_id=pid, fragrance_id=fragrance.id))
+                    elif product_map.fragrance_id != fragrance.id:
+                        raise RuntimeError(f"Legacy product ID {pid} is already mapped to a different fragrance UUID.")
+
+                    for variant in by_product.get(pid, []):
+                        source_id = str(variant["variant_id"]).strip()
+                        concentration = variant.get("concentration") or product.get("concentration")
+                        size = variant.get("size_ml")
+                        key = "|".join((
+                            normalize_brand(str(product["brand_name"])),
+                            norm(name),
+                            norm(str(concentration or "")),
+                            str(size or ""),
+                            str(bool(variant.get("is_tester", False))),
+                            str(bool(variant.get("is_refill", False))),
+                            str(bool(variant.get("is_gift_set", False))),
+                            source_id,
+                        ))
+                        gtin = extract_variant_gtin(variant)
+                        variant_id = stable_id("variant", source_id)
                         if gtin:
-                            if variant_row.gtin not in (None, gtin):
-                                raise RuntimeError(
-                                    f"Legacy variant ID {source_id} already has a different GTIN."
-                                )
-                            variant_row.gtin = gtin
-                        reconcile_variant_format_flags(
-                            variant_row, variant, source_id
-                        )
-
-                    if gtin:
-                        evidence = session.scalar(select(ProductVariantGtin).where(
-                            ProductVariantGtin.product_variant_id == variant_row.id,
-                            ProductVariantGtin.normalized_gtin == gtin,
-                        ))
-                        if evidence is None:
-                            session.add(ProductVariantGtin(
-                                product_variant_id=variant_row.id,
-                                gtin=gtin,
-                                normalized_gtin=gtin,
-                                market=variant.get("market"),
-                                source="backend/product_catalog.json",
-                                verification_status="pending",
-                                is_primary=True,
-                                evidence={
-                                    "source_file": str(catalog_path),
-                                    "source_variant_id": source_id,
-                                    "source_fields": {
-                                        key: variant.get(key)
-                                        for key in ("gtin", "gtins", "ean", "barcode", "barcode_number")
-                                        if variant.get(key) not in (None, "", [])
-                                    },
-                                    "checksum_valid": True,
-                                    "verification_note": "Catalog import validates format and checksum only; it does not verify product ownership.",
-                                },
+                            duplicate_gtin = session.scalar(select(ProductVariant).where(
+                                ProductVariant.gtin == gtin,
+                                ProductVariant.id != variant_id,
                             ))
+                            if duplicate_gtin is not None:
+                                raise RuntimeError(
+                                    f"GTIN {gtin} is already assigned to another canonical variant."
+                                )
+                        variant_row = session.get(ProductVariant, variant_id)
+                        if variant_row is None:
+                            variant_row = ProductVariant(
+                                id=variant_id,
+                                fragrance_id=fragrance.id,
+                                concentration=concentration,
+                                size_ml=int(size) if size not in (None, "") else None,
+                                is_tester=variant.get("is_tester"),
+                                is_refill=variant.get("is_refill"),
+                                is_gift_set=variant.get("is_gift_set"),
+                                is_mini=variant.get("is_mini"),
+                                gtin=gtin,
+                                canonical_key=str(variant.get("canonical_key") or key[:320]),
+                            )
+                            session.add(variant_row)
+                            session.flush()
+                        elif variant_row.fragrance_id != fragrance.id:
+                            raise RuntimeError(f"Legacy variant ID {source_id} resolves to a variant of another fragrance.")
+                        else:
+                            if gtin:
+                                if variant_row.gtin not in (None, gtin):
+                                    raise RuntimeError(
+                                        f"Legacy variant ID {source_id} already has a different GTIN."
+                                    )
+                                variant_row.gtin = gtin
+                            for field in ("is_tester", "is_refill", "is_gift_set", "is_mini"):
+                                incoming = variant.get(field)
+                                existing = getattr(variant_row, field)
+                                if incoming is not None:
+                                    if existing is not None and existing != incoming:
+                                        raise RuntimeError(
+                                            f"Legacy variant ID {source_id} has conflicting {field} metadata."
+                                        )
+                                    setattr(variant_row, field, incoming)
 
-                    variant_map = session.get(LegacyVariantIdMap, source_id)
-                    if variant_map is None:
-                        session.add(LegacyVariantIdMap(
-                            legacy_variant_id=source_id,
-                            product_variant_id=variant_row.id,
-                        ))
-                    elif variant_map.product_variant_id != variant_row.id:
-                        raise RuntimeError(f"Legacy variant ID {source_id} is already mapped to a different variant UUID.")
+                        if gtin:
+                            evidence = session.scalar(select(ProductVariantGtin).where(
+                                ProductVariantGtin.product_variant_id == variant_row.id,
+                                ProductVariantGtin.normalized_gtin == gtin,
+                            ))
+                            if evidence is None:
+                                session.add(ProductVariantGtin(
+                                    product_variant_id=variant_row.id,
+                                    gtin=gtin,
+                                    normalized_gtin=gtin,
+                                    market=variant.get("market"),
+                                    source="backend/product_catalog.json",
+                                    verification_status="pending",
+                                    is_primary=True,
+                                    evidence={
+                                        "source_file": str(catalog_path),
+                                        "source_variant_id": source_id,
+                                        "source_fields": {
+                                            key: variant.get(key)
+                                            for key in ("gtin", "gtins", "ean", "barcode", "barcode_number")
+                                            if variant.get(key) not in (None, "", [])
+                                        },
+                                        "checksum_valid": True,
+                                        "verification_note": "Catalog import validates format and checksum only; it does not verify product ownership.",
+                                    },
+                                ))
+
+                        variant_map = session.get(LegacyVariantIdMap, source_id)
+                        if variant_map is None:
+                            session.add(LegacyVariantIdMap(
+                                legacy_variant_id=source_id,
+                                product_variant_id=variant_row.id,
+                            ))
+                        elif variant_map.product_variant_id != variant_row.id:
+                            raise RuntimeError(f"Legacy variant ID {source_id} is already mapped to a different variant UUID.")
+
+        if fingerprint and STATE_KEY and not skip_catalog:
+            with Session(engine) as session, session.begin():
+                _seed_state_set(session, STATE_KEY, fingerprint)
+                if plan:
+                    _seed_state_set(session, PRODUCT_HASHES_KEY, plan["hashes"])
+            print(progress_line("catalog-done", len(products), len(products), time.monotonic() - seed_started) if progress_line else "SEED_PROGRESS catalog-done", flush=True)
 
         # Retailer activation is opt-in. Canonical catalog seeding must not
         # silently activate Bplatz (or any other store) in staging.
