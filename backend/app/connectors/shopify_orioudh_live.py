@@ -25,16 +25,27 @@ ROBOTS_TERMS_MAX_AGE = timedelta(days=90)
 
 # Filtro tipi: deny vince sempre; sconosciuto = rifiuto, mai presunto.
 _DENY = re.compile(
-    r"gift\s*set|coffret|deodorant|body|olio|\boil\b|candle|soap|hair|"
-    r"lotion|shower|after\s*shave|discovery\s*set|sample|miniature", re.I)
+    r"gift\s*set|coffret|deodorant|body|olio|\boils?\b|attar|candle|soap|"
+    r"hair|lotion|shower|after\s*shave|discovery\s*set|sample|miniature",
+    re.I)
+# 13 Dec dry-run (1172 proposals): product_type "Perfume Oils" leaked
+# because deny matched only singular \boil\b while allow matched
+# "perfume". Deny now covers oils/attar and wins over allow. Title is
+# checked too for oil phrases, so type=Unisex + "Perfume Oil" title
+# cannot slip through either.
+_DENY_TITLE = re.compile(
+    r"\bperfume\s+oils?\b|\bfragrance\s+oils?\b|\bessential\s+oils?\b|"
+    r"\battar\b|\bolio\s+profumato\b", re.I)
 _ALLOW = re.compile(
     r"unisex|\bmen\b|\bwomen\b|uomo|donna|perfume|parfum|fragrance|"
     r"eau de|extrait|profum", re.I)
 
 
-def classify_product_type(product_type) -> str:
+def classify_product_type(product_type, title=None) -> str:
     """-> 'fragrance' | 'excluded_type' | 'unknown_product_type'."""
     t = (product_type or "").strip()
+    if title and _DENY_TITLE.search(title):
+        return "excluded_type"
     if not t:
         return "unknown_product_type"
     if _DENY.search(t):
@@ -48,7 +59,7 @@ def filter_payload(payload):
     """Tiene solo tipi fragranza; ritorna (payload_filtrato, rejected)."""
     kept, rejected = [], []
     for prod in (payload or {}).get("products") or []:
-        cls = classify_product_type(prod.get("product_type"))
+        cls = classify_product_type(prod.get("product_type"), prod.get("title"))
         if cls == "fragrance":
             kept.append(prod)
         else:
