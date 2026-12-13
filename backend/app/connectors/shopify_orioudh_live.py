@@ -17,8 +17,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
-from backend.app.connectors.shopify_products import (
-    MAX_PAGES_HARD, PAGE_LIMIT, RETAILERS, on_http_status, parse_products)
+try:  # produzione Fly: cwd/PYTHONPATH=/app/backend, root import = app.*
+    from app.connectors.shopify_products import (
+        MAX_PAGES_HARD, PAGE_LIMIT, RETAILERS, on_http_status,
+        parse_products)
+except ImportError:  # test/staging da root repo: backend.app.*
+    from backend.app.connectors.shopify_products import (
+        MAX_PAGES_HARD, PAGE_LIMIT, RETAILERS, on_http_status,
+        parse_products)
 
 CURRENCY_EVIDENCE_MAX_AGE = timedelta(days=30)
 ROBOTS_TERMS_MAX_AGE = timedelta(days=90)
