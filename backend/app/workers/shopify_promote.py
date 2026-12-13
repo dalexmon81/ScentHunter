@@ -1,0 +1,148 @@
+"""Promozione proposte Shopify Orioudh: unico write path, fail-closed.
+
+Dry-run 13 Dec 2026: 1172 proposte da paginazione completa, Liquid Brun
+31,85 EUR disponibile identità esatta. Le proposte NON sono offerte:
+promuove solo se TUTTO tiene, in una transazione per proposta:
+- store 'orioudh' esiste ed è active (attivazione store = decisione
+  separata; se inactive/mancante, zero promozioni, ledger onesto);
+- evidenza fresca: captured_at <24h e non futura (promote_offer
+  timbra captured_at=now, evidenza vecchia falserebbe la freschezza);
+- prezzo EUR esplicito >0, disponibilità bool esplicita, URL https
+  host orioudh.com con variant id coerente;
+- canonical matcher indipendente risolve la variante dal record
+  esplicito (brand vendor, titolo, concentrazione, formato): nessun
+  match = nessuna promozione, mai variante inventata/creata qui;
+- normalize_offer + record_match + promote_offer (gate esistenti).
+GTIN assente in products.json: mai da SKU/titolo. Spedizione non
+censita: shipping/total restano null a valle, mai inventati.
+"""
+from __future__ import annotations
+
+import os
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from urllib.parse import parse_qs, urlparse
+
+STORE_SLUG = "orioudh"
+HOST = "orioudh.com"
+EVIDENCE_MAX_AGE = timedelta(hours=24)
+
+
+def shopify_enabled(env=None) -> bool:
+    """Opt-in esplicito: solo SCENTHUNTER_SHOPIFY_ENABLED=1 attiva.
+
+    Default spento anche dopo merge: l'attivazione è un passo separato
+    (store active + env), kill switch = togliere/0 la variabile.
+    """
+    env = os.environ if env is None else env
+    return str(env.get("SCENTHUNTER_SHOPIFY_ENABLED", "0")).strip() == "1"
+
+
+def proposal_record(prop) -> dict:
+    """Record esplicito per matcher/normalize; niente inferito."""
+    return {
+        "brand": prop.vendor,
+        "title": prop.title,
+        "concentration": prop.concentration,
+        "size_ml": prop.size_ml,
+        "price": str(prop.price_eur),
+        "currency": "EUR",
+        "currency_explicit": True,  # da evidenza valuta-store datata
+        "availability": "in_stock" if prop.available else "out_of_stock",
+        "product_url": prop.url,
+        "external_product_id": str(prop.variant_id),
+        "sku": prop.sku,
+        "source": "orioudh_shopify_products",
+    }
+
+
+def proposal_valid(prop, now=None) -> str | None:
+    """Gate puri pre-DB; ritorna motivo rifiuto o None."""
+    now = now or datetime.now(timezone.utc)
+    if prop.retailer != STORE_SLUG:
+        return "retailer_not_orioudh"
+    if not isinstance(prop.available, bool):
+        return "availability_ambiguous"
+    if not isinstance(prop.price_eur, Decimal) \
+            or not prop.price_eur.is_finite() or prop.price_eur <= 0:
+        return "price_not_positive_eur"
+    if not prop.vendor or not prop.title or not prop.concentration \
+            or not prop.size_ml:
+        return "incomplete_identity"
+    captured = prop.captured_at
+    if captured is None:
+        return "captured_at_missing"
+    if captured.tzinfo is None:
+        captured = captured.replace(tzinfo=timezone.utc)
+    if not (timedelta(0) <= now - captured < EVIDENCE_MAX_AGE):
+        return "evidence_stale_or_future"
+    url = urlparse(prop.url or "")
+    if url.scheme != "https" or url.hostname != HOST:
+        return "url_host_not_allowlisted"
+    variant = parse_qs(url.query).get("variant", [None])[0]
+    if variant != str(prop.variant_id):
+        return "variant_id_mismatch"
+    return None
+
+
+def make_promote(session_factory, now=None):
+    """Ritorna promote(prop)->bool per shopify_daily.run_shopify_daily."""
+    def promote(prop) -> bool:
+        if proposal_valid(prop, now=now) is not None:
+            return False
+        from app.matching.canonical_matching import \
+            resolve_canonical_variant
+        from app.models import IngestionRaw, Store
+        from app.offers.normalization import normalize_offer
+        from app.offers.persistence import promote_offer, record_match
+        from sqlalchemy import select
+
+        record = proposal_record(prop)
+        with session_factory() as session, session.begin():
+            store = session.execute(
+                select(Store).where(Store.slug == STORE_SLUG)
+            ).scalar_one_or_none()
+            if store is None or store.status != "active":
+                return False
+            canonical = resolve_canonical_variant(
+                session, store_id=store.id,
+                external_product_id=str(prop.variant_id), record=record)
+            if canonical.match is None:
+                return False
+            try:
+                normalized = normalize_offer(record, retailer=STORE_SLUG)
+            except (TypeError, ValueError):
+                return False
+            if (normalized.currency != "EUR"
+                    or not isinstance(normalized.price, Decimal)
+                    or not normalized.price.is_finite()
+                    or normalized.price <= 0
+                    or normalized.availability
+                    not in ("in_stock", "out_of_stock")
+                    or not normalized.product_url):
+                return False
+            raw = IngestionRaw(
+                store_id=store.id,
+                external_product_id=str(prop.variant_id),
+                raw_payload=record,
+                status="pending",
+            )
+            session.add(raw)
+            session.flush()
+            record_match(
+                session, ingestion_raw_id=raw.id,
+                product_variant_id=canonical.match.product_variant_id,
+                method="shopify_orioudh_canonical_gate",
+                confidence=canonical.match.confidence,
+                reason="unique_explicit_identity",
+            )
+            promote_offer(
+                session, ingestion_raw_id=raw.id, price=normalized.price,
+                currency=normalized.currency, url=normalized.product_url,
+                availability=normalized.availability,
+                source="orioudh_shopify_products",
+                confidence=canonical.match.confidence,
+            )
+        return True
+
+    return promote
