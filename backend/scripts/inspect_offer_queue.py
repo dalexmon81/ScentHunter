@@ -19,7 +19,7 @@ The investigation (code reading only) left three hypotheses:
 - H3: the scheduler raises an exception that is swallowed by its
   ``except Exception: log.exception(...)``.
 
-This script runs only the seven SELECTs that distinguish them:
+This script runs only the eight SELECTs that distinguish them:
 
 - Q1: queue depth by stage/status.
 - Q2: refresh jobs for parfumzentrum-de / sabina-es, any age.
@@ -86,10 +86,12 @@ ORDER BY stage, status
 Q2_REFRESH_JOBS_FOR_STORES = """
 SELECT j.id, j.status, j.attempts, j.created_at, j.started_at,
        j.available_at, j.worker_id,
+       j.payload->>'store_id' AS payload_store_id,
+       s.slug AS store_slug, s.status AS store_status,
        j.payload->>'external_product_id' AS external_product_id,
        left(j.last_error, 200) AS last_error
 FROM ingestion_queue_jobs j
-JOIN stores s ON s.id = (j.payload->>'store_id')::uuid
+LEFT JOIN stores s ON s.id = (j.payload->>'store_id')::uuid
 WHERE j.stage = 'refresh' AND s.slug IN ('parfumzentrum-de', 'sabina-es')
 ORDER BY j.created_at DESC
 LIMIT 50
@@ -109,11 +111,14 @@ ORDER BY s.slug
 """
 
 Q4_RUNNING_JOBS = """
-SELECT id, stage, created_at, started_at, worker_id, attempts,
-       left(last_error, 200) AS last_error
-FROM ingestion_queue_jobs
-WHERE status = 'running'
-ORDER BY started_at
+SELECT j.id, j.stage, j.created_at, j.started_at, j.worker_id, j.attempts,
+       j.payload->>'store_id' AS payload_store_id,
+       s.slug AS store_slug, s.status AS store_status,
+       left(j.last_error, 200) AS last_error
+FROM ingestion_queue_jobs j
+LEFT JOIN stores s ON s.id = (j.payload->>'store_id')::uuid
+WHERE j.status = 'running'
+ORDER BY j.started_at
 LIMIT 5
 """
 
@@ -165,6 +170,20 @@ SELECT
 FROM ingestion_queue_jobs j
 WHERE j.stage = 'fetch' AND j.status = 'queued'
 """
+
+# Q8: global queue fairness counters. These two values decide when the
+# worker gives refresh and fetch a turn despite a continuously non-empty
+# discover queue. Read-only inspection only.
+Q8_FAIRNESS_COUNTERS = """
+SELECT schedule_key, scheduled_day AS counter_value, updated_at
+FROM ingestion_queue_schedule
+WHERE schedule_key IN (
+  'queue-fairness:discover-streak',
+  'queue-fairness:non-fetch-streak'
+)
+ORDER BY schedule_key
+"""
+
 
 
 def _json_default(value):
@@ -254,6 +273,7 @@ def _run_postgresql_inspection(engine, now):
                 q5 = _rows(session, Q5_FAILED_FETCH_JOBS)
                 q6 = _rows(session, Q6_QUEUED_FETCH_BY_STORE)
                 q7 = _rows(session, Q7_FETCH_CUTOFF_SPLIT)
+                q8 = _rows(session, Q8_FAIRNESS_COUNTERS)
         finally:
             # Always reset, even if the inspection itself failed: never
             # leave read-only on a pooled server session.
@@ -275,6 +295,7 @@ def _run_postgresql_inspection(engine, now):
         "q5_failed_fetch_jobs": q5,
         "q6_queued_fetch_by_store": q6,
         "q7_fetch_cutoff_split": q7,
+        "q8_fairness_counters": q8,
     }
 
 
