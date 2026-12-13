@@ -564,10 +564,9 @@ def _expiring_offers(session, now, limit=500):
 def _refresh_offer(session_factory, row):
     """Renew one offer via the existing legacy fetch + promotion gates.
 
-    Returns the fetch status str; a retailer block is reported as
-    "blocked" so automation cools down ONLY that store (6h, never
-    bypassed). No price/offer is invented: identity, matching and
-    freshness gates downstream decide publishability as always.
+    A single failed URL is reported and the cycle continues. A real
+    retailer block is distinguished from parse/match errors so cooldown
+    is applied only when the retailer actually rejected access.
     """
     from app.connectors.base import ConnectorUnavailable
     from app.workers.legacy_runtime import handle_legacy_fetch
@@ -580,7 +579,17 @@ def _refresh_offer(session_factory, row):
             {"store_id": row["store_id"], "external_product_id": fetch_id})
     except ConnectorUnavailable:
         return "blocked"
-    return str(result.get("status") or "unknown")
+    status = str(result.get("status") or "unknown")
+    reason = str(result.get("reason") or "").lower()
+    # Do not cool a whole store for a product-level not-found, parser,
+    # identity or price problem. Only explicit transport/rate-limit
+    # statuses trigger the retailer cooldown.
+    if status in {"error", "failed", "unavailable"} and any(
+            marker in reason for marker in
+            ("429", "403", "rate_limit", "rate limit", "blocked",
+             "forbidden", "captcha", "robot", "access_denied")):
+        return "blocked"
+    return status
 
 # ---------------------------------------------------------------- fetching
 def _discover_candidates(store_slug, query, limit):
