@@ -121,6 +121,13 @@ class EasycosmeticFragranceDiscoveryTests(unittest.TestCase):
             ),
             "",
         )
+        self.assertEqual(
+            scraper._brand_from_product_url_title(
+                "https://www.easycosmetic.de/lancome/la-vie-est-belle/product.aspx",
+                "Lancôme La Vie est Belle L'Eau de Parfum Spray Refillable",
+            ),
+            "Lancôme",
+        )
 
     def test_unknown_product_category_is_not_rejected_by_default(self):
         html = """
