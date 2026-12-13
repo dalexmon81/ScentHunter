@@ -9,6 +9,9 @@ from app.catalog.seed_incremental import (  # noqa: E402
     decide_skip,
     plan_incremental,
     progress_line,
+    state_table_ddl,
+    state_upsert_params,
+    state_upsert_statement,
 )
 
 RAW = {
@@ -96,6 +99,40 @@ def test_progress_line_format():
     line = progress_line("products", 25, 100, 3.24)
     assert "phase=products" in line and "done=25/100" in line and "pct=25" in line
     assert "pct=100" in progress_line("products", 0, 0, 0.0)
+
+
+def test_state_upsert_never_uses_now():
+    for dialect in ("postgresql", "sqlite"):
+        stmt = state_upsert_statement(dialect)
+        assert "now()" not in stmt
+        assert ":updated_at" in stmt
+    assert "CAST(:value AS JSON)" in state_upsert_statement("postgresql")
+    # SQLite CAST AS JSON coerces the text to 0: must not be used there.
+    assert "CAST" not in state_upsert_statement("sqlite")
+    assert "TIMESTAMPTZ" in state_table_ddl("postgresql")
+    assert "TIMESTAMPTZ" not in state_table_ddl("sqlite")
+
+
+def test_state_upsert_sqlite_roundtrip():
+    import json as _json
+    import sqlite3
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute(state_table_ddl("sqlite"))
+    stmt = state_upsert_statement("sqlite")
+    conn.execute(stmt, state_upsert_params(
+        "catalog_seed_fingerprint", "abc123", "2026-12-13T04:00:00+00:00"))
+    conn.execute(stmt, state_upsert_params(
+        "catalog_seed_fingerprint", "def456", "2026-12-13T05:00:00+00:00"))
+    rows = conn.execute(
+        "SELECT key, value, updated_at FROM automation_state").fetchall()
+    assert rows == [("catalog_seed_fingerprint", '"def456"',
+                     "2026-12-13T05:00:00+00:00")]
+    assert _json.loads(rows[0][1]) == "def456"
+    # Default timestamp is generated in Python, ISO-8601 UTC.
+    params = state_upsert_params("k", {"a": 1})
+    assert params["updated_at"].endswith("+00:00")
+    assert _json.loads(params["value"]) == {"a": 1}
 
 
 if __name__ == "__main__":
