@@ -103,7 +103,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if grep -Ein '\\b(INSERT|UPDATE|DELETE|DROP|TRUNCATE|ALTER)\\b|make_engine|session\\.commit|session\\.flush|\\.add\\(|\\.delete\\(|promote\\(|refresh\\(' backend/scripts/ingestion_coverage_report.py; then
+          if grep -Ein '\b(INSERT|UPDATE|DELETE|DROP|TRUNCATE|ALTER)\b|make_engine|session\.commit|session\.flush|\.add\(|\.delete\(|promote\(|refresh\(' backend/scripts/ingestion_coverage_report.py; then
             echo "::error::Coverage report must stay read-only; a write statement was found." >&2
             exit 1
           fi
