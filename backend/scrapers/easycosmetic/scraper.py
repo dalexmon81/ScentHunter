@@ -4,6 +4,8 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from app.catalog.normalization import extract_concentration
 from urllib.parse import parse_qs, quote_plus, urljoin, urlparse
 
 import requests
@@ -1314,6 +1316,10 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
     size_ml = _extract_size_ml(
         soup, name, url, image, product_json=product_json
     )
+    # Use only the selected product H1 as concentration evidence. The page body
+    # can contain recommendations with different concentrations and must not
+    # bleed into this variant's canonical identity.
+    concentration = extract_concentration(name, market="DE")
     if product_json:
         # Some Easycosmetic Product objects expose multiple images. Select the
         # one matching the parsed bottle size instead of blindly taking index 0.
@@ -1334,6 +1340,7 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
         "availability": availability,
         "image": image,
         "size_ml": size_ml,
+        "concentration": concentration,
         "url": url,
         # Keep structured source evidence so catalog ingestion can distinguish
         # an explicit ISO currency from the parser's EUR fallback.
