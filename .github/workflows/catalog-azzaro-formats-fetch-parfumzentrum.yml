@@ -18,7 +18,7 @@ jobs:
   fetch:
     name: Fetch Azzaro 50 ml formats sequentially at parfumzentrum-de
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
@@ -160,7 +160,7 @@ jobs:
           targets=(
             "EDP Intense 50 ml|the-most-wanted-eau-de-parfum-intense-50-ml|VAR-5ba09092946a1b81"
             "EDT Intense 50 ml|the-most-wanted-eau-de-toilette-intense-50-ml|VAR-44de915a7b47d5bc"
-            "Parfum Intense 50 ml|the-most-wanted-parfum-50-ml|VAR-e326ada30c56c9e6"
+            "Parfum 50 ml|the-most-wanted-parfum-50-ml|VAR-e326ada30c56c9e6"
           )
 
           passed=0
@@ -180,7 +180,7 @@ jobs:
             while :; do
               curl -fsS -o /dev/null --max-time 15 https://scenthunter.fly.dev/ || true
               sleep 15
-              state="$(flyctl machine exec "$machine_id" "sh -c 'cat $exit_file 2>/dev/null || echo RUNNING'" --app scenthunter --timeout 60 2>/dev/null | tr -d '[:space:]')" || state=""
+              state="$(timeout 45 flyctl machine exec "$machine_id" "sh -c 'cat $exit_file 2>/dev/null || echo RUNNING'" --app scenthunter --timeout 60 2>/dev/null | tr -d '[:space:]')" || state=""
               case "$state" in
                 RUNNING|"") echo "Azzaro target $label still running..." ;;
                 *) break ;;
@@ -190,7 +190,7 @@ jobs:
                 exit 1
               fi
             done
-            remote_output="$(flyctl machine exec "$machine_id" "sh -c 'cat $log_file'" --app scenthunter --timeout 60)" || {
+            remote_output="$(timeout 45 flyctl machine exec "$machine_id" "sh -c 'cat $log_file'" --app scenthunter --timeout 60)" || {
               echo "::error::Remote fetch log fetch failed for $label."
               exit 1
             }
