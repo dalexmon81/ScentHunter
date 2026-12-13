@@ -195,16 +195,14 @@ def _load_batch_module():
 def _get_state(session, key: str, default):
     from sqlalchemy import text
 
-    from app.catalog.seed_incremental import parse_state_value
-
     row = session.execute(
         text("SELECT value FROM automation_state WHERE key = :key"), {"key": key}
     ).scalar()
-    parsed = parse_state_value(row)
-    # Corrupt/concatenated legacy JSONB state must never crash the
-    # automation loop. Treat it as absent and let the caller use its
-    # safe default; the next normal state write replaces the bad value.
-    return default if parsed is None else parsed
+    # automation_state.value is a SQLAlchemy JSON column. PostgreSQL's
+    # driver has already decoded it: a Python str is a legitimate JSON
+    # string scalar, not serialized JSON to decode a second time.
+    # json.loads("truefalse") caused the production worker crash.
+    return default if row is None else row
 
 
 def _set_state(session, key: str, value) -> None:
