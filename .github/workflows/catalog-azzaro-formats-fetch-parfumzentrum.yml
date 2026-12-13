@@ -160,7 +160,7 @@ jobs:
           targets=(
             "EDP Intense 50 ml|the-most-wanted-eau-de-parfum-intense-50-ml|VAR-5ba09092946a1b81"
             "EDT Intense 50 ml|the-most-wanted-eau-de-toilette-intense-50-ml|VAR-44de915a7b47d5bc"
-            "Parfum Intense 50 ml|the-most-wanted-parfum-50-ml|VAR-e326ada30c56c9e6"
+            "Parfum 50 ml|the-most-wanted-parfum-50-ml|VAR-e326ada30c56c9e6"
           )
 
           passed=0
