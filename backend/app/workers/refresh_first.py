@@ -151,15 +151,16 @@ def plan_refresh(offers: list[dict], *, now: datetime | None = None,
             counts["duplicate"] += 1
             continue
         seen.add((slug, key_id))
-        # Per-URL attempt backoff (13 Dec Hawas starvation): a failing
-        # head-of-queue offer was retried every cycle, eating the 4min
-        # refresh deadline before the tail was ever attempted. Skip
-        # recently-attempted offers unless expiry is <1h away.
+        # A failed offer must not starve the rest of the renewal queue.
+        # Backoff is applied only to the same URL; a sole-offer variant
+        # expiring in under one hour is always retried first.
         last_attempt = _parse_dt(offer.get("last_attempt_at"))
         age_h = (now - captured).total_seconds() / 3600
+        expires_at = captured + timedelta(hours=FRESHNESS_HOURS)
+        left_h = (expires_at - now).total_seconds() / 3600
         if (last_attempt is not None
                 and (now - last_attempt).total_seconds() < 45 * 60
-                and age_h < FRESHNESS_HOURS - 1):
+                and left_h >= 1):
             counts["attempt_backoff"] += 1
             continue
         expires_at = captured + timedelta(hours=FRESHNESS_HOURS)
