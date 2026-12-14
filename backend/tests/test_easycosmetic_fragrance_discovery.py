@@ -141,5 +141,44 @@ class EasycosmeticFragranceDiscoveryTests(unittest.TestCase):
         self.assertEqual(len(candidates), 1)
 
 
+    def test_discovery_rejects_candles_oils_and_aftershave_products(self):
+        observed_products = (
+            ("Creed Aventus Scented Candle (220 g)", "/creed/aventus-candle.aspx"),
+            ("Dior Sauvage After Shave Lotion 100 ml", "/dior/sauvage-after-shave.aspx"),
+            ("Parfümiertes Öl Aventus 75 ml", "/creed/aventus-oil.aspx"),
+            ("Duftkerze Oud", "/oud/duftkerze.aspx"),
+        )
+        html = "<html><body>" + "".join(
+            f'<a href="{url}">{name}</a>' for name, url in observed_products
+        ) + "</body></html>"
+        candidates = scraper._extract_candidate_links(
+            BeautifulSoup(html, "html.parser"), "Creed Dior Oud"
+        )
+        self.assertEqual(candidates, [])
+
+    def test_parser_rechecks_non_fragrance_pages_from_old_discovery_queue(self):
+        for title in (
+            "Creed Aventus Scented Candle (220 g)",
+            "Dior Sauvage After Shave Lotion 100 ml",
+            "Parfümiertes Öl Aventus 75 ml",
+            "Duftkerze Oud",
+        ):
+            with self.subTest(title=title):
+                html = f"<html><body><h1>{title}</h1></body></html>"
+                self.assertIsNone(
+                    scraper._parse_product_html(
+                        "https://www.easycosmetic.de/legacy/product.aspx", html
+                    )
+                )
+
+    def test_parser_keeps_a_real_fragrance_product(self):
+        html = "<html><body><h1>Dior Sauvage Eau de Parfum 100 ml</h1></body></html>"
+        parsed = scraper._parse_product_html(
+            "https://www.easycosmetic.de/dior/sauvage/product.aspx", html
+        )
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["name"], "Dior Sauvage Eau de Parfum 100 ml")
+
+
 if __name__ == "__main__":
     unittest.main()

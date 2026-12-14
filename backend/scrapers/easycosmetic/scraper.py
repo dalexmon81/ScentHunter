@@ -691,6 +691,10 @@ NON_FRAGRANCE_PRODUCT_MARKERS = (
     "luminizer", "highlighter", "illuminator", "star filter",
     "spezialprodukt", "serum", "serum yeux", "augenserum", "dermo system",
     "nail polish", "nagellack", "sunscreen", "sun cream", "sonnencreme",
+    "aftershave balm", "after shave balm", "aftershave lotion", "after shave lotion",
+    "after shave", "rasiergel", "scented candle", "perfumed candle", "duftkerze",
+    "candle", "kerze", "perfume oil", "perfumed oil", "parfumol", "parfum ol",
+    "parfumöl", "parfümiertes öl", "perfumed body oil",
     "aftershave balm", "after shave balm", "aftershave lotion", "after shave lotion", "rasiergel",
     "scented candle", "candle", "duftkerze", "kerze", "vela aromatica", "bougie",
 )
@@ -1319,7 +1323,11 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
     else:
         availability = page_availability
 
-    if not name:
+    if not name or _is_non_fragrance_product(name):
+        # Older discovery queues can contain non-fragrance pages collected
+        # before category filtering was applied. Recheck at parse time so
+        # candles, cosmetics and aftershave products never enter fragrance
+        # identity matching or offer ingestion.
         return None
 
     # Search-page filtering is not enough: queued URLs and direct callers can
