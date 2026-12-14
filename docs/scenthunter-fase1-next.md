@@ -103,6 +103,32 @@ serve un export locale con i campi accettati dal CLI. Non rimuovere segnali
 o conflitti non supportati per forzare un risultato: tali righe richiedono
 revisione separata, non la sostituzione con valori inventati.
 
+### Tentativo di raccolta mirata (14 dicembre 2026)
+
+Nessuna richiesta a Easycosmetic è stata effettuata: in questa sessione
+non sono disponibili `flyctl`, credenziali Fly o un URL database, né i
+moduli locali `requests`, `bs4` e `sqlalchemy`. Quindi non è possibile
+verificare lo stato corrente dello store e `retailer_cooldowns` prima del
+fetch. Questa è una limitazione dell'ambiente, non prova che Easycosmetic
+sia irraggiungibile o in cooldown.
+
+Il ciclo in `backend/app/workers/automation.py` filtra i cooldown ma
+invoca anche `_run_shopify`; non è adatto a un run solo Easycosmetic.
+`backend/scripts/coverage_discovery_batch.py` usa più retailer e non
+espone un'opzione CLI per selezionarne uno. Il workflow mirato Liquid
+Brun controlla lo stato `active`, ma non verifica il cooldown persistito
+e può scrivere/promuovere offerte. Nessuno di questi percorsi è stato
+avviato. La fixture sopra resta l'unica evidenza valutata: baseline e
+proiezione sono entrambe zero `no_exact` su quella singola riga; non
+sono una misura del backlog reale o del seed Tier A di produzione.
+
+Per riprodurre la verifica locale dei prerequisiti senza mostrare segreti:
+
+```sh
+command -v flyctl || echo "flyctl assente"
+python -c 'import importlib.util,os; print("moduli:", {x: bool(importlib.util.find_spec(x)) for x in ("requests","bs4","sqlalchemy")}); print("DB configurato:", bool(os.getenv("SCENTHUNTER_CATALOG_DATABASE_URL") or os.getenv("DATABASE_URL"))); print("Fly configurato:", bool(os.getenv("FLY_API_TOKEN")))'
+```
+
 ## Piano d'uscita Fase 1 (misurabile, senza inventare fasi)
 
 1. Automazione accelerata gira 48h; diagnosi giornaliera riporta
