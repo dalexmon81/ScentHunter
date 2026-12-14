@@ -75,6 +75,37 @@ class EasycosmeticFragranceDiscoveryTests(unittest.TestCase):
         )
         self.assertEqual(candidates, [])
 
+
+    def test_live_observed_candles_are_rejected_during_discovery(self):
+        observed_products = (
+            ("Creed Aventus Scented Candle (220 g)", "/creed/aventus/creed-aventus-scented-candle.aspx"),
+            ("Aventus Duftkerze", "/creed/aventus/aventus-duftkerze.aspx"),
+        )
+        html = "<html><body>" + "".join(
+            f'<a href="{url}">{name}</a>' for name, url in observed_products
+        ) + "</body></html>"
+        candidates = scraper._extract_candidate_links(
+            BeautifulSoup(html, "html.parser"), "Creed Aventus"
+        )
+        self.assertEqual(candidates, [])
+
+    def test_direct_product_parser_rejects_non_fragrance_and_keeps_perfume(self):
+        candle = scraper._parse_product_html(
+            "https://www.easycosmetic.de/creed/aventus/creed-aventus-scented-candle.aspx",
+            "<html><body><h1>Creed Aventus Scented Candle (220 g)</h1></body></html>",
+        )
+        aftershave = scraper._parse_product_html(
+            "https://www.easycosmetic.de/dior/eau-sauvage/dior-eau-sauvage-aftershave-lotion.aspx",
+            "<html><body><h1>Dior Eau Sauvage Aftershave Lotion 100 ml</h1></body></html>",
+        )
+        perfume = scraper._parse_product_html(
+            "https://www.easycosmetic.de/dior/sauvage/dior-sauvage-eau-de-parfum-100ml.aspx",
+            "<html><body><h1>Dior Sauvage Eau de Parfum 100 ml</h1></body></html>",
+        )
+        self.assertIsNone(candle)
+        self.assertIsNone(aftershave)
+        self.assertIsNotNone(perfume)
+
     def test_brand_is_recovered_only_when_url_category_matches_visible_title(self):
         self.assertEqual(
             scraper._brand_from_product_url_title(
@@ -89,6 +120,13 @@ class EasycosmeticFragranceDiscoveryTests(unittest.TestCase):
                 "Giorgio Armani Acqua di Gio Homme Profondo Eau de Parfum Spray",
             ),
             "",
+        )
+        self.assertEqual(
+            scraper._brand_from_product_url_title(
+                "https://www.easycosmetic.de/lancome/la-vie-est-belle/product.aspx",
+                "Lancôme La Vie est Belle L'Eau de Parfum Spray Refillable",
+            ),
+            "Lancôme",
         )
 
     def test_unknown_product_category_is_not_rejected_by_default(self):

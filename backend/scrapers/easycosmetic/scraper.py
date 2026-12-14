@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from app.catalog.normalization import extract_concentration
 from urllib.parse import parse_qs, quote_plus, urljoin, urlparse
 
 import requests
@@ -581,6 +584,13 @@ def _extract_brand(product_json: Dict[str, Any]) -> str:
     return _clean(brand)
 
 
+def _brand_comparison_text(value: str) -> str:
+    """Compare retailer URL slugs and titles without accent-only mismatches."""
+    normalized = _normalise_text(value)
+    decomposed = unicodedata.normalize("NFKD", normalized)
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
 def _brand_from_product_url_title(url: str, name: str) -> str:
     """Use the URL's brand category only when the visible title repeats it."""
     try:
@@ -591,7 +601,7 @@ def _brand_from_product_url_title(url: str, name: str) -> str:
     if not slug_brand or not name:
         return ""
     title_prefix = " ".join(str(name).split()[:len(slug_brand.split())])
-    if _normalise_text(title_prefix) == _normalise_text(slug_brand):
+    if _brand_comparison_text(title_prefix) == _brand_comparison_text(slug_brand):
         return title_prefix
     return ""
 
@@ -685,6 +695,8 @@ NON_FRAGRANCE_PRODUCT_MARKERS = (
     "after shave", "rasiergel", "scented candle", "perfumed candle", "duftkerze",
     "candle", "kerze", "perfume oil", "perfumed oil", "parfumol", "parfum ol",
     "parfumöl", "parfümiertes öl", "perfumed body oil",
+    "aftershave balm", "after shave balm", "aftershave lotion", "after shave lotion", "rasiergel",
+    "scented candle", "candle", "duftkerze", "kerze", "vela aromatica", "bougie",
 )
 
 
@@ -1318,9 +1330,18 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
         # identity matching or offer ingestion.
         return None
 
+    # Search-page filtering is not enough: queued URLs and direct callers can
+    # bypass it. Enforce the fragrance-only boundary on every parsed product.
+    if _is_non_fragrance_product(f"{name} {url}"):
+        return None
+
     size_ml = _extract_size_ml(
         soup, name, url, image, product_json=product_json
     )
+    # Use only the selected product H1 as concentration evidence. The page body
+    # can contain recommendations with different concentrations and must not
+    # bleed into this variant's canonical identity.
+    concentration = extract_concentration(name, market="DE")
     if product_json:
         # Some Easycosmetic Product objects expose multiple images. Select the
         # one matching the parsed bottle size instead of blindly taking index 0.
@@ -1341,6 +1362,7 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
         "availability": availability,
         "image": image,
         "size_ml": size_ml,
+        "concentration": concentration,
         "url": url,
         # Keep structured source evidence so catalog ingestion can distinguish
         # an explicit ISO currency from the parser's EUR fallback.

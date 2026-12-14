@@ -1,50 +1,8 @@
-# Synchronous Azzaro The Most Wanted format fetches at Parfumzentrum
-#
-# Context (2026-12-11): Piero's rule - ScentHunter shows every bottle
-# format that exists for a perfume. For the three Azzaro The Most
-# Wanted fragrances the real formats are EDP Intense 50/100/150 ml,
-# EDT Intense 50/100 ml, Parfum Intense 50/100/150 ml. Live today:
-# EDP 50 Sabina, EDT 50 Sabina + 100 Parfumzentrum, Parfum 50 Sabina.
-# Missing publishable offers include the three Parfumzentrum 50 ml
-# pages, verified live 2026-12-11 ~15:50 CET: EDP 50 ml 37.98 EUR,
-# EDT 50 ml 34.88 EUR, Parfum 50 ml 40.33 EUR, all in stock (best
-# 50 ml prices). The Parfumzentrum 100 ml EDP/Parfum pages exist but
-# are not deliverable and show no price, so they are NOT fetched.
-#
-# URL resolution: the exact 50 ml product URLs were not recorded, so
-# this workflow resolves them through the store's own live search
-# (scrapers.parfumzentrum.scraper.search_stream, same proven path as
-# the Hawas Kobra discovery workflow) and matches the size slug. No
-# guessed URL is ever fetched: if a slug is not found, the workflow
-# fails loudly with the URLs the search did return.
-#
-# Mechanism: same proven synchronous path as PR #1141/#1145. For each
-# target it calls app.workers.legacy_runtime.handle_legacy_fetch
-# ({store_id, external_product_id: URL}) - the exact function the
-# worker calls for a queued fetch job. It stages the record, resolves
-# the canonical variant, validates every gate and calls
-# promote_offer() only if all pass. The workflow then re-reads each
-# offer and requires active, fresh (<24h), EUR, price > 0, and the
-# variant resolved from the expected seed legacy variant id, before
-# printing AZZARO_FORMATS_FETCH=PASS. promote_offer() is idempotent.
-#
-# Risks (honest): a connector failure records one failure per page;
-# quarantine needs 5 consecutive failures and Parfumzentrum is
-# healthy. If matching fails the row stays in staging with its
-# reason; that is the gate working, not a bug to bypass. Each page
-# is fetched once, exactly as the queued worker fetch would; no
-# protection bypass, no store reactivation, no deploy, no code
-# change.
-#
-# After the run: verify live search
-# https://scenthunter.fly.dev/api/catalog/search?q=Azzaro%20The%20Most%20Wanted
-# shows the three Parfumzentrum 50 ml offers, then re-run the
-# read-only freshness diagnosis.
-#
-# Notes: workflow_dispatch only; permissions contents: read; the only
-# secret is FLY_API_TOKEN, used only to reach the app machine.
-
-name: Fetch Azzaro The Most Wanted 50 ml formats at Parfumzentrum (synchronous)
+# Split the three Azzaro format refreshes into separate remote executions.
+# The previous combined command timed out with Fly machine-exec HTTP 408.
+# Each invocation now performs exactly one retailer fetch and verifies its
+# canonical variant before the next target starts. No matching gate is bypassed.
+name: Fetch Azzaro The Most Wanted 50 ml formats at Parfumzentrum (one at a time)
 
 on:
   workflow_dispatch:
@@ -54,13 +12,13 @@ permissions:
 
 concurrency:
   group: catalog-azzaro-formats-fetch-parfumzentrum
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   fetch:
-    name: Fetch Azzaro The Most Wanted 50 ml at parfumzentrum-de
+    name: Fetch Azzaro 50 ml formats sequentially at parfumzentrum-de
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     env:
       FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
@@ -71,7 +29,7 @@ jobs:
       - name: Install Fly CLI
         uses: superfly/flyctl-actions/setup-flyctl@master
 
-      - name: Verify Fly access and app machine state (Fase 0 single app+worker machine)
+      - name: Verify Fly access and app machine state
         shell: bash
         run: |
           set -euo pipefail
@@ -83,190 +41,183 @@ jobs:
           MACHINES_JSON="$machines_json" python3 - <<'PYEOF'
           import json, os, sys
           machines = json.loads(os.environ["MACHINES_JSON"])
-          for m in machines:
-              group = (m.get("config") or {}).get("metadata", {}).get("fly_process_group", "")
-              print("MACHINE group=" + group + " id=" + str(m.get("id")) + " state=" + str(m.get("state")))
-          app_machines = [m for m in machines
-                     if (m.get("config") or {}).get("metadata", {}).get("fly_process_group") == "app"
-                     and m.get("state") == "started"]
-          if not app_machines:
-              print("::error::No started app machine found for app scenthunter (Fase 0 single app+worker machine).", file=sys.stderr)
-              sys.exit(1)
-          print("APP_MACHINE_STARTED=" + str(len(app_machines)))
+          for machine in machines:
+              group = (machine.get("config") or {}).get("metadata", {}).get("fly_process_group", "")
+              print("MACHINE group=" + group + " id=" + str(machine.get("id")) + " state=" + str(machine.get("state")))
+          started = [
+              machine for machine in machines
+              if (machine.get("config") or {}).get("metadata", {}).get("fly_process_group") == "app"
+              and machine.get("state") == "started"
+          ]
+          if len(started) != 1:
+              print(f"::error::Expected exactly one started app machine, found {len(started)}.", file=sys.stderr)
+              raise SystemExit(1)
+          print("APP_MACHINE_ID=" + started[0]["id"])
           PYEOF
 
-      - name: Fetch Azzaro 50 ml formats synchronously and verify the offers
+      - name: Fetch and verify each Azzaro format in its own remote execution
         shell: bash
         run: |
           set -euo pipefail
-          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; machines=json.load(sys.stdin); started=[m for m in machines if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(started[0]["id"] if started else "")')"
-          test -n "$machine_id" || { echo "No started app machine found for Azzaro formats fetch." >&2; exit 1; }
+
+          machine_id="$(flyctl machine list --app scenthunter --json | python -c 'import json,sys; xs=[m for m in json.load(sys.stdin) if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(xs[0]["id"] if len(xs)==1 else "")')"
+          test -n "$machine_id" || { echo "::error::Expected exactly one started app machine." >&2; exit 1; }
 
           python_script="$(cat <<'PY'
+          import os
           import sys
           from sqlalchemy import select, text
           from app.db import make_session_factory
           from app.models import LegacyVariantIdMap
 
-          # (label, slug fragment of the 50 ml page, seed legacy variant id)
-          TARGETS = [
-              ("EDP Intense 50 ml",
-               "the-most-wanted-eau-de-parfum-intense-50-ml",
-               "VAR-5ba09092946a1b81"),
-              ("EDT Intense 50 ml",
-               "the-most-wanted-eau-de-toilette-intense-50-ml",
-               "VAR-44de915a7b47d5bc"),
-              ("Parfum Intense 50 ml",
-               "the-most-wanted-parfum-50-ml",
-               "VAR-e326ada30c56c9e6"),
-          ]
+          label = os.environ["TARGET_LABEL"]
+          slug = os.environ["TARGET_SLUG"]
+          legacy_id = os.environ["TARGET_LEGACY_ID"]
+          query = os.environ["TARGET_QUERY"]
 
           factory = make_session_factory()
           session = factory()
-          row = session.execute(
-              text("SELECT id::text, status FROM stores WHERE slug=:slug"),
-              {"slug": "parfumzentrum-de"},
-          ).fetchone()
-          if row is None:
-              print("ERROR: no store row for parfumzentrum-de", file=sys.stderr)
-              raise SystemExit(1)
-          store_id, status = row
-          if status != "active":
-              print(
-                  f"ERROR: refusing fetch for parfumzentrum-de with status='{status}'.",
-                  file=sys.stderr,
-              )
-              raise SystemExit(1)
-          print("STORE_PARFUMZENTRUM_DE=active")
-
-          expected_variant_ids = {}
-          for label, _slug, legacy_id in TARGETS:
-              variant_id = session.execute(
+          try:
+              row = session.execute(
+                  text("SELECT id::text, status FROM stores WHERE slug=:slug"),
+                  {"slug": "parfumzentrum-de"},
+              ).fetchone()
+              if row is None or row[1] != "active":
+                  raise SystemExit("Refusing fetch: Parfumzentrum store row is missing or inactive.")
+              store_id = row[0]
+              expected_variant = session.execute(
                   select(LegacyVariantIdMap.product_variant_id).where(
                       LegacyVariantIdMap.legacy_variant_id == legacy_id
                   )
               ).scalar_one_or_none()
-              if variant_id is None:
-                  print(
-                      f"ERROR: legacy variant {legacy_id} ({label}) not in "
-                      "LegacyVariantIdMap; seed must run first.",
-                      file=sys.stderr,
-                  )
-                  raise SystemExit(1)
-              expected_variant_ids[label] = str(variant_id)
-          session.close()
+              if expected_variant is None:
+                  raise SystemExit(f"Refusing fetch: canonical legacy mapping missing for {legacy_id}.")
+              expected_variant = str(expected_variant)
+          finally:
+              session.close()
 
-          # Resolve the exact product URLs through the store's own live
-          # search (proven path, Hawas Kobra discovery workflow). Never
-          # fetch a guessed URL.
           from scrapers.parfumzentrum.scraper import search_stream
-
-          report = search_stream("Azzaro The Most Wanted")
+          report = search_stream(query)
           if not isinstance(report, dict) or report.get("status") not in {"success", "partial"}:
-              print(f"ERROR: Parfumzentrum search failed: {report!r}", file=sys.stderr)
-              raise SystemExit(1)
-          found_urls = []
+              raise SystemExit(f"Parfumzentrum search failed: {report!r}")
+          matches = []
           for item in report.get("results") or []:
               if not isinstance(item, dict):
                   continue
               url = str(item.get("url") or "").strip()
-              if url and "most-wanted" in url.lower() and url not in found_urls:
-                  found_urls.append(url)
-          print("MOST_WANTED_URLS_FOUND=" + str(len(found_urls)))
-          for url in found_urls:
-              print("MOST_WANTED_URL=" + url)
-
-          targets = []
-          for label, slug, _legacy_id in TARGETS:
-              matches = [u for u in found_urls if slug in u.lower()]
-              if len(matches) != 1:
-                  print(
-                      f"ERROR: expected exactly 1 search result for {label} "
-                      f"(slug {slug}), found {len(matches)}: {matches}",
-                      file=sys.stderr,
-                  )
-                  raise SystemExit(1)
-              targets.append((label, matches[0]))
+              if url and "most-wanted" in url.lower() and slug in url.lower() and url not in matches:
+                  matches.append(url)
+          if len(matches) != 1:
+              print(f"Expected exactly one live URL for {label}; found {matches!r}; skipping this format", file=sys.stderr)
+              print(f"AZZARO_TARGET_SKIPPED={label}", flush=True)
+              raise SystemExit(0)
+          url = matches[0]
+          print(f"TARGET {label} url={url}")
 
           from app.workers.legacy_runtime import handle_legacy_fetch
+          result = handle_legacy_fetch({"store_id": store_id, "external_product_id": url})
+          print(
+              f"FETCH_RESULT {label} status={result.get('status')} "
+              f"offer_id={result.get('offer_id')} "
+              f"variant_id={result.get('product_variant_id')} reason={result.get('reason')}"
+          )
+          if result.get("status") != "promoted" or not result.get("offer_id"):
+              raise SystemExit(f"Fetch did not promote a validated offer for {label}.")
 
-          failures = []
-          for label, url in targets:
-              print(f"TARGET {label} url={url}")
-              try:
-                  result = handle_legacy_fetch(
-                      {"store_id": store_id, "external_product_id": url}
-                  )
-              except Exception as exc:
-                  print(
-                      f"FETCH_ERROR {label} type={type(exc).__name__} error={exc}",
-                      file=sys.stderr,
-                  )
-                  failures.append(label)
-                  continue
-              print(
-                  f"FETCH_RESULT {label} status={result.get('status')} "
-                  f"offer_id={result.get('offer_id')} "
-                  f"product_variant_id={result.get('product_variant_id')} "
-                  f"reason={result.get('reason')}"
-              )
-              if result.get("status") != "promoted" or not result.get("offer_id"):
-                  failures.append(label)
-                  continue
-              session = factory()
+          session = factory()
+          try:
               offer = session.execute(
                   text("""
                       SELECT status, captured_at, price, currency,
-                             product_variant_id::text AS variant_id,
-                             (captured_at >= now() - interval '24 hours') AS fresh
-                      FROM offers WHERE id = :offer_id
+                             product_variant_id::text,
+                             captured_at >= now() - interval '24 hours'
+                      FROM offers WHERE id=:offer_id
                   """),
                   {"offer_id": result["offer_id"]},
               ).fetchone()
+          finally:
               session.close()
-              if offer is None:
-                  print(f"ERROR: {label} promoted offer row not found.", file=sys.stderr)
-                  failures.append(label)
-                  continue
-              offer_status, captured_at, price, currency, variant_id, fresh = offer
-              print(
-                  f"OFFER {label} status={offer_status} captured_at={captured_at} "
-                  f"price={price} currency={currency} variant_id={variant_id}"
+          if offer is None:
+              raise SystemExit(f"Promoted offer row not found for {label}.")
+          status, captured_at, price, currency, variant_id, fresh = offer
+          print(
+              f"OFFER {label} status={status} captured_at={captured_at} "
+              f"price={price} currency={currency} variant_id={variant_id}"
+          )
+          if status != "active" or not fresh:
+              raise SystemExit(f"Offer is not active and fresh for {label}.")
+          if currency != "EUR" or price is None or float(price) <= 0:
+              raise SystemExit(f"Invalid price/currency for {label}.")
+          if str(variant_id) != expected_variant:
+              raise SystemExit(
+                  f"Canonical variant mismatch for {label}: "
+                  f"{variant_id} != {expected_variant}"
               )
-              if offer_status != "active" or not fresh:
-                  print(f"ERROR: {label} offer not active/fresh.", file=sys.stderr)
-                  failures.append(label)
-              elif currency != "EUR" or price is None or float(price) <= 0:
-                  print(f"ERROR: {label} offer price/currency invalid.", file=sys.stderr)
-                  failures.append(label)
-              elif str(variant_id) != expected_variant_ids[label]:
-                  print(
-                      f"ERROR: {label} offer variant {variant_id} != expected "
-                      f"{expected_variant_ids[label]}.",
-                      file=sys.stderr,
-                  )
-                  failures.append(label)
-
-          if failures:
-              print(
-                  "ERROR: Azzaro formats fetch failed for: " + ", ".join(failures),
-                  file=sys.stderr,
-              )
-              raise SystemExit(1)
-          print("AZZARO_FORMATS_FETCH=PASS")
+          print("AZZARO_TARGET_PASS=" + label)
           PY
           )"
           encoded="$(printf '%s' "$python_script" | base64 -w0)"
-          remote_command="sh -c 'cd /app/backend && echo $encoded | base64 -d | /app/.venv/bin/python'"
-          remote_output="$(flyctl machine exec "$machine_id" "$remote_command" --app scenthunter --timeout 300 2>&1)" || {
-            printf '%s\n' "$remote_output" >&2
+
+          targets=(
+            "EDP Intense 50 ml|the-most-wanted-eau-de-parfum-intense-50-ml|VAR-5ba09092946a1b81|Azzaro The Most Wanted Eau de Parfum Intense 50 ml"
+            "EDT Intense 50 ml|the-most-wanted-eau-de-toilette-intense-50-ml|VAR-44de915a7b47d5bc|Azzaro The Most Wanted Eau de Toilette Intense 50 ml"
+            "Parfum 50 ml|the-most-wanted-parfum-50-ml|VAR-e326ada30c56c9e6|Azzaro The Most Wanted Parfum 50 ml"
+          )
+
+          passed=0
+          skipped=0
+          for target in "${targets[@]}"; do
+            IFS='|' read -r label slug legacy_id query <<< "$target"
+            echo "Starting one isolated remote fetch: $label"
+            remote_command="sh -c 'cd /app/backend && export TARGET_LABEL=\"$label\" TARGET_SLUG=\"$slug\" TARGET_LEGACY_ID=\"$legacy_id\" TARGET_QUERY=\"$query\" && echo $encoded | base64 -d | /app/.venv/bin/python'"
+            log_file="/tmp/azzaro-${GITHUB_RUN_ID}-$(echo "$label" | tr ' ' '-').log"
+            exit_file="/tmp/azzaro-${GITHUB_RUN_ID}-$(echo "$label" | tr ' ' '-').exit"
+            launcher_b64="$(printf '%s\n' '#!/bin/sh' "$remote_command > \"\$AZZARO_LOG\" 2>&1" 'echo $? > "$AZZARO_EXIT"' | base64 -w0)"
+            echo "Launching Azzaro target $label in background; log=$log_file"
+            flyctl machine exec "$machine_id" "sh -c 'echo $launcher_b64 | base64 -d > /tmp/azzaro-launcher.sh && rm -f $exit_file $log_file && AZZARO_LOG=$log_file AZZARO_EXIT=$exit_file nohup sh /tmp/azzaro-launcher.sh >/dev/null 2>&1 </dev/null & echo launched'" --app scenthunter --timeout 60 || {
+              echo "::error::Remote fetch launch failed for $label; later formats were not attempted."
+              exit 1
+            }
+            deadline=$(( $(date +%s) + 300 ))
+            while :; do
+              curl -fsS -o /dev/null --max-time 15 https://scenthunter.fly.dev/ || true
+              sleep 15
+              state="$(timeout 45 flyctl machine exec "$machine_id" "sh -c 'cat $exit_file 2>/dev/null || echo RUNNING'" --app scenthunter --timeout 60 2>/dev/null | tr -d '[:space:]')" || state=""
+              case "$state" in
+                RUNNING|"") echo "Azzaro target $label still running..." ;;
+                *) break ;;
+              esac
+              if [ "$(date +%s)" -ge "$deadline" ]; then
+                echo "::error::Azzaro target $label did not finish within 5 minutes."
+                exit 1
+              fi
+            done
+            remote_output="$(timeout 45 flyctl machine exec "$machine_id" "sh -c 'cat $log_file'" --app scenthunter --timeout 60)" || {
+              echo "::error::Remote fetch log fetch failed for $label."
+              exit 1
+            }
+            if [ "$state" != "0" ]; then
+              printf '%s\n' "$remote_output" >&2
+              echo "::error::Remote fetch failed for $label with exit code $state; later formats were not attempted."
+              exit 1
+            fi
+            printf '%s\n' "$remote_output"
+            if grep -Fq "AZZARO_TARGET_PASS=$label" <<< "$remote_output"; then
+              passed=$((passed + 1))
+            elif grep -Fq "AZZARO_TARGET_SKIPPED=$label" <<< "$remote_output"; then
+              skipped=$((skipped + 1))
+              echo "::warning::No unique live product URL found for $label; it is not counted as fetched."
+            else
+              echo "::error::Missing verified success or explicit skip marker for $label."
+              exit 1
+            fi
+          done
+
+          if [[ "$passed" -ne 3 || "$skipped" -ne 0 ]]; then
+            echo "::error::Azzaro fetch incomplete: verified=$passed skipped=$skipped expected=3 verified and 0 skipped."
             exit 1
-          }
-          printf '%s\n' "$remote_output"
-          grep -Fq "AZZARO_FORMATS_FETCH=PASS" <<< "$remote_output" || {
-            echo "Remote Azzaro formats fetch did not complete successfully." >&2
-            exit 1
-          }
+          fi
+          echo "AZZARO_FORMATS_FETCH=PASS; verified_targets=$passed; skipped_targets=$skipped"
 
       - name: Confirm fetch boundary
-        run: echo "AZZARO_FORMATS_FETCHED_AT_PARFUMZENTRUM_DE; offers promoted and verified fresh. Verify live search, then re-run the read-only freshness diagnosis."
+        run: echo "Three Azzaro 50 ml formats fetched one at a time and individually verified; run read-only freshness diagnosis and live-search verification next."
