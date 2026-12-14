@@ -70,3 +70,24 @@ def test_aggregate_matching_report_without_ledger_rows():
     assert report["staged_by_reason"] == {}
     assert report["latest_ledger"]["pending_by_reason"] == {}
     assert report["latest_ledger"]["shopify_by_retailer"] == {}
+
+
+def test_aggregate_matching_report_can_retain_all_targeted_pending_examples():
+    rows = [
+        {
+            "store": "perfumemarket",
+            "reason": "canonical_product_has_no_declared_variants",
+            "title": f"Product {index}",
+            "url": f"https://perfumemarket.eu/products/{index}",
+        }
+        for index in range(9)
+    ]
+
+    report = aggregate_matching_report(
+        rows, None, None, examples_per_group=1,
+        example_limits={
+            ("perfumemarket", "canonical_product_has_no_declared_variants"): 9,
+        },
+    )
+
+    assert len(report["staged_groups"][0]["examples"]) == 9

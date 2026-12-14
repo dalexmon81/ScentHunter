@@ -63,5 +63,34 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/catalog_matching_diagnosis.py'"
+          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/catalog_matching_diagnosis.py --out /tmp/catalog-matching-diagnosis.json'"
           flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
+
+      - name: Retrieve read-only staged examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<'EOF'
+          cd /tmp
+          get catalog-matching-diagnosis.json /tmp/catalog-matching-diagnosis.json
+          EOF
+          test -s /tmp/catalog-matching-diagnosis.json
+
+      - name: Run public Arab catalog dry-run
+        timeout-minutes: 5
+        env:
+          FLY_API_TOKEN: ""
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: >-
+          python backend/scripts/catalog_arab_public_diagnosis.py
+          --pending-report /tmp/catalog-matching-diagnosis.json
+          --out /tmp/catalog-arab-public-diagnosis.json
+
+      - name: Preserve public dry-run report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-arab-public-diagnosis-${{ github.run_id }}
+          path: /tmp/catalog-arab-public-diagnosis.json
+          if-no-files-found: warn
+          retention-days: 3

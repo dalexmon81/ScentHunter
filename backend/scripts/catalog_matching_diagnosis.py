@@ -6,6 +6,7 @@ import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 from uuid import UUID
 
 def _payload_text(payload, *keys):
@@ -24,6 +25,7 @@ def aggregate_matching_report(
     latest_cycle: dict | None,
     *,
     examples_per_group: int = 3,
+    example_limits: dict[tuple[str, str], int] | None = None,
 ) -> dict:
     """Aggregate staged rows and retain the latest ledger evidence, without I/O."""
     examples_per_group = max(0, int(examples_per_group))
@@ -36,7 +38,10 @@ def aggregate_matching_report(
         store = str(row.get("store") or "?")
         reason = str(row.get("reason") or "unknown")
         group = by_store_reason[(store, reason)]
-        if len(group) < examples_per_group:
+        limit = (example_limits or {}).get(
+            (store, reason), examples_per_group,
+        )
+        if len(group) < max(0, int(limit)):
             group.append({
                 "title": row.get("title"),
                 "url": row.get("url"),
@@ -216,7 +221,12 @@ def _run_read_only(engine):
                     })
                 diagnosis = _latest_ledger_row(session, "diagnosis")
                 cycle = _latest_ledger_row(session, "cycle")
-                return aggregate_matching_report(staged, diagnosis, cycle)
+                return aggregate_matching_report(
+                    staged, diagnosis, cycle,
+                    example_limits={
+                        ("perfumemarket", "canonical_product_has_no_declared_variants"): 9,
+                    },
+                )
         finally:
             if connection.dialect.name == "postgresql":
                 try:
@@ -240,12 +250,24 @@ def _json_default(value):
 
 
 def main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", help="Write the JSON report to this path.")
+    args = parser.parse_args()
+
     engine = _read_only_engine()
     try:
         report = _run_read_only(engine)
         report["generated_at"] = datetime.now(timezone.utc).isoformat()
-        print(json.dumps(report, ensure_ascii=False, indent=2,
-                         default=_json_default))
+        rendered = json.dumps(
+            report, ensure_ascii=False, indent=2, default=_json_default,
+        )
+        if args.out:
+            output = Path(args.out)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(rendered + "\n", encoding="utf-8")
+        print(rendered)
         top = list(report["staged_by_reason"].items())[:5]
         print(
             f"SUMMARY pending={report['staged_pending_total']} "

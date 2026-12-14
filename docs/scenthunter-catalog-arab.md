@@ -47,6 +47,21 @@ PYTHONPATH=backend python backend/scripts/catalog_arab_public_diagnosis.py \
   --out /tmp/catalog-arab-public-diagnosis.json
 ```
 
+Il report confronta baseline e codice aggiornato per retailer e in
+aggregato. L'attribuzione aggregata assegna ogni identità corroborata a
+ciascun retailer che l'ha proposta, invece di trattare i dry-run isolati come
+contributi Tier A indipendenti. `truncated_over_cap` segnala le varianti
+Tier A escluse dal batch e `complete`/`stop_reason` distingue un catalogo
+Shopify completo da un fetch fermato al limite di pagine.
+
+Il workflow manuale
+`.github/workflows/catalog-matching-diagnosis.yml` produce anche il report
+staged/ledger, conserva tutti e nove gli esempi Perfumemarket per il motivo
+`canonical_product_has_no_declared_variants` e li confronta con le varianti
+Shopify tramite URL canonico esatto o titolo esatto. L'evidenza pubblica
+riporta le varianti, taglie, concentrazioni e GTIN osservati; un mancato
+riscontro non viene trasformato in una corrispondenza fuzzy.
+
 Il grouping precedente non riconosceva alias di brand già supportati dal
 resolver comune (per esempio `Christian Dior`/`Dior`) e non includeva i
 flag di formato nella chiave d'identità. La chiave ora usa le normalizzazioni

@@ -232,6 +232,21 @@ def expand_catalog(props, catalog_index=None, *, max_batch=200):
     conflict_gtins = {g for g, ks in gtin_keys.items() if len(ks) > 1}
 
     additions_p, additions_v, review = [], [], []
+    identity_outcomes = []
+
+    def record_outcome(key, records, outcome, reason=None):
+        identity_outcomes.append({
+            "identity_key": list(key),
+            "outcome": outcome,
+            "reason": reason,
+            "retailers": sorted({
+                record["retailer"] for record in records
+                if record["retailer"]
+            }),
+            "count": len(records),
+            "examples": [record["title"] for record in records[:3]],
+        })
+
     for key in sorted(groups):
         recs = groups[key]
         gtins = {r["gtin"] for r in recs if r["gtin"]}
@@ -247,6 +262,7 @@ def expand_catalog(props, catalog_index=None, *, max_batch=200):
             legacy_regular_key is not None and legacy_regular_key in existing
         ):
             rejected["already_in_catalog"] += 1
+            record_outcome(key, recs, "rejected", "already_in_catalog")
             if len(rejected_examples["already_in_catalog"]) < 3:
                 rejected_examples["already_in_catalog"].append({
                     "retailer": base["retailer"],
@@ -257,15 +273,21 @@ def expand_catalog(props, catalog_index=None, *, max_batch=200):
         if gtins & conflict_gtins:
             rejected["gtin_conflict"] += 1
             review.append({**entry, "reason": "gtin_conflict"})
+            record_outcome(key, recs, "review_and_rejected", "gtin_conflict")
             continue
         if len(gtins) > 1:
             rejected["identity_multiple_gtins"] += 1
             review.append({**entry, "reason": "identity_multiple_gtins"})
+            record_outcome(
+                key, recs, "review_and_rejected", "identity_multiple_gtins"
+            )
             continue
         tier_a = bool(gtins) or len(retailers) >= 2
         if not tier_a:
             review.append({**entry, "reason": "single_retailer_no_gtin"})
+            record_outcome(key, recs, "review", "single_retailer_no_gtin")
             continue
+        record_outcome(key, recs, "tier_a")
         gtin = next(iter(gtins), None)
         # Product identity is the fragrance (brand + canonical name),
         # NOT its GTIN, size or concentration. Those identify variants.
@@ -313,6 +335,20 @@ def expand_catalog(props, catalog_index=None, *, max_batch=200):
     additions_v = additions_v[:cap]
     kept = {v["product_id"] for v in additions_v}
     additions_p = [p for p in additions_p if p["product_id"] in kept]
+    kept_variant_ids = {variant["variant_id"] for variant in additions_v}
+    for outcome in identity_outcomes:
+        if outcome["outcome"] != "tier_a":
+            continue
+        key = tuple(outcome["identity_key"])
+        recs = groups[key]
+        gtin = next((record["gtin"] for record in recs if record["gtin"]), None)
+        variant_digest = hashlib.sha256(
+            "|".join(map(str, key[:4])).encode()
+        ).hexdigest()[:12]
+        expected_variant_id = f"VAR-ARAB-{gtin or variant_digest}"
+        if expected_variant_id not in kept_variant_ids:
+            outcome["outcome"] = "tier_a_truncated"
+            outcome["reason"] = "tier_a_batch_cap"
     return {
         "additions": {
             "schema_version": 1,
@@ -325,6 +361,7 @@ def expand_catalog(props, catalog_index=None, *, max_batch=200):
                                    e["fragrance"])),
         "rejected": dict(rejected),
         "rejected_examples": dict(rejected_examples),
+        "identity_outcomes": identity_outcomes,
         "counts": {
             "proposals": len(props or []), "identities": len(groups),
             "seed_products": len(additions_p),
