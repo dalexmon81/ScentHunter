@@ -144,7 +144,7 @@ class LegacyScraperConnector(StoreConnector):
         # Deloox's timeout is a budget for the complete connector discovery,
         # not a fresh 60-second allowance for every configured search term.
         deadline = None
-        if self.store_key == "deloox":
+        if self.store_key in {"deloox", "sabina"}:
             timeout_seconds = float(getattr(self._scraper, "DISCOVERY_TIMEOUT_SECONDS", 60))
             deadline = time.time() + max(1.0, timeout_seconds)
         for query in self._queries():

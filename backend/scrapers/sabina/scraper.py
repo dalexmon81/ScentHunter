@@ -1,4 +1,5 @@
 import json
+import time
 import re
 import unicodedata
 import uuid
@@ -19,6 +20,7 @@ SEARCH_ENDPOINTS = (
 )
 TIMEOUT = 7
 DISCOVERY_TIMEOUT = 7
+DISCOVERY_TIMEOUT_SECONDS = 60  # total budget for all operator-approved discovery queries
 PRODUCT_WORKERS = 6
 MAX_CANDIDATES = 40
 MAX_SITEMAP_CANDIDATES = 40
@@ -1849,7 +1851,7 @@ def _fetch_candidate(url, query, authoritative_search=False):
         local_session.close()
 
 
-def search(query):
+def search(query, deadline=None):
     query = clean(query)
 
     if not query:
@@ -1858,7 +1860,11 @@ def search(query):
     session = requests.Session()
 
     try:
+        if deadline is not None and time.time() >= deadline:
+            raise requests.Timeout("Sabina discovery deadline expired before search")
         candidates = _discover_product_candidates(session, query)
+        # Finish this already-started query and let the connector stop before
+        # starting another one; this preserves partial results at the deadline.
         if not candidates:
             return []
 
@@ -1904,7 +1910,7 @@ def search(query):
         session.close()
 
 
-def search_stream(query, emit=None):
+def search_stream(query, emit=None, deadline=None):
     """
     Return the common ScentHunter scraper contract.
 
@@ -1926,7 +1932,7 @@ def search_stream(query, emit=None):
         return report
 
     try:
-        rows = search(query)
+        rows = search(query, deadline=deadline)
     except requests.Timeout as exc:
         return {
             "status": "timeout",

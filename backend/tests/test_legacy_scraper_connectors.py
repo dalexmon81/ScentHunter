@@ -126,6 +126,33 @@ class LegacyScraperConnectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([query for query, _ in calls], ["Dior Sauvage", "Chanel No 5"])
         self.assertEqual([deadline for _, deadline in calls], [160.0, 160.0])
 
+    async def test_sabina_uses_one_deadline_for_all_seed_queries(self):
+        calls = []
+        clock = [100.0]
+
+        def search_stream(query, *, deadline=None):
+            calls.append((query, deadline))
+            clock[0] += 40.0
+            return {
+                "status": "success",
+                "verified": True,
+                "results": [],
+                "error": None,
+                "details": {},
+            }
+
+        connector = LegacyScraperConnector("sabina", SimpleNamespace(
+            search_stream=search_stream,
+            DISCOVERY_TIMEOUT_SECONDS=60,
+        ))
+        with patch.dict(os.environ, {
+            "SCENTHUNTER_DISCOVERY_QUERIES_SABINA": "Dior Sauvage;Chanel No 5;Guerlain Shalimar"
+        }), patch("app.connectors.legacy_scrapers.time.time", side_effect=lambda: clock[0]):
+            await connector.discover_products(limit=10)
+
+        self.assertEqual([query for query, _ in calls], ["Dior Sauvage", "Chanel No 5"])
+        self.assertEqual([deadline for _, deadline in calls], [160.0, 160.0])
+
     async def test_discovery_fails_closed_without_operator_seed_queries(self):
         with patch.dict(os.environ, {"SCENTHUNTER_DISCOVERY_QUERIES_DELOOX": ""}):
             with self.assertRaises(ValueError):
