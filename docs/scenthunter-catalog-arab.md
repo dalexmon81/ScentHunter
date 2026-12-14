@@ -26,6 +26,24 @@ GS1-valido provato (Liquid Brun UPC 6290360375694 == SKU JSON,
 
 ## Baseline e procedura post-merge
 
+Aggiornamento produzione del 14 Dec 2026: deploy #2669 riuscito in
+3m03s. Diagnosi #5: Perfumemarket era in quarantena dal 14 Dec alle
+10:25:39 UTC per `http_status=429`, 5 errori consecutivi e ultimo
+successo alle 07:02 UTC. L'attivazione run #6 con
+`clear_quarantine=true` è riuscita; live: 6 store attivi, 310 offerte
+pubblicate, di cui 68 Perfumemarket, 1.403 prodotti e 548 varianti.
+
+Il seed dry-run run #2 (`apply=false`, `cap=200`) non ha scritto dati:
+3.154 pending, nessuna aggiunta o review; 3.151 rifiuti
+`brand_not_allowlisted` e 3 `incomplete_identity`. Nella diagnosi #5
+i cataloghi pubblici completi contenevano invece 1.172 proposte Orioudh
+e 1.134 Perfumemarket (1.257 e 1.653 prodotti rispettivamente).
+Il workflow aggiornato raccoglie direttamente questi cataloghi con gli
+stessi parser e controlli della diagnosi pubblica, senza mescolarli allo
+staging. Riporta raccolte, conteggi per retailer e marca, aggiunte,
+review e rifiuti. Una raccolta incompleta è visibile nel dry-run ma
+impedisce apply. Anche l'apply raccoglie nuovamente entrambe le fonti.
+
 Baseline riferita al 14 Dec 2026, circa 15:21 CET: 1.403 prodotti,
 548 varianti, 5 store attivi, 236 offerte pubblicate
 (`deloox:23`, `easycosmetic:69`, `orioudh:71`, `parfumzentrum:40`,
@@ -42,29 +60,28 @@ pubblico della diagnosi ha risposto con 1.653 prodotti e 1.134 proposte.
 Il seed dry-run run #1 è fallito sul controllo read-only, senza scritture.
 Il traceback identifica il ramo PostgreSQL, non quello SQLite.
 
-Operazioni da eseguire **dopo** questa PR, non ancora effettuate:
+Sequenza prevista dopo questa PR (non ancora eseguita):
 
 1. Attendere check verdi, fare merge e deploy entro 5 minuti.
-2. Esaminare connector health nella diagnosi; eseguire il workflow manuale
-   `Activate Shopify Perfumemarket` con `clear_quarantine=true`. Il
-   ripristino richiede un nuovo fetch pubblico Shopify riuscito e viene
-   registrato nel ledger. Se il probe fallisce, fermarsi.
-3. Eseguire il workflow manuale `Catalog Tier A seed` su `main` con
-   `apply=false`, `cap=200`; esaminare aggiunte, revisione e rifiuti.
-4. Solo dopo verifica del dry-run, eseguire lo stesso workflow con
+2. Eseguire il workflow manuale `Catalog Tier A seed` su `main` con
+   `apply=false`, `cap=200`; verificare entrambe le raccolte complete,
+   aggiunte attese >0, revisione e rifiuti. Se incomplete o senza
+   aggiunte, fermarsi e indagare.
+3. Solo dopo verifica del dry-run, eseguire lo stesso workflow con
    `apply=true`, `cap=200`. Il cap vale per le varianti; il seed non
-   crea offerte e non pubblica le proposte. Rivedere counts e ledger.
-5. Eseguire `Catalog matching diagnosis (read-only)` e verificare
+   crea offerte e non pubblica le proposte. Verificare che entrambe le
+   nuove raccolte siano complete; rivedere counts e ledger.
+4. Eseguire `Catalog matching diagnosis (read-only)` e verificare
    `stores`, ledger per retailer e pending; poi controllare
    `/api/catalog/status`, inclusa la presenza di `perfumemarket` in
    `offers_by_store` e i numeri live.
-6. La chiave
+5. La chiave
    `offers_by_store` può indicare zero offerte: controllare il valore,
    il prossimo ciclo Shopify, il limite giornaliero e i motivi nel ledger.
    Tier B resta in revisione fino a evidenza sufficiente.
 
-Il seed accetta solo evidenza presente nello staging: dati mancanti o
-ambigui restano esclusi, anche se il dry-run non produce aggiunte.
+Il CLI non usa lo staging come sorgente; il conteggio pending è solo
+contesto DB. Dati mancanti o ambigui restano esclusi.
 L'allowlist comprende i nove brand nominati esplicitamente nei documenti:
 Fragrance World, Paris Corner, Maison Asrar, Gulf Orchid, Arabiyat Prestige,
 French Avenue, Khadlaj, Afnan e Rayhaan. Non esiste qui una lista verificata

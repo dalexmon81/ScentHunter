@@ -1,20 +1,166 @@
 import json
 import sys
-from datetime import datetime, timezone
+import urllib.error
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "backend" / "scripts"))
 
 from catalog_arab_public_diagnosis import (  # noqa: E402
+    collect_public_proposals,
     correlate_pending_public_evidence,
     main,
     run_diagnosis,
     summarize_expansion,
     summarize_legacy_expansion,
 )
+
+
+def _public_product(retailer):
+    return {
+        "product_type": "Unisex" if retailer == "orioudh" else "Perfume",
+        "title": "French Avenue Liquid Brun EDP 100 ml",
+        "vendor": "French Avenue",
+        "handle": "liquid-brun",
+        "variants": [{
+            "id": 123, "title": "Default Title", "price": "30.99",
+            "available": True, "sku": "6290360375694",
+        }],
+    }
+
+
+def test_collect_public_proposals_returns_converted_proposals_and_metadata():
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    hosts = {"orioudh.com": "orioudh", "perfumemarket.eu": "perfumemarket"}
+
+    def fetch_page(host):
+        return lambda page: (200, {"products": [
+            _public_product(hosts[host]), {"product_type": "Body Lotion"},
+        ]})
+
+    with patch("catalog_arab_public_diagnosis._fetch_page", fetch_page):
+        proposals, collection = collect_public_proposals(now=now, sleep=lambda _: None)
+
+    for retailer in hosts.values():
+        assert len(proposals[retailer]) == 1
+        proposal = proposals[retailer][0]
+        assert proposal["retailer"] == retailer
+        assert proposal["vendor"] == "French Avenue"
+        assert proposal["size_ml"] == 100
+        assert proposal["url"].endswith("/products/liquid-brun?variant=123")
+        assert collection[retailer] == {
+            "complete": True, "pages_fetched": 1, "products_seen": 2,
+            "proposals": 1, "stop_reason": None,
+            "rejected_by_reason": {
+                "excluded_type" if retailer == "orioudh" else "not_perfume_type": 1,
+            },
+        }
+    assert proposals["perfumemarket"][0]["gtin"] == "6290360375694"
+    assert proposals["perfumemarket"][0]["product_type"] == "Perfume"
+    assert proposals["orioudh"][0]["product_type"] is None
+
+
+@pytest.mark.parametrize("failed_retailer", ["orioudh", "perfumemarket"])
+def test_collect_public_proposals_retains_partial_catalog_on_429(failed_retailer):
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    hosts = {"orioudh.com": "orioudh", "perfumemarket.eu": "perfumemarket"}
+    calls, delays = [], []
+
+    def fetch_page(host):
+        retailer = hosts[host]
+
+        def fetch(page):
+            calls.append((retailer, page))
+            if retailer == failed_retailer and page == 2:
+                return 429, None
+            products = [_public_product(retailer)]
+            if retailer == failed_retailer:
+                products += [{"product_type": "Body Lotion"}] * 249
+            return 200, {"products": products}
+        return fetch
+
+    with patch("catalog_arab_public_diagnosis._fetch_page", fetch_page):
+        proposals, collection = collect_public_proposals(now=now, sleep=delays.append)
+        report = run_diagnosis(now=now, sleep=lambda _: None)
+
+    assert len(proposals[failed_retailer]) == 1
+    assert collection[failed_retailer] == {
+        "complete": False,
+        "pages_fetched": 1 if failed_retailer == "orioudh" else 2,
+        "products_seen": 250,
+        "proposals": 1,
+        "stop_reason": "http_429",
+        "rejected_by_reason": {
+            "excluded_type" if failed_retailer == "orioudh" else "not_perfume_type": 249,
+        },
+    }
+    assert collection["perfumemarket" if failed_retailer == "orioudh" else "orioudh"]["complete"]
+    assert delays == [2.0]
+    assert calls.count((failed_retailer, 2)) == 2
+    assert report["collection"] == collection
+    assert report["status"] == "incomplete_public_catalog"
+    assert report["expansion"] is None
+
+
+def test_collection_respects_evidence_gates_without_fetching():
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc) + timedelta(days=31)
+    with patch("catalog_arab_public_diagnosis._fetch_page") as fetch_page:
+        proposals, collection = collect_public_proposals(now=now)
+    fetch_page.return_value.assert_not_called()
+    assert proposals == {"orioudh": [], "perfumemarket": []}
+    assert collection["orioudh"]["stop_reason"] == "currency_evidence_expired"
+    assert collection["perfumemarket"]["stop_reason"] == "evidence_expired"
+    assert not any(row["complete"] for row in collection.values())
+
+    with pytest.raises(RuntimeError, match="robots/terms"):
+        collect_public_proposals(now=now + timedelta(days=60))
+
+
+def test_collection_retains_partial_catalog_when_page_limit_is_reached():
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+
+    def fetch_page(host):
+        retailer = "orioudh" if host == "orioudh.com" else "perfumemarket"
+        products = [_public_product(retailer)] + [{"product_type": "Body Lotion"}] * 249
+        return lambda page: (200, {"products": products})
+
+    with (
+        patch("catalog_arab_public_diagnosis._fetch_page", fetch_page),
+        patch("catalog_arab_public_diagnosis.MAX_PAGES", 1),
+    ):
+        proposals, collection = collect_public_proposals(now=now, sleep=lambda _: None)
+
+    for retailer in ("orioudh", "perfumemarket"):
+        assert len(proposals[retailer]) == 1
+        assert collection[retailer]["complete"] is False
+        assert collection[retailer]["stop_reason"] == "max_pages_truncated"
+        assert collection[retailer]["products_seen"] == 250
+
+
+def test_collection_reports_http_error_without_success():
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    with patch("catalog_arab_public_diagnosis._fetch_page", return_value=lambda _: (503, None)):
+        proposals, collection = collect_public_proposals(now=now, sleep=lambda _: None)
+
+    for retailer in ("orioudh", "perfumemarket"):
+        assert proposals[retailer] == []
+        assert collection[retailer]["complete"] is False
+        assert collection[retailer]["stop_reason"] == "http_503"
+
+
+def test_collection_does_not_convert_fetch_exception_to_success():
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    with (
+        patch("catalog_arab_public_diagnosis._fetch_page") as fetch_page,
+        pytest.raises(urllib.error.URLError),
+    ):
+        fetch_page.return_value.side_effect = urllib.error.URLError("offline")
+        collect_public_proposals(now=now, sleep=lambda _: None)
 
 
 def test_public_dry_run_main_writes_report_without_database_access(tmp_path, capsys):

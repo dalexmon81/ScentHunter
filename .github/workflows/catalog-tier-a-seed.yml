@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       apply:
-        description: Apply validated catalog additions (default is read-only)
+        description: Apply validated additions only after both public collections complete
         type: boolean
         default: false
       cap:
@@ -67,11 +67,12 @@ jobs:
           put backend/scripts/catalog_tier_a_seed.py
           EOF
 
-      - name: Run catalog seed
+      - name: Collect public Shopify proposals and run catalog seed
         shell: bash
         run: |
           set -euo pipefail
           apply_arg=""
           if [ "$INPUT_APPLY" = true ]; then apply_arg="--apply"; fi
+          # The deployed public-diagnosis module supplies the connector parsers.
           remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/catalog_tier_a_seed.py --cap $CAP $apply_arg'"
           flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"

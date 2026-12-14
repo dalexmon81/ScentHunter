@@ -17,6 +17,16 @@ from app.models import (
 from scripts import catalog_tier_a_seed as seed
 
 
+@pytest.fixture(autouse=True)
+def staged_planner(monkeypatch):
+    """Keep the original staged fixtures exercising the shared safety planner."""
+    plan = seed._plan
+    collection = {retailer: {"complete": True}
+                  for retailer in ("orioudh", "perfumemarket")}
+    monkeypatch.setattr(seed, "collect_public_proposals", lambda: ({}, collection))
+    monkeypatch.setattr(seed, "_plan", lambda session, cap, _public: plan(session, cap))
+
+
 @pytest.fixture
 def db():
     engine = create_engine("sqlite:///:memory:")
@@ -523,7 +533,7 @@ def test_postgres_dry_run_enforces_readonly_when_session_default_is_off(monkeypa
     engine = create_engine(os.environ["SCENTHUNTER_TEST_POSTGRES_URL"],
                            connect_args={"options": "-c default_transaction_read_only=off"})
 
-    def plan(session, cap):
+    def plan(session, cap, _public):
         conn = session.connection()
         assert conn.exec_driver_sql("SHOW default_transaction_read_only").scalar() == "off"
         assert conn.exec_driver_sql("SHOW transaction_read_only").scalar() == "on"
