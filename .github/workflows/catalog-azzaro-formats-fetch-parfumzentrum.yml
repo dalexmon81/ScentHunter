@@ -73,6 +73,7 @@ jobs:
           label = os.environ["TARGET_LABEL"]
           slug = os.environ["TARGET_SLUG"]
           legacy_id = os.environ["TARGET_LEGACY_ID"]
+          query = os.environ["TARGET_QUERY"]
 
           factory = make_session_factory()
           session = factory()
@@ -96,7 +97,7 @@ jobs:
               session.close()
 
           from scrapers.parfumzentrum.scraper import search_stream
-          report = search_stream("Azzaro The Most Wanted")
+          report = search_stream(query)
           if not isinstance(report, dict) or report.get("status") not in {"success", "partial"}:
               raise SystemExit(f"Parfumzentrum search failed: {report!r}")
           matches = []
@@ -158,17 +159,17 @@ jobs:
           encoded="$(printf '%s' "$python_script" | base64 -w0)"
 
           targets=(
-            "EDP Intense 50 ml|the-most-wanted-eau-de-parfum-intense-50-ml|VAR-5ba09092946a1b81"
-            "EDT Intense 50 ml|the-most-wanted-eau-de-toilette-intense-50-ml|VAR-44de915a7b47d5bc"
-            "Parfum 50 ml|the-most-wanted-parfum-50-ml|VAR-e326ada30c56c9e6"
+            "EDP Intense 50 ml|the-most-wanted-eau-de-parfum-intense-50-ml|VAR-5ba09092946a1b81|Azzaro The Most Wanted Eau de Parfum Intense 50 ml"
+            "EDT Intense 50 ml|the-most-wanted-eau-de-toilette-intense-50-ml|VAR-44de915a7b47d5bc|Azzaro The Most Wanted Eau de Toilette Intense 50 ml"
+            "Parfum 50 ml|the-most-wanted-parfum-50-ml|VAR-e326ada30c56c9e6|Azzaro The Most Wanted Parfum 50 ml"
           )
 
           passed=0
           skipped=0
           for target in "${targets[@]}"; do
-            IFS='|' read -r label slug legacy_id <<< "$target"
+            IFS='|' read -r label slug legacy_id query <<< "$target"
             echo "Starting one isolated remote fetch: $label"
-            remote_command="sh -c 'cd /app/backend && export TARGET_LABEL=\"$label\" TARGET_SLUG=\"$slug\" TARGET_LEGACY_ID=\"$legacy_id\" && echo $encoded | base64 -d | /app/.venv/bin/python'"
+            remote_command="sh -c 'cd /app/backend && export TARGET_LABEL=\"$label\" TARGET_SLUG=\"$slug\" TARGET_LEGACY_ID=\"$legacy_id\" TARGET_QUERY=\"$query\" && echo $encoded | base64 -d | /app/.venv/bin/python'"
             log_file="/tmp/azzaro-${GITHUB_RUN_ID}-$(echo "$label" | tr ' ' '-').log"
             exit_file="/tmp/azzaro-${GITHUB_RUN_ID}-$(echo "$label" | tr ' ' '-').exit"
             launcher_b64="$(printf '%s\n' '#!/bin/sh' "$remote_command > \"\$AZZARO_LOG\" 2>&1" 'echo $? > "$AZZARO_EXIT"' | base64 -w0)"
