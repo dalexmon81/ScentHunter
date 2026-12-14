@@ -58,6 +58,51 @@ per `canonical_matching`, mai promozione diretta):
 
 Test locali: 16/16 verdi (vedi test file).
 
+## Audit offline alias Easycosmetic
+
+`backend/scripts/easycosmetic_alias_audit.py` contiene un'allowlist
+versionata di titoli completi, limitata a Easycosmetic e verificata contro
+identità e variante uniche nel catalogo JSON locale. Il solo caso provato
+è French Avenue Liquid Brun EDP 100 ml: titolo osservato nella fixture
+`backend/tests/test_easycosmetic_availability.py`, prodotto `SH-0030` e
+variante `VAR-f87146c82d167f4c` nel catalogo. Il matcher legacy lo risolve
+già esattamente; non è un recupero aggiuntivo dimostrato.
+
+L'audit non modifica il matcher, il database o le offerte: un eventuale
+`recoverable_by_alias_review` è solo un candidato da verificare, non una
+promozione. Non misura direttamente i pending Tier A nel database né
+garantisce che un candidato superi il resolver canonico DB. In assenza di
+evidenza completa o con identità duplicata non propone l'alias.
+Titolo, marca e formato devono essere espliciti; se presente, la
+concentrazione deve concordare. Campi aggiuntivi non esaminati sono
+rifiutati, non ignorati.
+
+Esempio riproducibile senza rete, usando la fixture osservata:
+
+```sh
+cat > /tmp/easycosmetic-alias-input.json <<'EOF'
+[
+  {
+    "retailer": "easycosmetic",
+    "raw_name": "French Avenue Liquid Brun Eau de Parfum Spray (100 ml)",
+    "brand_raw": "French Avenue",
+    "size_ml": 100,
+    "concentration": "EDP"
+  }
+]
+EOF
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=backend python backend/scripts/easycosmetic_alias_audit.py \
+  --input /tmp/easycosmetic-alias-input.json
+```
+
+Il report separa `baseline_no_exact`, `reviewable_by_alias` e
+`projected_no_exact_if_all_reviewed` (ipotesi, non risultato effettivo).
+`already_exact` identifica il caso già risolto; `leave_no_exact` rimane
+irrisolto. Altri esiti e conflitti sono separati. Per misurare un backlog
+serve un export locale con i campi accettati dal CLI. Non rimuovere segnali
+o conflitti non supportati per forzare un risultato: tali righe richiedono
+revisione separata, non la sostituzione con valori inventati.
+
 ## Piano d'uscita Fase 1 (misurabile, senza inventare fasi)
 
 1. Automazione accelerata gira 48h; diagnosi giornaliera riporta
