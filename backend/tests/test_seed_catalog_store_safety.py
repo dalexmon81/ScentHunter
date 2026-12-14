@@ -176,6 +176,17 @@ class ExistingRetailerStateSafetyTests(unittest.TestCase):
             ["deloox-be"],
         )
 
+    def test_deploy_seed_preserves_active_perfumemarket(self):
+        from app.models import Store
+
+        completed, persisted = self._run_with_store(Store(
+            name="Perfumemarket", slug="perfumemarket", domain="perfumemarket.eu",
+            country="FR", currency="EUR", status="active",
+        ))
+        self.assertEqual(completed.returncode, 0, completed.stdout + "\n" + completed.stderr)
+        self.assertEqual(persisted["status"], "active")
+        self.assertEqual(persisted["domain"], "perfumemarket.eu")
+
     def test_existing_quarantined_bplatz_store_is_skipped_not_reactivated(self):
         from app.models import Store
 

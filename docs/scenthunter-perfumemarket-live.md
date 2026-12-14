@@ -27,13 +27,34 @@
 Gate identita' invariati: concentrazione e formato ml univoci,
 prezzo EUR >0, disponibilita' bool, variant id numerico.
 
-## Attivazione (in ordine, niente automatico qui)
-Merge -> store active guarded -> env enabled su Fly -> primo
-ledger reale (pagine/proposte/rifiuti/match) -> spedizioni
-censite. Fetch 1x/giorno, delay >=2s, UA identificabile,
-403/429/5xx stop + cooldown 6h, mai bypass. Catalogo
-incompleto: mai inferire cancellazioni dai mancanti.
-Deploy: regola 5 minuti.
+## Baseline e verifica post-merge
+Baseline riferita al 14 Dec 2026 circa 15:21 CET: 1.403 prodotti,
+548 varianti, 5 store attivi, 236 offerte (`deloox:23`,
+`easycosmetic:69`, `orioudh:71`, `parfumzentrum:40`, `sabina:33`);
+Perfumemarket non compare in store attivi né `offers_by_store`.
+Diagnosi read-only run #2 (13:06 UTC): 3.077 pending, inclusi 9
+Perfumemarket con `canonical_product_has_no_declared_variants`.
+Ultimo ledger Shopify Perfumemarket alle 12:17 UTC: 0 proposte,
+0 promosse, `too_soon_1x_day`, `complete=false`.
+
+Da eseguire dopo i check verdi: merge, deploy entro 5 minuti,
+workflow manuale `Catalog Tier A seed` con `apply=false` e `cap=200`,
+revisione risultati, quindi `apply=true` e `cap=200`; infine workflow
+`Catalog matching diagnosis (read-only)` e `/api/catalog/status`.
+Verificare `stores`, ledger per retailer, presenza di Perfumemarket in
+`offers_by_store` e numeri live. Questi passi non sono ancora stati
+eseguiti. Se lo store manca o è inattivo, verificarne prima salute e
+stato, poi usare il workflow manuale `Activate Shopify Perfumemarket`;
+non aggirare la quarantena. La verifica finale usa `--verify` read-only.
+Il seed di deploy non modifica lo stato Perfumemarket: una riga attiva
+persiste nel DB attraverso i restart, salvo quarantena o intervento
+esplicito. La chiave
+`offers_by_store` può avere valore zero: controllare anche il prossimo
+ciclo e i motivi del ledger.
+
+Fetch 1x/giorno, delay >=2s, UA identificabile, 403/429/5xx stop +
+cooldown 6h, mai bypass. Catalogo incompleto: mai inferire cancellazioni
+dai mancanti. Spedizioni non censite restano non dichiarate.
 
 ## File staging (path repo = path sotto perfumemarket-live/)
 - backend/app/connectors/perfumemarket_shopify.py (nuovo)

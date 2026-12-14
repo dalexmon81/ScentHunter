@@ -26,6 +26,8 @@ def aggregate_matching_report(
     *,
     examples_per_group: int = 3,
     example_limits: dict[tuple[str, str], int] | None = None,
+    stores: list[dict] | None = None,
+    latest_shopify_by_retailer: dict | None = None,
 ) -> dict:
     """Aggregate staged rows and retain the latest ledger evidence, without I/O."""
     examples_per_group = max(0, int(examples_per_group))
@@ -69,8 +71,39 @@ def aggregate_matching_report(
 
     latest_diagnosis = latest_diagnosis or {}
     latest_cycle = latest_cycle or {}
+    stores = stores or []
+    diagnosis_detail = latest_diagnosis.get("detail")
+    pending = (
+        diagnosis_detail.get("pending_by_reason")
+        if isinstance(diagnosis_detail, dict) else None
+    )
+    pending = pending if isinstance(pending, dict) else None
+    retailer_pending = defaultdict(dict)
+    for key, count in (pending or {}).items():
+        if isinstance(key, str):
+            retailer, separator, reason = key.partition(":")
+            if separator and retailer and reason:
+                retailer_pending[retailer][reason] = count
+    if latest_shopify_by_retailer is None:
+        cycle_detail = latest_cycle.get("detail")
+        shopify = (
+            cycle_detail.get("shopify")
+            if isinstance(cycle_detail, dict) else None
+        )
+        latest_shopify_by_retailer = {
+            retailer: {"created_at": latest_cycle.get("created_at"), "detail": detail}
+            for retailer, detail in (shopify or {}).items()
+            if isinstance(detail, dict)
+        } if isinstance(shopify, dict) else {}
+    retailers = (
+        {store["slug"] for store in stores}
+        | set(by_retailer)
+        | set(retailer_pending)
+        | set(latest_shopify_by_retailer)
+    )
     return {
         "read_only": True,
+        "stores": stores,
         "staged_pending_total": len(staged_pending),
         "staged_by_retailer": by_retailer,
         "staged_by_reason": dict(by_reason.most_common()),
@@ -89,6 +122,22 @@ def aggregate_matching_report(
                 latest_cycle.get("detail", {}).get("shopify") or {}
                 if isinstance(latest_cycle.get("detail"), dict) else {}
             ),
+            "by_retailer": {
+                retailer: {
+                    "diagnosis_created_at": (
+                        latest_diagnosis.get("created_at")
+                        if pending is not None else None
+                    ),
+                    "pending_by_reason": retailer_pending.get(retailer, {}),
+                    "cycle_created_at": latest_shopify_by_retailer.get(
+                        retailer, {}
+                    ).get("created_at"),
+                    "shopify": latest_shopify_by_retailer.get(
+                        retailer, {}
+                    ).get("detail"),
+                }
+                for retailer in sorted(retailers)
+            },
         },
     }
 
@@ -149,6 +198,10 @@ def _json_value(value):
     return value if isinstance(value, dict) else {}
 
 
+def _timestamp(value):
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
 def _latest_ledger_row(session, kind):
     from sqlalchemy import text
 
@@ -163,9 +216,36 @@ def _latest_ledger_row(session, kind):
         return {}
     return {
         "detail": _json_value(row.detail),
-        "created_at": row.created_at.isoformat()
-        if row.created_at else None,
+        "created_at": _timestamp(row.created_at),
     }
+
+
+def _latest_cycle_evidence(session):
+    """Keep the newest cycle and the newest Shopify entry for each retailer.
+
+    Disabled or partial cycles need not contain an entry for every retailer.
+    """
+    from sqlalchemy import text
+
+    rows = session.execute(text(
+        "SELECT detail, created_at FROM automation_ledger "
+        "WHERE kind = :kind ORDER BY created_at DESC, id DESC"
+    ).execution_options(stream_results=True), {"kind": "cycle"})
+    latest = {}
+    by_retailer = {}
+    for index, row in enumerate(rows):
+        detail = _json_value(row.detail)
+        created_at = _timestamp(row.created_at)
+        if index == 0:
+            latest = {"detail": detail, "created_at": created_at}
+        shopify = detail.get("shopify")
+        if isinstance(shopify, dict):
+            for retailer, evidence in shopify.items():
+                if isinstance(evidence, dict):
+                    by_retailer.setdefault(retailer, {
+                        "created_at": created_at, "detail": evidence,
+                    })
+    return latest, by_retailer
 
 
 def _run_read_only(engine):
@@ -193,6 +273,12 @@ def _run_read_only(engine):
                 raise RuntimeError("SQLite did not enforce query-only mode.")
         try:
             with Session(bind=connection) as session:
+                stores = [
+                    {"slug": row.slug, "status": row.status, "country": row.country}
+                    for row in session.execute(text(
+                        "SELECT slug, status, country FROM stores ORDER BY slug"
+                    ))
+                ]
                 rows = session.execute(text(
                     "SELECT s.slug AS store, r.rejection_reason AS reason, "
                     "r.raw_payload AS payload, r.external_product_id AS external_id, "
@@ -216,13 +302,14 @@ def _run_read_only(engine):
                             "link", "canonical_url",
                         ),
                         "external_product_id": row.external_id,
-                        "updated_at": row.updated_at.isoformat()
-                        if row.updated_at else None,
+                        "updated_at": _timestamp(row.updated_at),
                     })
                 diagnosis = _latest_ledger_row(session, "diagnosis")
-                cycle = _latest_ledger_row(session, "cycle")
+                cycle, by_retailer = _latest_cycle_evidence(session)
                 return aggregate_matching_report(
                     staged, diagnosis, cycle,
+                    stores=stores,
+                    latest_shopify_by_retailer=by_retailer,
                     example_limits={
                         ("perfumemarket", "canonical_product_has_no_declared_variants"): 9,
                     },
