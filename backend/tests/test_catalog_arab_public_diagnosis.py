@@ -1,5 +1,7 @@
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -7,9 +9,44 @@ sys.path.insert(0, str(ROOT / "backend" / "scripts"))
 
 from catalog_arab_public_diagnosis import (  # noqa: E402
     correlate_pending_public_evidence,
+    run_diagnosis,
     summarize_expansion,
     summarize_legacy_expansion,
 )
+
+
+def test_public_dry_run_counts_rejections_for_complete_and_incomplete_catalogs():
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    products = {
+        "orioudh.com": [
+            {"product_type": "Body Lotion"},
+            {"product_type": "Body Lotion"},
+            {"product_type": ""},
+        ],
+        "perfumemarket.eu": [{"product_type": "Skincare"}],
+    }
+
+    for incomplete in (False, True):
+        def fetch_page(host):
+            def fetch(page):
+                if incomplete and host == "perfumemarket.eu":
+                    return 429, None
+                return 200, {"products": products[host]}
+            return fetch
+
+        with patch("catalog_arab_public_diagnosis._fetch_page", fetch_page):
+            report = run_diagnosis(now=now, sleep=lambda _: None)
+
+        assert report["collection"]["orioudh"]["rejected_by_reason"] == {
+            "excluded_type": 2, "unknown_product_type": 1,
+        }
+        assert report["collection"]["perfumemarket"]["rejected_by_reason"] == (
+            {} if incomplete else {"not_perfume_type": 1}
+        )
+        assert report["status"] == (
+            "incomplete_public_catalog" if incomplete else "complete"
+        )
+        assert (report["expansion"] is None) == incomplete
 
 
 def test_public_dry_run_measures_exact_brand_alias_fix_without_gate_relaxation():

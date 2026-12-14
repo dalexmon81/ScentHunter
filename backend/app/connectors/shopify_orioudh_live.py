@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
@@ -117,6 +118,9 @@ class CollectionResult:
     stop_reason: str | None = None
     cooldown_until: datetime | None = None
     # complete=False => mai inferire cancellazioni/esauriti dai mancanti
+
+    def reason_counts(self) -> dict:
+        return dict(Counter(r for _, r in self.rejected))
 
 
 def collect_catalog(fetch_page, retailer, *, captured_at, currency_evidence,
