@@ -50,6 +50,10 @@ def _has_multi_pack(value: str | None) -> bool:
 
 # These are lexical aliases, not fuzzy or substring matches. Database aliases
 # remain the source of truth for retailer-specific and newly reviewed names.
+# Retailer gender suffixes can follow the size (Parfumzentrum: "... Parfum
+# 50 ml (man)"), so once volume is stripped "parfum" sits before "man" and
+# must still read as the concentration marker, not as part of the name.
+_GENDER_SUFFIX_TOKENS = frozenset("man woman men women homme femme uomo donna herren damen".split())
 _BRAND_ALIASES = {
     "christian dior": "dior",
     "dior": "dior",
@@ -242,11 +246,12 @@ def extract_concentration(value: str | None, *, market: str | None = None) -> st
         if phrase == "parfum":
             # "parfum" (FR/DE) and Spanish "perfume" are generic words:
             # accept only as entire value or trailing concentration
-            # marker (optionally spray/vapo and/or size), never inside
-            # a fragrance name.
+            # marker (optionally spray/vapo, size, gender suffix), never
+            # inside a fragrance name.
             if normalized in {"parfum", "perfume"} or re.search(
                 r"(?<!\w)(?:parfum|perfume)(?:\s+(?:natural\s+)?(?:spray|vap|vapo|vaporisateur))?"
-                r"(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?$",
+                r"(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?"
+            r"(?:\s+(?:man|woman|men|women|homme|femme|uomo|donna|herren|damen))?$",
                 normalized,
             ):
                 return "parfum"
@@ -351,9 +356,12 @@ def normalize_fragrance_name(value: str | None) -> str:
             or (index + 1 < len(tokens) and re.fullmatch(r"\d+(?:[.,]\d+)?", tokens[index + 1]))
             or (
                 index + 1 < len(tokens)
-                and tokens[index + 1] in {"spray", "vap", "vapo", "vaporisateur"}
+                and tokens[index + 1]
+                in {"spray", "vap", "vapo", "vaporisateur"} | _GENDER_SUFFIX_TOKENS
                 and all(
-                    tail in {"spray", "vap", "vapo", "vaporisateur", "natural", "ml", "cl", "l", "oz"}
+                    tail
+                    in {"spray", "vap", "vapo", "vaporisateur", "natural", "ml", "cl", "l", "oz"}
+                    | _GENDER_SUFFIX_TOKENS
                     or re.fullmatch(r"\d+(?:[.,]\d+)?", tail)
                     for tail in tokens[index + 1:]
                 )

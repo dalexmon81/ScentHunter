@@ -48,6 +48,21 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(
             normalize_fragrance_name("The Most Wanted Parfum Vapo"),
             "the most wanted")
+        # Parfumzentrum titles: "... Parfum 50 ml (man)" raised
+        # retailer_identity_metadata_conflict:fragrance because volume
+        # stripping left "parfum man" and "parfum" stayed in the name.
+        self.assertEqual(
+            extract_concentration("Azzaro The Most Wanted Parfum 50 ml (man)"),
+            "parfum",
+        )
+        self.assertEqual(
+            normalize_fragrance_name("The Most Wanted Parfum 50 ml (man)"),
+            "the most wanted man",
+        )
+        self.assertEqual(
+            normalize_fragrance_name("The Most Wanted Parfum Intense"),
+            "the most wanted",
+        )
         # Generic use stays unknown / kept in the name.
         self.assertIsNone(extract_concentration("Parfum für Herren"))
         self.assertEqual(
