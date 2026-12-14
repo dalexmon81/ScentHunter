@@ -55,6 +55,7 @@ jobs:
           tests/test_catalog_notino_discovery.py
           tests/test_notino_identity_guard.py
           backend/tests/test_seed_catalog_store_safety.py
+          backend/tests/test_catalog_arab_public_diagnosis.py
           backend/tests/test_bplatz_live_offer_check.py
           tests/test_bplatz_persistence_service.py
 

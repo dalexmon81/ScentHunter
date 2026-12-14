@@ -601,7 +601,9 @@ def run_diagnosis(
                 "products_seen": collection.products_seen,
                 "proposals": len(collection.proposals),
                 "stop_reason": collection.stop_reason,
-                "rejected_by_reason": collection.reason_counts(),
+                "rejected_by_reason": dict(
+                    Counter(reason for _, reason in collection.rejected)
+                ),
             }
             for retailer, collection in collections.items()
         },

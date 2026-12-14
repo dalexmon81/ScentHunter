@@ -1,3 +1,4 @@
+import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,10 +10,50 @@ sys.path.insert(0, str(ROOT / "backend" / "scripts"))
 
 from catalog_arab_public_diagnosis import (  # noqa: E402
     correlate_pending_public_evidence,
+    main,
     run_diagnosis,
     summarize_expansion,
     summarize_legacy_expansion,
 )
+
+
+def test_public_dry_run_main_writes_report_without_database_access(tmp_path, capsys):
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    pending_path = tmp_path / "pending.json"
+    pending_path.write_text('{"staged_groups": []}', encoding="utf-8")
+    output_path = tmp_path / "report.json"
+    products = {
+        "orioudh.com": [{"product_type": "Body Lotion"}] * 2,
+        "perfumemarket.eu": [{"product_type": "Skincare"}],
+    }
+
+    def fetch_page(host):
+        return lambda page: (200, {"products": products[host]})
+
+    with (
+        patch("catalog_arab_public_diagnosis._fetch_page", fetch_page),
+        patch("catalog_arab_public_diagnosis.datetime", wraps=datetime) as clock,
+        patch("sqlite3.connect", side_effect=AssertionError("database access")),
+        patch.object(sys, "argv", [
+            "catalog_arab_public_diagnosis.py",
+            "--pending-report", str(pending_path), "--out", str(output_path),
+        ]),
+    ):
+        clock.now.return_value = now
+        assert main() == 0
+
+    report = json.loads(output_path.read_text(encoding="utf-8"))
+    assert json.loads(capsys.readouterr().out) == report
+    assert report["status"] == "complete"
+    assert report["read_only"] is True
+    assert report["database_accessed"] is False
+    assert report["pending_product_evidence"]["pending_examples_reported"] == 0
+    assert report["collection"]["orioudh"]["rejected_by_reason"] == {
+        "excluded_type": 2,
+    }
+    assert report["collection"]["perfumemarket"]["rejected_by_reason"] == {
+        "not_perfume_type": 1,
+    }
 
 
 def test_public_dry_run_counts_rejections_for_complete_and_incomplete_catalogs():
