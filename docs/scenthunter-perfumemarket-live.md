@@ -28,6 +28,38 @@ Gate identita' invariati: concentrazione e formato ml univoci,
 prezzo EUR >0, disponibilita' bool, variant id numerico.
 
 ## Baseline e verifica post-merge
+Baseline riferita dal proprietario, 14 Dec 2026 circa 18:10 CET:
+1.474 prodotti, 633 varianti, 5 store attivi, 246 offerte
+(`deloox:23`, `easycosmetic:73`, `orioudh:71`, `parfumzentrum:42`,
+`sabina:37`), 181 offerte attive non pubblicabili e 3.241 staged
+irrisolte; Perfumemarket assente. Diagnosi #6: `http_429`, 2 errori
+consecutivi, ultimo successo 07:02:31 UTC, non quarantinato nel report;
+Shopify `too_soon_1x_day`, 0 proposte e 0 promosse.
+
+Dopo check verdi, merge e deploy entro 5 minuti, eseguire
+`Catalog Tier A offer readiness (read-only)` con `cap=200`, verificare
+health, conteggi, ledger e blocchi, poi `/api/catalog/status`. Non è
+disponibile apply: le proposte Shopify non abbinate non sono archiviate
+con prezzo e timestamp verificabili. Attendere il ciclo consentito e
+riuscito; rieseguire report e controllare i numeri live.
+
+Il report indica `shopify_next_fetch_not_before` come massimo tra
+ultimo fetch +20 ore e cooldown Shopify, quando disponibili. Non prova
+la scadenza del cooldown del connettore legacy; un 429 non va riprovato
+finché non è trascorso il backoff applicabile. Health non pulita blocca
+le promozioni Shopify Perfumemarket anche se lo store è `active`;
+un successo effettivo del connettore può ripulire la health. Per una
+quarantena persistente usare solo il ripristino esplicito dopo la
+finestra sicura, mai retry ripetuti. Il workflow `Catalog matching
+diagnosis (read-only)` include anche fetch pubblici: non lanciarlo
+durante il 429. Il nuovo report non contatta i retailer.
+
+La diagnosi DB e l'API leggono lo stesso campo `Store.status` per gli
+store attivi: la discrepanza tra osservazioni non simultanee non prova
+da sola se sia cambiato lo stato o il database. Confrontare gli snapshot.
+
+### Storico precedente
+
 Aggiornamento 14 Dec 2026: diagnosi #5 ha individuato
 `quarantined_at=2026-12-14T10:25:39Z`, `http_status=429`, 5 errori
 consecutivi e ultimo successo 07:02 UTC. Il workflow Activate run #6
@@ -55,7 +87,7 @@ proposte, ma non prova da solo il motivo storico della quarantena.
 Seed Tier A dry-run run #1 fallito senza scritture sul controllo
 read-only del ramo PostgreSQL.
 
-Sequenza prevista dopo questa PR, non ancora eseguita: dopo check verdi,
+Sequenza storica della PR #1231: dopo check verdi,
 merge e deploy entro 5 minuti; workflow manuale `Catalog Tier A seed`
 con `apply=false` e `cap=200`. Verificare raccolte pubbliche complete
 per entrambi i retailer e aggiunte >0; se non accade, fermarsi e

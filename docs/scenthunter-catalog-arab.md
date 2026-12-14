@@ -26,6 +26,52 @@ GS1-valido provato (Liquid Brun UPC 6290360375694 == SKU JSON,
 
 ## Baseline e procedura post-merge
 
+Baseline riferita dal proprietario, 14 Dec 2026 circa 18:10 CET, dopo
+seed run #3 e #4: 1.474 prodotti, 633 varianti, 5 store attivi,
+246 offerte (`deloox:23`, `easycosmetic:73`, `orioudh:71`,
+`parfumzentrum:42`, `sabina:37`), 181 offerte attive non pubblicabili
+e 3.241 proposte staged irrisolte. Perfumemarket non compare.
+Diagnosi #6: Shopify `too_soon_1x_day`, 0 proposte/0 promosse;
+health Perfumemarket `http_429`, 2 errori consecutivi, ultimo successo
+07:02:31 UTC, non quarantinato nel report.
+
+Non esiste un replay attendibile delle proposte Shopify non abbinate:
+il worker le scarta prima di creare righe staged e il seed pubblico
+salva identità, non prezzo e timestamp di cattura. Il nuovo workflow
+`Catalog Tier A offer readiness (read-only)` non esegue fetch né apply:
+analizza al massimo `cap=200` righe staged, riporta match canonici e
+motivi multipli di blocco; il numero escluso dal cap è esplicito.
+Un match non dimostra l'esistenza di un'offerta fresca pubblicabile.
+Non promuove o aggiorna offerte, neppure se il match è esatto.
+
+La promozione Orioudh può avvenire automaticamente al primo ciclo
+Shopify consentito con fetch riuscito ed evidenza fresca: il matcher e
+il gate esistenti già vedono le nuove varianti. Un fetch manuale
+anticipato aggirerebbe il limite e non è previsto. La finestra è almeno
+20 ore dall'ultimo fetch Shopify e non prima del cooldown; orario esatto
+nel report se i dati esistono, altrimenti sconosciuto. La pianificazione,
+eventuali errori e i gate possono ritardarla ulteriormente. Nessuna
+nuova offerta è garantita subito dopo il deploy.
+
+Procedura prevista dopo questa PR (non ancora eseguita):
+
+1. Attendere check verdi, merge e deploy entro 5 minuti.
+2. Eseguire `Catalog Tier A offer readiness (read-only)` con `cap=200`.
+   Verificare conteggi, blocchi, health, ledger e prossima finestra;
+   nessun input apply è disponibile, perché manca evidenza riutilizzabile.
+3. Attendere il prossimo ciclo consentito e riuscito; rieseguire lo
+   stesso report e confrontare `/api/catalog/status` e `offers_by_store`.
+   Non eseguire il seed o fetch diagnostici durante il 429.
+   `Catalog matching diagnosis (read-only)` attualmente include un fetch
+   pubblico verso entrambi i retailer: non lanciarlo durante il 429.
+
+La diagnosi DB e l'API contano entrambe gli store per `Store.status`:
+se prese dallo stesso database nello stesso istante non dovrebbero
+discordare. I risultati riportati in momenti diversi non provano la
+causa della differenza; confrontare snapshot e database prima di correggere.
+
+### Storico precedente
+
 Aggiornamento produzione del 14 Dec 2026: deploy #2669 riuscito in
 3m03s. Diagnosi #5: Perfumemarket era in quarantena dal 14 Dec alle
 10:25:39 UTC per `http_status=429`, 5 errori consecutivi e ultimo
@@ -60,7 +106,7 @@ pubblico della diagnosi ha risposto con 1.653 prodotti e 1.134 proposte.
 Il seed dry-run run #1 è fallito sul controllo read-only, senza scritture.
 Il traceback identifica il ramo PostgreSQL, non quello SQLite.
 
-Sequenza prevista dopo questa PR (non ancora eseguita):
+Sequenza storica della PR #1231 (superata dagli esiti sopra):
 
 1. Attendere check verdi, fare merge e deploy entro 5 minuti.
 2. Eseguire il workflow manuale `Catalog Tier A seed` su `main` con

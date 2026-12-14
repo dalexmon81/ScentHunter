@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sys
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
@@ -202,6 +202,48 @@ def _timestamp(value):
     return value.isoformat() if hasattr(value, "isoformat") else value
 
 
+def _utc_datetime(value):
+    if not value:
+        return None
+    try:
+        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
+        )
+    except ValueError:
+        return None
+    return (parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None
+            else parsed.astimezone(timezone.utc))
+
+
+def shopify_monitor(store, state, latest, *, now):
+    """Report known worker restrictions; legacy connector cooldown may differ."""
+    state = state if isinstance(state, dict) else {}
+    latest = latest if isinstance(latest, dict) else {}
+    last_fetch = _utc_datetime(state.get("last_fetch_at"))
+    cooldown = _utc_datetime(state.get("cooldown_until"))
+    bounds = ([last_fetch + timedelta(hours=20)] if last_fetch else []) + (
+        [cooldown] if cooldown else []
+    )
+    failure = store.get("last_connector_error")
+    return {
+        "status": store.get("status"),
+        "quarantined": store.get("status") == "quarantined" or bool(store.get("quarantined_at")),
+        "quarantined_at": store.get("quarantined_at"),
+        "last_connector_error": failure,
+        "http_429": "429" in str(failure or "") or latest.get("stop_reason") == "http_429",
+        "consecutive_failures": store.get("consecutive_failures"),
+        "last_successful_sync_at": store.get("last_successful_sync_at"),
+        "last_fetch_at": last_fetch.isoformat() if last_fetch else None,
+        "cooldown_until": cooldown.isoformat() if cooldown else None,
+        "shopify_next_fetch_not_before": max(bounds).isoformat() if bounds else None,
+        "shopify_waiting": now < max(bounds) if bounds else None,
+        "retry_note": (
+            "Shopify state only; unknown legacy connector cooldown is not overridden. "
+            "Do not probe while rate limited or quarantined."
+        ),
+    }
+
+
 def _latest_ledger_row(session, kind):
     from sqlalchemy import text
 
@@ -327,6 +369,24 @@ def _run_read_only(engine):
                     },
                 )
                 report["connector_health"] = connector_health
+                states = {
+                    row.key: _json_value(row.value)
+                    for row in session.execute(text(
+                        "SELECT key, value FROM automation_state "
+                        "WHERE key IN ('shopify_orioudh_state', 'shopify_perfumemarket_state')"
+                    ))
+                }
+                now = datetime.now(timezone.utc)
+                store_status = {store["slug"]: store["status"] for store in stores}
+                report["shopify_monitor"] = {
+                    slug: shopify_monitor(
+                        {**connector_health.get(slug, {}), "status": store_status.get(slug)},
+                        states.get(f"shopify_{slug}_state"),
+                        by_retailer.get(slug, {}).get("detail"),
+                        now=now,
+                    )
+                    for slug in ("orioudh", "perfumemarket")
+                }
                 return report
         finally:
             if connection.dialect.name == "postgresql":
