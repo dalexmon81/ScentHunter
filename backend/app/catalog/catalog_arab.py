@@ -33,6 +33,17 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 
+try:
+    from app.catalog.normalization import (
+        build_identity,
+        extract_format_flags,
+    )
+except ModuleNotFoundError:
+    from backend.app.catalog.normalization import (
+        build_identity,
+        extract_format_flags,
+    )
+
 CONC_LONG = {
     "EDP": "Eau de Parfum", "EDT": "Eau de Toilette",
     "EDC": "Eau de Cologne", "EDP Intense": "Eau de Parfum Intense",
@@ -115,7 +126,8 @@ def _get(prop, key):
 def proposal_identity(prop):
     """(key, record) o (None, motivo_rifiuto)."""
     retailer = str(_get(prop, "retailer") or "").strip().lower()
-    vendor, title = _get(prop, "vendor"), _get(prop, "title")
+    vendor = str(_get(prop, "vendor") or "").strip()
+    title = str(_get(prop, "title") or "").strip()
     fragrance = _get(prop, "fragrance") or \
         extract_fragrance_name(title, vendor)
     conc = normalize_concentration(_get(prop, "concentration")) or \
@@ -124,7 +136,7 @@ def proposal_identity(prop):
     if retailer == "perfumemarket" and \
             normalize_text(_get(prop, "product_type")) != "perfume":
         return None, "perfumemarket_not_perfume_type"
-    if not vendor or not fragrance or not conc or not size:
+    if not vendor or not title or not fragrance or not conc or not size:
         return None, "incomplete_identity"
     try:
         size = float(size)
@@ -132,12 +144,53 @@ def proposal_identity(prop):
         return None, "incomplete_identity"
     if size <= 0 or size > 1000:
         return None, "incomplete_identity"
+    title_flags = extract_format_flags(title)
+    for field in ("is_tester", "is_refill", "is_gift_set", "is_mini",
+                  "is_multi_pack"):
+        supplied = _get(prop, field)
+        if supplied is not None and supplied is not title_flags[field]:
+            return None, "format_metadata_conflict"
+    identity = build_identity(
+        brand=vendor,
+        fragrance_name=str(fragrance),
+        title=title,
+        concentration=conc,
+        size_ml=size,
+        is_tester=_get(prop, "is_tester"),
+        is_refill=_get(prop, "is_refill"),
+        is_gift_set=_get(prop, "is_gift_set"),
+        is_mini=_get(prop, "is_mini"),
+        is_multi_pack=_get(prop, "is_multi_pack"),
+    )
+    if not identity.brand or not identity.fragrance \
+            or identity.size_ml is None or identity.size_ml != size:
+        return None, "incomplete_identity"
+    if any(value is None for value in (
+        identity.is_tester, identity.is_refill, identity.is_gift_set,
+        identity.is_mini, identity.is_multi_pack,
+    )):
+        return None, "incomplete_identity"
+    if any((
+        identity.is_tester, identity.is_refill, identity.is_gift_set,
+        identity.is_mini, identity.is_multi_pack,
+    )):
+        return None, "non_standard_sellable_format"
     gtin = str(_get(prop, "gtin") or _get(prop, "sku") or "").strip()
     if retailer != "perfumemarket":
         gtin = str(_get(prop, "gtin") or "").strip()  # SKU Orioudh != GTIN
     if gtin and not gs1_valid(gtin):
         return None, "gtin_invalid"
-    key = (normalize_text(vendor), normalize_text(fragrance), conc, size)
+    key = (
+        identity.brand,
+        identity.fragrance,
+        conc,
+        identity.size_ml,
+        identity.is_tester,
+        identity.is_refill,
+        identity.is_gift_set,
+        identity.is_mini,
+        identity.is_multi_pack,
+    )
     return key, {
         "brand": str(vendor).strip(), "fragrance": str(fragrance).strip(),
         "concentration": conc, "size_ml": size, "retailer": retailer,
@@ -157,10 +210,17 @@ def expand_catalog(props, catalog_index=None, *, max_batch=200):
     existing = set(catalog_index) if isinstance(catalog_index, dict) \
         else set(catalog_index)
     groups, rejected = defaultdict(list), Counter()
+    rejected_examples = defaultdict(list)
     for prop in props or []:
         key, rec = proposal_identity(prop)
         if key is None:
             rejected[rec] += 1
+            if len(rejected_examples[rec]) < 3:
+                rejected_examples[rec].append({
+                    "retailer": str(_get(prop, "retailer") or "").strip().lower(),
+                    "title": _get(prop, "title"),
+                    "url": _get(prop, "url"),
+                })
             continue
         groups[key].append(rec)
     # conflitti GTIN: stesso GTIN su identita' diverse
@@ -182,8 +242,17 @@ def expand_catalog(props, catalog_index=None, *, max_batch=200):
                  "gtins": sorted(gtins),
                  "examples": [r["title"] for r in recs[:3]],
                  "source_urls": sorted({r["url"] for r in recs if r["url"]})}
-        if key in existing:
+        legacy_regular_key = key[:4] if not any(key[4:]) else None
+        if key in existing or (
+            legacy_regular_key is not None and legacy_regular_key in existing
+        ):
             rejected["already_in_catalog"] += 1
+            if len(rejected_examples["already_in_catalog"]) < 3:
+                rejected_examples["already_in_catalog"].append({
+                    "retailer": base["retailer"],
+                    "title": base["title"],
+                    "url": base["url"],
+                })
             continue
         if gtins & conflict_gtins:
             rejected["gtin_conflict"] += 1
@@ -208,11 +277,19 @@ def expand_catalog(props, catalog_index=None, *, max_batch=200):
             "|".join(map(str, product_key)).encode()
         ).hexdigest()[:12]
         variant_digest = hashlib.sha256(
-            "|".join(map(str, key)).encode()
+            "|".join(map(str, key[:4])).encode()
         ).hexdigest()[:12]
         product_id = f"SH-ARAB-{product_digest}"
-        if isinstance(catalog_index, dict) and catalog_index.get(product_key):
-            product_id = catalog_index[product_key]
+        if isinstance(catalog_index, dict) and (
+            catalog_index.get(product_key) or
+            catalog_index.get(key) or
+            (legacy_regular_key and catalog_index.get(legacy_regular_key))
+        ):
+            product_id = (
+                catalog_index.get(product_key)
+                or catalog_index.get(key)
+                or catalog_index.get(legacy_regular_key)
+            )
         elif product_id not in {p["product_id"] for p in additions_p}:
             additions_p.append({
                 "product_id": product_id, "brand_name": base["brand"],
@@ -247,6 +324,7 @@ def expand_catalog(props, catalog_index=None, *, max_batch=200):
             review, key=lambda e: (-e["count"], e["brand"],
                                    e["fragrance"])),
         "rejected": dict(rejected),
+        "rejected_examples": dict(rejected_examples),
         "counts": {
             "proposals": len(props or []), "identities": len(groups),
             "seed_products": len(additions_p),

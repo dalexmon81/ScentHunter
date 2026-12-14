@@ -19,8 +19,9 @@ GS1-valido provato (Liquid Brun UPC 6290360375694 == SKU JSON,
   GTIN/identità, già in catalogo.
 - Output formato supplementale esistente (`products`/`variants`,
   come `bplatz_verified_catalog_additions.json`), batch max 200
-  (clamp 500), ID deterministici `SH-ARAB-<gtin|hash>`, evidenza
-  registrata. Nessuna offerta/prezzo: solo identità catalogo,
+  (clamp 500), ID deterministici `SH-ARAB-<hash>` per il prodotto e
+  `VAR-ARAB-<gtin|hash>` per la variante, evidenza registrata.
+  Nessuna offerta/prezzo: solo identità catalogo,
   promozione resta ai gate esistenti.
 
 ## Sequenza reale
@@ -32,3 +33,36 @@ GS1-valido provato (Liquid Brun UPC 6290360375694 == SKU JSON,
    successivo (attese più promozioni Orioudh/Perfumemarket).
 4. Coda revisione: secondo retailer o revisione umana registrata
    prima di qualsiasi seed Tier B. Mai creazione automatica.
+
+## Diagnosi matching (14 Dec 2026)
+
+`backend/scripts/catalog_arab_public_diagnosis.py` scarica i cataloghi
+pubblici sequenzialmente (massimo 20 pagine, almeno 2 s tra GET), usa i
+parser dei connettori e confronta l'espansione esatta precedente con la
+normalizzazione canonica condivisa. Non legge né scrive il database.
+Eseguire da root con:
+
+```sh
+PYTHONPATH=backend python backend/scripts/catalog_arab_public_diagnosis.py \
+  --out /tmp/catalog-arab-public-diagnosis.json
+```
+
+Il grouping precedente non riconosceva alias di brand già supportati dal
+resolver comune (per esempio `Christian Dior`/`Dior`) e non includeva i
+flag di formato nella chiave d'identità. La chiave ora usa le normalizzazioni
+canoniche esatte e conserva concentrazione, formato e taglia; non usa
+similarità fuzzy. Confezioni multiple, tester, refill, gift set e mini non
+vengono collassati su una bottiglia standard. La regola Tier A (GTIN GS1
+valido oppure identità completa corroborata da due retailer) non cambia.
+
+La diagnosi live del 14 Dec riporta 9 Perfumemarket in
+`canonical_product_has_no_declared_variants`. Questo esito si produce dopo
+aver trovato il prodotto canonico, quando `canonical_matcher.py` vede
+`product.variants` vuoto; `rescue_pass.py` può proporre solo identità con
+variante unica e il callback finale riutilizza il matcher canonico, quindi
+nessuno dei due percorsi dichiara varianti o aggira il gate. Il loader
+`merge_supplemental_catalog` carica soltanto supplementi di varianti
+esplicitamente verificati (Azzaro, Bplatz e Notino). Questi 9 casi sono
+pertanto un gap di dati, non una promozione da correggere: senza le righe
+pending con URL e prova pubblica di taglia/concentrazione non è sicuro
+aggiungere una variante, e non viene creato alcun supplemento Perfumemarket.
