@@ -16,10 +16,10 @@ jobs:
       - name: Setup flyctl
         uses: superfly/flyctl-actions/setup-flyctl@master
       - name: Activate Perfumemarket store (ledger)
-        run: flyctl ssh console -a scenthunter -C "/app/.venv/bin/python /app/backend/scripts/activate_perfumemarket.py"
+        run: flyctl ssh console -a scenthunter -C "/app/.venv/bin/python /app/backend/scripts/activate_perfumemarket.py --activate-existing"
       - name: Enable Perfumemarket env on Fly
         run: flyctl secrets set SCENTHUNTER_PERFUMEMARKET_ENABLED=1 SCENTHUNTER_SHOPIFY_ENABLED=1 -a scenthunter
       - name: Verify env names present
         run: flyctl secrets list -a scenthunter
       - name: Verify store still active after restart (ledger)
-        run: flyctl ssh console -a scenthunter -C "/app/.venv/bin/python /app/backend/scripts/activate_perfumemarket.py"
+        run: flyctl ssh console -a scenthunter -C "/app/.venv/bin/python /app/backend/scripts/activate_perfumemarket.py --verify"

@@ -1,11 +1,22 @@
 import sys
+import json
+from datetime import datetime
 from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "backend" / "scripts"))
 
-from catalog_matching_diagnosis import aggregate_matching_report
+from app.models.base import Base
+from app.models.catalog import IngestionRaw, Store
+from catalog_matching_diagnosis import (
+    _read_only_engine, _run_read_only, aggregate_matching_report,
+)
 
 
 def test_aggregate_matching_report_separates_retailer_and_reason():
@@ -91,3 +102,134 @@ def test_aggregate_matching_report_can_retain_all_targeted_pending_examples():
     )
 
     assert len(report["staged_groups"][0]["examples"]) == 9
+
+
+def test_sqlite_report_reads_store_and_retailer_ledger_history(tmp_path, monkeypatch):
+    database = tmp_path / "catalog.sqlite"
+    url = f"sqlite:///{database}"
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+    with engine.begin() as connection:
+        # Migration 0009 uses BigInteger and explicit IDs work on both dialects.
+        connection.execute(text(
+            "CREATE TABLE automation_ledger (id BIGINT PRIMARY KEY, "
+            "kind VARCHAR(40) NOT NULL, detail JSON NOT NULL, "
+            "created_at DATETIME NOT NULL)"
+        ))
+    with Session(engine) as session, session.begin():
+        a = Store(name="A", slug="a", status="active", country="IT")
+        b = Store(name="B", slug="b", status="inactive", country=None)
+        c = Store(name="C", slug="c", status="quarantined", country="DE")
+        session.add_all([a, b, c])
+        session.flush()
+        session.add_all([
+            IngestionRaw(store_id=a.id, raw_payload={"title": "Product"},
+                         status="pending", rejection_reason="no_match",
+                         external_product_id="p1",
+                         updated_at=datetime(2026, 12, 1, 12)),
+            IngestionRaw(store_id=b.id, raw_payload={"title": "Ignored"},
+                         status="matched"),
+        ])
+        rows = [
+            (1, "diagnosis", {"pending_by_reason": {"a:old": 99}}, "2026-12-01"),
+            (2, "diagnosis", {"pending_by_reason": {
+                "a:no_match": 2, "b:reason:detail": 1,
+            }}, "2026-12-02"),
+            (3, "cycle", {"shopify": {
+                "enabled": True, "a": {"retailer": "a", "promoted": 1},
+                "b": {"retailer": "b", "skipped": "cooldown"},
+            }}, "2026-12-03"),
+            (4, "cycle", {"shopify": {
+                "enabled": True, "a": {"retailer": "a", "promoted": 2},
+            }}, "2026-12-04"),
+            (5, "cycle", {"shopify": {"enabled": False}}, "2026-12-04"),
+        ]
+        session.execute(text(
+            "INSERT INTO automation_ledger (id, kind, detail, created_at) "
+            "VALUES (:id, :kind, :detail, :created_at)"
+        ), [
+            {"id": id_, "kind": kind, "detail": json.dumps(detail),
+             "created_at": created_at}
+            for id_, kind, detail, created_at in rows
+        ])
+    engine.dispose()
+
+    monkeypatch.setenv("SCENTHUNTER_CATALOG_DATABASE_URL", url)
+    monkeypatch.delenv("SCENTHUNTER_CATALOG_REQUIRE_POSTGRESQL", raising=False)
+    reader = _read_only_engine()
+    try:
+        report = _run_read_only(reader)
+        assert report["read_only"] is True
+        assert report["stores"] == [
+            {"slug": "a", "status": "active", "country": "IT"},
+            {"slug": "b", "status": "inactive", "country": None},
+            {"slug": "c", "status": "quarantined", "country": "DE"},
+        ]
+        assert report["staged_pending_total"] == 1
+        assert report["staged_groups"][0]["examples"][0] == {
+            "title": "Product", "url": None, "external_product_id": "p1",
+            "updated_at": "2026-12-01 12:00:00.000000",
+        }
+        ledger = report["latest_ledger"]
+        assert ledger["cycle_created_at"] == "2026-12-04"
+        assert ledger["shopify_by_retailer"] == {"enabled": False}
+        assert ledger["pending_by_reason"] == {
+            "a:no_match": 2, "b:reason:detail": 1,
+        }
+        assert ledger["by_retailer"] == {
+            "a": {
+                "diagnosis_created_at": "2026-12-02",
+                "pending_by_reason": {"no_match": 2},
+                "cycle_created_at": "2026-12-04",
+                "shopify": {"retailer": "a", "promoted": 2},
+            },
+            "b": {
+                "diagnosis_created_at": "2026-12-02",
+                "pending_by_reason": {"reason:detail": 1},
+                "cycle_created_at": "2026-12-03",
+                "shopify": {"retailer": "b", "skipped": "cooldown"},
+            },
+            "c": {
+                "diagnosis_created_at": "2026-12-02",
+                "pending_by_reason": {}, "cycle_created_at": None,
+                "shopify": None,
+            },
+        }
+        with reader.connect() as connection:
+            with pytest.raises(OperationalError):
+                connection.execute(text("UPDATE stores SET status = 'active'"))
+    finally:
+        reader.dispose()
+    with create_engine(url).connect() as connection:
+        assert connection.execute(text(
+            "SELECT status FROM stores WHERE slug = 'b'"
+        )).scalar_one() == "inactive"
+
+
+def test_sqlite_report_with_empty_ledger(tmp_path, monkeypatch):
+    url = f"sqlite:///{tmp_path / 'empty.sqlite'}"
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "CREATE TABLE automation_ledger (id BIGINT PRIMARY KEY, "
+            "kind VARCHAR(40) NOT NULL, detail JSON NOT NULL, "
+            "created_at DATETIME NOT NULL)"
+        ))
+    with Session(engine) as session, session.begin():
+        session.add(Store(name="A", slug="a", status="inactive", country="FR"))
+    engine.dispose()
+    monkeypatch.setenv("SCENTHUNTER_CATALOG_DATABASE_URL", url)
+    monkeypatch.delenv("SCENTHUNTER_CATALOG_REQUIRE_POSTGRESQL", raising=False)
+    reader = _read_only_engine()
+    try:
+        report = _run_read_only(reader)
+        assert report["latest_ledger"]["by_retailer"] == {
+            "a": {
+                "diagnosis_created_at": None, "pending_by_reason": {},
+                "cycle_created_at": None, "shopify": None,
+            },
+        }
+        assert report["staged_pending_total"] == 0
+    finally:
+        reader.dispose()

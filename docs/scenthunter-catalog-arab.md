@@ -24,15 +24,44 @@ GS1-valido provato (Liquid Brun UPC 6290360375694 == SKU JSON,
   Nessuna offerta/prezzo: solo identità catalogo,
   promozione resta ai gate esistenti.
 
-## Sequenza reale
+## Baseline e procedura post-merge
 
-1. Upload PR, check verdi, merge, deploy ≤5 min.
-2. Dry-run CLI su proposte reali Orioudh+Perfumemarket complete:
-   conteggi Tier A / revisione / rifiuti con motivi.
-3. Seed supplementale Tier A, verifica ledger promozione ciclo
-   successivo (attese più promozioni Orioudh/Perfumemarket).
-4. Coda revisione: secondo retailer o revisione umana registrata
-   prima di qualsiasi seed Tier B. Mai creazione automatica.
+Baseline riferita al 14 Dec 2026, circa 15:21 CET: 1.403 prodotti,
+548 varianti, 5 store attivi, 236 offerte pubblicate
+(`deloox:23`, `easycosmetic:69`, `orioudh:71`, `parfumzentrum:40`,
+`sabina:33`); Perfumemarket assente dagli store/offerte live.
+Diagnosi read-only run #2 (13:06 UTC): 3.077 pending, di cui 9
+Perfumemarket con `canonical_product_has_no_declared_variants`; ultimo
+ledger Shopify Perfumemarket alle 12:17 UTC: 0 proposte, 0 promosse,
+`too_soon_1x_day`, `complete=false`.
+
+Operazioni da eseguire **dopo** questa PR, non ancora effettuate:
+
+1. Attendere check verdi, fare merge e deploy entro 5 minuti.
+2. Eseguire il workflow manuale `Catalog Tier A seed` su `main` con
+   `apply=false`, `cap=200`; esaminare aggiunte, revisione e rifiuti.
+3. Solo dopo verifica del dry-run, eseguire lo stesso workflow con
+   `apply=true`, `cap=200`. Il cap vale per le varianti; il seed non
+   crea offerte e non pubblica le proposte. Rivedere counts e ledger.
+4. Eseguire `Catalog matching diagnosis (read-only)` e verificare
+   `stores`, ledger per retailer e pending; poi controllare
+   `/api/catalog/status`, inclusa la presenza di `perfumemarket` in
+   `offers_by_store` e i numeri live.
+5. Se Perfumemarket manca o è inattivo, verificare stato e salute prima
+   di eseguire il workflow manuale `Activate Shopify Perfumemarket`.
+   L'attivazione esplicita rifiuta quarantena e problemi di health;
+   la verifica finale è read-only. La chiave
+   `offers_by_store` può indicare zero offerte: controllare il valore,
+   il prossimo ciclo Shopify, il limite giornaliero e i motivi nel ledger.
+   Tier B resta in revisione fino a evidenza sufficiente.
+
+Il seed accetta solo evidenza presente nello staging: dati mancanti o
+ambigui restano esclusi, anche se il dry-run non produce aggiunte.
+L'allowlist comprende i nove brand nominati esplicitamente nei documenti:
+Fragrance World, Paris Corner, Maison Asrar, Gulf Orchid, Arabiyat Prestige,
+French Avenue, Khadlaj, Afnan e Rayhaan. Non esiste qui una lista verificata
+di tredici brand. In particolare, senza `product_type` esplicito una riga
+Perfumemarket viene rifiutata; uno SKU non diventa automaticamente GTIN.
 
 ## Diagnosi matching (14 Dec 2026)
 

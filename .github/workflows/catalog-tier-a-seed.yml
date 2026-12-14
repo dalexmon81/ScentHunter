@@ -1,0 +1,77 @@
+name: Catalog Tier A seed
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply validated catalog additions (default is read-only)
+        type: boolean
+        default: false
+      cap:
+        description: Maximum variants (clamped to 1..200)
+        type: string
+        default: "200"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-tier-a-seed
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      INPUT_CAP: ${{ inputs.cap }}
+      INPUT_APPLY: ${{ inputs.apply }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Validate inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cap="$(python3 -c 'import os,re,sys; s=os.environ["INPUT_CAP"]; re.fullmatch(r"[+-]?[0-9]{1,9}",s) or sys.exit("cap must be an integer"); print(max(1,min(200,int(s))))')"
+          case "$INPUT_APPLY" in true|false) ;; *) echo "::error::Invalid apply input"; exit 1 ;; esac
+          echo "CAP=$cap" >> "$GITHUB_ENV"
+
+      - name: Install Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Verify Fly access and app machine state
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLY_API_TOKEN" || {
+            echo "::error::FLY_API_TOKEN repository secret is missing." >&2
+            exit 1
+          }
+          machine_id="$(flyctl machine list --app scenthunter --json | python3 -c 'import json,sys; ms=json.load(sys.stdin); s=[m for m in ms if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(s[0]["id"] if s else "")')"
+          test -n "$machine_id" || {
+            echo "::error::No started app machine; visit https://scenthunter.fly.dev to wake it, then re-run."
+            exit 1
+          }
+          echo "APP_MACHINE=$machine_id" >> "$GITHUB_ENV"
+
+      - name: Upload seed script
+        shell: bash
+        run: |
+          set -euo pipefail
+          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<'EOF'
+          cd /tmp
+          put backend/scripts/catalog_tier_a_seed.py
+          EOF
+
+      - name: Run catalog seed
+        shell: bash
+        run: |
+          set -euo pipefail
+          apply_arg=""
+          if [ "$INPUT_APPLY" = true ]; then apply_arg="--apply"; fi
+          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/catalog_tier_a_seed.py --cap $CAP $apply_arg'"
+          flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
