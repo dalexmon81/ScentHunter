@@ -429,9 +429,11 @@ def run(engine, *, cap=200, apply=False):
         if not apply:
             if dialect == "postgresql":
                 connection = connection.execution_options(isolation_level="REPEATABLE READ")
-                for setting in ("default_transaction_read_only", "transaction_read_only"):
-                    if str(connection.exec_driver_sql(f"SHOW {setting}").scalar()).lower() not in ("on", "true", "1"):
-                        raise RuntimeError("read-only mode not enforced")
+                connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+                if str(connection.exec_driver_sql(
+                    "SHOW transaction_read_only"
+                ).scalar()).lower() not in ("on", "true", "1"):
+                    raise RuntimeError("read-only mode not enforced")
             elif dialect == "sqlite":
                 if connection.exec_driver_sql("PRAGMA query_only").scalar() != 1:
                     raise RuntimeError("read-only mode not enforced")

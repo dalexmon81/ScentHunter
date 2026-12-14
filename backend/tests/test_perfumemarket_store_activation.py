@@ -1,7 +1,10 @@
 from datetime import datetime
+import json
+import urllib.error
 
 import pytest
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import create_engine, event, select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
 from app.connectors.legacy_scrapers import STORE_SLUGS
@@ -16,6 +19,11 @@ from scripts import activate_perfumemarket
 def sessions(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE automation_ledger (id INTEGER PRIMARY KEY, "
+            "kind TEXT NOT NULL, detail JSON NOT NULL)"
+        )
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(activate_perfumemarket, "make_session_factory", lambda: factory)
     yield factory
@@ -134,3 +142,103 @@ def test_verify_is_read_only_and_fails_closed(sessions, status, marker, expected
     with sessions() as session:
         store = session.scalar(select(Store).where(Store.slug == "perfumemarket"))
         assert (None if store is None else store.status) == status
+
+
+def _quarantine(sessions):
+    with sessions.begin() as session:
+        session.add_all([
+            Store(slug="perfumemarket", name="Perfumemarket", currency="EUR",
+                  status="quarantined", quarantined_at=datetime(2026, 12, 1),
+                  consecutive_failures=5, last_connector_error="blocked"),
+            Store(slug="bplatz", name="Bplatz", currency="EUR",
+                  status="quarantined", consecutive_failures=5),
+        ])
+
+
+@pytest.mark.parametrize("response", [
+    b'{"products":[]}', b'{"products":[{}]}', b'invalid json',
+])
+def test_clear_quarantine_refuses_bad_shopify_response(sessions, monkeypatch, response):
+    _quarantine(sessions)
+
+    class Response:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self, limit): return response
+
+    class Opener:
+        def open(self, request, timeout):
+            return Response()
+
+    monkeypatch.setattr(activate_perfumemarket.urllib.request, "build_opener",
+                        lambda *args: Opener())
+    assert activate_perfumemarket.main(["--clear-quarantine", "--operator", "tester"]) == 1
+    with sessions() as session:
+        store = session.scalar(select(Store).where(Store.slug == "perfumemarket"))
+        assert store.status == "quarantined"
+        assert store.quarantined_at == datetime(2026, 12, 1)
+        assert session.execute(text("SELECT count(*) FROM automation_ledger")).scalar() == 0
+
+
+def test_clear_quarantine_refuses_failed_fetch(sessions, monkeypatch):
+    _quarantine(sessions)
+    def fail():
+        raise urllib.error.URLError("unavailable")
+    monkeypatch.setattr(activate_perfumemarket, "_probe_shopify", fail)
+    assert activate_perfumemarket.main(["--clear-quarantine", "--operator", "tester"]) == 1
+    with sessions() as session:
+        store = session.scalar(select(Store).where(Store.slug == "perfumemarket"))
+        assert store.status == "quarantined"
+        assert store.consecutive_failures == 5
+
+
+def test_clear_quarantine_after_live_probe_is_audited_and_idempotent(sessions, monkeypatch):
+    _quarantine(sessions)
+    calls = []
+
+    class Response:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self, limit): return b'{"products":[{"id":123}]}'
+
+    class Opener:
+        def open(self, request, timeout):
+            calls.append((request.full_url, timeout))
+            return Response()
+
+    monkeypatch.setattr(activate_perfumemarket.urllib.request, "build_opener",
+                        lambda *args: Opener())
+    assert activate_perfumemarket.main(["--activate-existing"]) == 1
+    assert activate_perfumemarket.main(["--clear-quarantine", "--operator", "tester"]) == 0
+    assert activate_perfumemarket.main(["--clear-quarantine", "--operator", "tester"]) == 0
+    assert calls == [(activate_perfumemarket.PROBE_URL, 15)]
+    with sessions() as session:
+        stores = {store.slug: store for store in session.scalars(select(Store))}
+        store = stores["perfumemarket"]
+        assert (store.status, store.quarantined_at, store.consecutive_failures,
+                store.last_connector_error) == ("active", None, 0, None)
+        assert stores["bplatz"].status == "quarantined"
+        entries = session.execute(text("SELECT kind, detail FROM automation_ledger")).all()
+        assert len(entries) == 1
+        detail = json.loads(entries[0].detail)
+        assert entries[0].kind == "connector_reinstatement"
+        assert detail["operator"] == "tester"
+        assert detail["reason"] == "manual_quarantine_clear_after_shopify_probe"
+        assert detail["before"]["last_connector_error"] == "blocked"
+        assert detail["products"] == 1
+
+
+def test_clear_rolls_back_if_ledger_write_fails(sessions, monkeypatch):
+    _quarantine(sessions)
+    monkeypatch.setattr(activate_perfumemarket, "_probe_shopify", lambda: 1)
+    with sessions.kw["bind"].begin() as conn:
+        conn.exec_driver_sql("DROP TABLE automation_ledger")
+    with pytest.raises(OperationalError):
+        activate_perfumemarket.main(["--clear-quarantine", "--operator", "tester"])
+    with sessions() as session:
+        store = session.scalar(select(Store).where(Store.slug == "perfumemarket"))
+        assert store.status == "quarantined"
+        assert store.quarantined_at == datetime(2026, 12, 1)
+        assert store.consecutive_failures == 5

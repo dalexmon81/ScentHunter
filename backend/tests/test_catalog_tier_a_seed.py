@@ -1,10 +1,12 @@
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, func, select, text
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import Session
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -477,5 +479,60 @@ def test_read_only_engine_enforces_mode(monkeypatch):
             assert connection.exec_driver_sql("PRAGMA query_only").scalar() == 1
             with pytest.raises(Exception):
                 connection.exec_driver_sql("CREATE TABLE forbidden (id INTEGER)")
+    finally:
+        engine.dispose()
+
+
+def test_file_sqlite_dry_run_uses_read_only_connection(tmp_path, monkeypatch):
+    database = tmp_path / "catalog.sqlite"
+    url = f"sqlite:///{database}"
+    writer = create_engine(url)
+    Base.metadata.create_all(writer)
+    with writer.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE automation_ledger (id INTEGER PRIMARY KEY, "
+            "kind TEXT NOT NULL, detail JSON NOT NULL)"
+        )
+    stage(writer, pair())
+    monkeypatch.setattr(seed, "database_url", lambda: url)
+    reader = seed._read_only_engine()
+    try:
+        report = seed.run(reader, cap=200)
+        assert report["counts"]["seed_variants"] == 1
+        assert report["before"] == report["after"]
+        with reader.connect() as conn:
+            assert conn.exec_driver_sql("PRAGMA query_only").scalar() == 1
+            with pytest.raises(OperationalError):
+                conn.exec_driver_sql("INSERT INTO automation_ledger (kind, detail) VALUES ('bad', '{}')")
+        with writer.connect() as conn:
+            assert conn.exec_driver_sql("SELECT count(*) FROM automation_ledger").scalar() == 0
+            assert conn.exec_driver_sql("SELECT count(*) FROM product_variants").scalar() == 0
+    finally:
+        reader.dispose()
+        writer.dispose()
+
+
+def test_dry_run_refuses_writable_sqlite(db):
+    with pytest.raises(RuntimeError, match="read-only mode not enforced"):
+        seed.run(db)
+
+
+@pytest.mark.skipif(not os.environ.get("SCENTHUNTER_TEST_POSTGRES_URL"),
+                    reason="requires disposable PostgreSQL")
+def test_postgres_dry_run_enforces_readonly_when_session_default_is_off(monkeypatch):
+    engine = create_engine(os.environ["SCENTHUNTER_TEST_POSTGRES_URL"],
+                           connect_args={"options": "-c default_transaction_read_only=off"})
+
+    def plan(session, cap):
+        conn = session.connection()
+        assert conn.exec_driver_sql("SHOW default_transaction_read_only").scalar() == "off"
+        assert conn.exec_driver_sql("SHOW transaction_read_only").scalar() == "on"
+        with pytest.raises(DBAPIError):
+            conn.exec_driver_sql("CREATE TEMP TABLE forbidden_seed_write (id integer)")
+        return ({"counts": {"cap": cap}, "additions": {}, "review_queue": [], "rejected": {}},)
+
+    monkeypatch.setattr(seed, "_plan", plan)
+    try:
+        assert seed.run(engine)["counts"]["cap"] == 200
     finally:
         engine.dispose()
