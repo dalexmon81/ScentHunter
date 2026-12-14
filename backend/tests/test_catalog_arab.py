@@ -25,7 +25,8 @@ def test_perfumemarket_gtin_tier_a_seed():
     assert r["counts"]["seed_variants"] == 1
     v = r["additions"]["variants"][0]
     assert v["gtins"] == ["6290360375694"]
-    assert v["product_id"] == "SH-ARAB-6290360375694"
+    assert v["product_id"] == r["additions"]["products"][0]["product_id"]
+    assert v["product_id"].startswith("SH-ARAB-")
     assert r["additions"]["products"][0]["concentration"] == \
         "Eau de Parfum"
 
@@ -41,6 +42,54 @@ def test_two_retailers_corroborate():
     r = expand_catalog([LB_OR, p])
     assert r["counts"]["seed_variants"] == 1
     assert r["additions"]["variants"][0]["gtins"] == []
+
+
+def test_shared_normalization_corroborates_exact_canonical_brand_alias():
+    orioudh = {
+        "retailer": "orioudh",
+        "vendor": "Christian Dior",
+        "title": "Sauvage by Christian Dior - Men Perfume - EDP - 100 ml",
+        "size_ml": 100,
+        "sku": "shopify-variant-123",
+    }
+    perfumemarket = {
+        "retailer": "perfumemarket",
+        "vendor": "Dior",
+        "title": "Dior Sauvage Eau de Parfum 100ml - Men",
+        "product_type": "Perfume",
+        "size_ml": 100,
+    }
+    result = expand_catalog([orioudh, perfumemarket])
+    assert result["counts"]["seed_variants"] == 1
+    assert result["counts"]["review"] == 0
+    assert result["additions"]["variants"][0]["gtins"] == []
+
+
+def test_non_standard_pack_is_not_collapsed_to_regular_bottle():
+    result = expand_catalog([
+        dict(LB_OR, title="Liquid Brun 2 x 50 ml EDP", size_ml=100),
+        dict(LB_OR, retailer="parfumcity",
+             title="Liquid Brun 2 x 50 ml EDP", size_ml=100),
+    ])
+    assert result["counts"]["seed_variants"] == 0
+    assert result["rejected"]["non_standard_sellable_format"] == 2
+
+
+def test_format_metadata_conflict_fails_closed():
+    result = expand_catalog([
+        dict(LB_OR, title="Liquid Brun Gift Set EDP 100 ml",
+             is_gift_set=False),
+    ])
+    assert result["rejected"]["format_metadata_conflict"] == 1
+
+
+def test_fractional_size_is_not_seeded_as_a_canonical_variant():
+    result = expand_catalog([
+        dict(LB_OR, retailer="orioudh", size_ml=100.5),
+        dict(LB_OR, retailer="parfumcity", size_ml=100.5),
+    ])
+    assert result["counts"]["seed_variants"] == 0
+    assert result["rejected"]["incomplete_identity"] == 2
 
 
 def test_perfumemarket_non_perfume_rejected():

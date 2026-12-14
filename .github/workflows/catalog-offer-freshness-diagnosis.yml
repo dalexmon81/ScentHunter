@@ -172,3 +172,86 @@ jobs:
 
       - name: Confirm diagnostic boundary
         run: echo "READ_ONLY_OFFER_FRESHNESS_DIAGNOSIS=COMPLETE; no database writes, imports, deploys, or restarts were performed."
+
+  matching-diagnosis:
+    name: Match pending rows and public Arab catalogs (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - name: Check out selected ref
+        uses: actions/checkout@v4
+
+      - name: Install Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Verify Fly access and app machine state
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLY_API_TOKEN" || {
+            echo "::error::FLY_API_TOKEN repository secret is missing." >&2
+            exit 1
+          }
+          machine_id="$(flyctl machine list --app scenthunter --json | python3 -c 'import json,sys; ms=json.load(sys.stdin); s=[m for m in ms if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(s[0]["id"] if s else "")')"
+          test -n "$machine_id" || {
+            echo "::error::No started app machine." >&2
+            exit 1
+          }
+          echo "APP_MACHINE=$machine_id" >> "$GITHUB_ENV"
+
+      - name: Refuse database writes in the matching report
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -Ein '\b(INSERT|UPDATE|DELETE|DROP|TRUNCATE|ALTER)\b|session\.commit|session\.flush|\.add\(|\.delete\(' backend/scripts/catalog_matching_diagnosis.py; then
+            echo "::error::The matching report must remain read-only." >&2
+            exit 1
+          fi
+          echo "Matching report contains no database write statement."
+
+      - name: Upload matching report script to Fly /tmp
+        shell: bash
+        run: |
+          set -euo pipefail
+          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<'EOF'
+          cd /tmp
+          put backend/scripts/catalog_matching_diagnosis.py
+          EOF
+
+      - name: Run read-only matching report
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote_command="/bin/sh -lc 'cd /app/backend && PYTHONPATH=/app/backend PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python /tmp/catalog_matching_diagnosis.py --out /tmp/catalog-matching-diagnosis.json'"
+          flyctl ssh console --app scenthunter --machine "$APP_MACHINE" --select=false -C "$remote_command"
+
+      - name: Retrieve read-only staged examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          flyctl ssh sftp shell --app scenthunter --machine "$APP_MACHINE" <<'EOF'
+          cd /tmp
+          get catalog-matching-diagnosis.json /tmp/catalog-matching-diagnosis.json
+          EOF
+          test -s /tmp/catalog-matching-diagnosis.json
+
+      - name: Run public Arab catalog dry-run
+        timeout-minutes: 5
+        env:
+          FLY_API_TOKEN: ""
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: >-
+          python backend/scripts/catalog_arab_public_diagnosis.py
+          --pending-report /tmp/catalog-matching-diagnosis.json
+          --out /tmp/catalog-arab-public-diagnosis.json
+
+      - name: Preserve public dry-run report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-arab-public-diagnosis-${{ github.run_id }}
+          path: /tmp/catalog-arab-public-diagnosis.json
+          if-no-files-found: warn
+          retention-days: 3
