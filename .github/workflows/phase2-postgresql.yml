@@ -21,6 +21,8 @@ on:
       - "backend/tests/test_notino_sauvage_catalog_additions.py"
       - "backend/scenthunter_next_engine/notino_verified_catalog_additions.json"
       - "backend/tests/test_phase2_postgres_schema.py"
+      - "backend/scripts/catalog_tier_a_seed.py"
+      - "backend/tests/test_catalog_tier_a_seed.py"
       - "backend/tests/test_phase3_postgres_persistence_contract.py"
       - "backend/tests/test_catalog_normalization.py"
       - "tests/test_phase2_schema_contract.py"
@@ -84,6 +86,8 @@ jobs:
       - name: Confirm a second upgrade is a no-op
         working-directory: backend
         run: alembic upgrade head
+      - name: Verify Tier A PostgreSQL read-only transaction
+        run: pytest -q backend/tests/test_catalog_tier_a_seed.py::test_postgres_dry_run_enforces_readonly_when_session_default_is_off
       - name: Import the complete checked-in canonical catalog into disposable PostgreSQL
         shell: bash
         run: |

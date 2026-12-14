@@ -37,15 +37,27 @@ Perfumemarket con `canonical_product_has_no_declared_variants`.
 Ultimo ledger Shopify Perfumemarket alle 12:17 UTC: 0 proposte,
 0 promosse, `too_soon_1x_day`, `complete=false`.
 
-Da eseguire dopo i check verdi: merge, deploy entro 5 minuti,
+Esiti dopo il deploy #2668: attivazione run #5 rifiutata per marker di
+quarantena; diagnosi read-only run #4 (14:59 UTC) riporta Perfumemarket
+`quarantined`, 9 pending, ultimo ledger Shopify 14:37 UTC
+`too_soon_1x_day`, 0 proposte e 0 promosse, `complete=false`.
+Il fetch pubblico della diagnosi ha risposto con 1.653 prodotti e 1.134
+proposte, ma non prova da solo il motivo storico della quarantena.
+Seed Tier A dry-run run #1 fallito senza scritture sul controllo
+read-only del ramo PostgreSQL.
+
+Da eseguire dopo i check verdi: merge, deploy entro 5 minuti; verificare
+connector health nella diagnosi, poi workflow manuale
+`Activate Shopify Perfumemarket` con `clear_quarantine=true`; se il
+nuovo probe pubblico fallisce, fermarsi. Proseguire con
 workflow manuale `Catalog Tier A seed` con `apply=false` e `cap=200`,
 revisione risultati, quindi `apply=true` e `cap=200`; infine workflow
 `Catalog matching diagnosis (read-only)` e `/api/catalog/status`.
 Verificare `stores`, ledger per retailer, presenza di Perfumemarket in
 `offers_by_store` e numeri live. Questi passi non sono ancora stati
-eseguiti. Se lo store manca o è inattivo, verificarne prima salute e
-stato, poi usare il workflow manuale `Activate Shopify Perfumemarket`;
-non aggirare la quarantena. La verifica finale usa `--verify` read-only.
+eseguiti. Il ripristino esplicito registra operatore, motivo e health
+precedente nel ledger, solo dopo probe riuscito. La verifica finale usa
+`--verify` read-only.
 Il seed di deploy non modifica lo stato Perfumemarket: una riga attiva
 persiste nel DB attraverso i restart, salvo quarantena o intervento
 esplicito. La chiave

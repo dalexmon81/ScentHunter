@@ -279,6 +279,18 @@ def _run_read_only(engine):
                         "SELECT slug, status, country FROM stores ORDER BY slug"
                     ))
                 ]
+                connector_health = {
+                    row.slug: {
+                        "quarantined_at": _timestamp(row.quarantined_at),
+                        "last_connector_error": row.last_connector_error,
+                        "consecutive_failures": row.consecutive_failures,
+                        "last_successful_sync_at": _timestamp(row.last_successful_sync_at),
+                    }
+                    for row in session.execute(text(
+                        "SELECT slug, quarantined_at, last_connector_error, "
+                        "consecutive_failures, last_successful_sync_at FROM stores ORDER BY slug"
+                    ))
+                }
                 rows = session.execute(text(
                     "SELECT s.slug AS store, r.rejection_reason AS reason, "
                     "r.raw_payload AS payload, r.external_product_id AS external_id, "
@@ -306,7 +318,7 @@ def _run_read_only(engine):
                     })
                 diagnosis = _latest_ledger_row(session, "diagnosis")
                 cycle, by_retailer = _latest_cycle_evidence(session)
-                return aggregate_matching_report(
+                report = aggregate_matching_report(
                     staged, diagnosis, cycle,
                     stores=stores,
                     latest_shopify_by_retailer=by_retailer,
@@ -314,6 +326,8 @@ def _run_read_only(engine):
                         ("perfumemarket", "canonical_product_has_no_declared_variants"): 9,
                     },
                 )
+                report["connector_health"] = connector_health
+                return report
         finally:
             if connection.dialect.name == "postgresql":
                 try:

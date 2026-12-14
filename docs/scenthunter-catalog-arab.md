@@ -35,22 +35,30 @@ Perfumemarket con `canonical_product_has_no_declared_variants`; ultimo
 ledger Shopify Perfumemarket alle 12:17 UTC: 0 proposte, 0 promosse,
 `too_soon_1x_day`, `complete=false`.
 
+Esiti successivi al deploy #2668: il 14 Dec, diagnosi read-only run #4
+(14:59 UTC) mostra Perfumemarket `quarantined` e 9 pending. Il workflow
+di attivazione run #5 ha rifiutato il marker di quarantena; il fetch
+pubblico della diagnosi ha risposto con 1.653 prodotti e 1.134 proposte.
+Il seed dry-run run #1 è fallito sul controllo read-only, senza scritture.
+Il traceback identifica il ramo PostgreSQL, non quello SQLite.
+
 Operazioni da eseguire **dopo** questa PR, non ancora effettuate:
 
 1. Attendere check verdi, fare merge e deploy entro 5 minuti.
-2. Eseguire il workflow manuale `Catalog Tier A seed` su `main` con
+2. Esaminare connector health nella diagnosi; eseguire il workflow manuale
+   `Activate Shopify Perfumemarket` con `clear_quarantine=true`. Il
+   ripristino richiede un nuovo fetch pubblico Shopify riuscito e viene
+   registrato nel ledger. Se il probe fallisce, fermarsi.
+3. Eseguire il workflow manuale `Catalog Tier A seed` su `main` con
    `apply=false`, `cap=200`; esaminare aggiunte, revisione e rifiuti.
-3. Solo dopo verifica del dry-run, eseguire lo stesso workflow con
+4. Solo dopo verifica del dry-run, eseguire lo stesso workflow con
    `apply=true`, `cap=200`. Il cap vale per le varianti; il seed non
    crea offerte e non pubblica le proposte. Rivedere counts e ledger.
-4. Eseguire `Catalog matching diagnosis (read-only)` e verificare
+5. Eseguire `Catalog matching diagnosis (read-only)` e verificare
    `stores`, ledger per retailer e pending; poi controllare
    `/api/catalog/status`, inclusa la presenza di `perfumemarket` in
    `offers_by_store` e i numeri live.
-5. Se Perfumemarket manca o è inattivo, verificare stato e salute prima
-   di eseguire il workflow manuale `Activate Shopify Perfumemarket`.
-   L'attivazione esplicita rifiuta quarantena e problemi di health;
-   la verifica finale è read-only. La chiave
+6. La chiave
    `offers_by_store` può indicare zero offerte: controllare il valore,
    il prossimo ciclo Shopify, il limite giornaliero e i motivi nel ledger.
    Tier B resta in revisione fino a evidenza sufficiente.

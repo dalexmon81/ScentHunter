@@ -119,7 +119,10 @@ def test_sqlite_report_reads_store_and_retailer_ledger_history(tmp_path, monkeyp
     with Session(engine) as session, session.begin():
         a = Store(name="A", slug="a", status="active", country="IT")
         b = Store(name="B", slug="b", status="inactive", country=None)
-        c = Store(name="C", slug="c", status="quarantined", country="DE")
+        c = Store(name="C", slug="c", status="quarantined", country="DE",
+                  quarantined_at=datetime(2026, 12, 1, 13),
+                  consecutive_failures=5, last_connector_error="blocked",
+                  last_successful_sync_at=datetime(2026, 11, 30, 12))
         session.add_all([a, b, c])
         session.flush()
         session.add_all([
@@ -165,6 +168,13 @@ def test_sqlite_report_reads_store_and_retailer_ledger_history(tmp_path, monkeyp
             {"slug": "b", "status": "inactive", "country": None},
             {"slug": "c", "status": "quarantined", "country": "DE"},
         ]
+        assert report["connector_health"]["c"] == {
+            "quarantined_at": "2026-12-01 13:00:00.000000",
+            "last_connector_error": "blocked",
+            "consecutive_failures": 5,
+            "last_successful_sync_at": "2026-11-30 12:00:00.000000",
+        }
+        assert report["connector_health"]["a"]["quarantined_at"] is None
         assert report["staged_pending_total"] == 1
         assert report["staged_groups"][0]["examples"][0] == {
             "title": "Product", "url": None, "external_product_id": "p1",
