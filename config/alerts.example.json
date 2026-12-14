@@ -1,0 +1,3 @@
+{"enabled": false, "min_drop_eur": "1.00", "min_drop_pct": "3",
+ "cooldown_hours": 24, "min_points_for_chart": 3,
+ "email_provider": null, "note": "attivare solo con account/GDPR pronti"}

@@ -74,6 +74,7 @@ def merge_supplemental_catalog(
     source_path = Path(source).expanduser().resolve()
     supplement_dir = source_path.parent / "scenthunter_next_engine"
     for filename in (
+        "azzaro_verified_catalog_additions.json",
         "bplatz_verified_catalog_additions.json",
         "notino_verified_catalog_additions.json",
     ):

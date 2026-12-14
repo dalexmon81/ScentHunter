@@ -34,6 +34,26 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(extract_concentration("Sauvage EDT"), "edt")
         self.assertIsNone(extract_concentration("Sauvage"))
 
+    def test_bare_parfum_before_spray_or_vapo_is_concentration(self):
+        # Easycosmetic titles: "Azzaro The Most Wanted Parfum Spray" /
+        # "... Parfum Vapo" stayed pending incomplete_variant_identity
+        # because bare "parfum" was only accepted at the very end.
+        self.assertEqual(
+            extract_concentration("Azzaro The Most Wanted Parfum Spray"), "parfum")
+        self.assertEqual(
+            extract_concentration("Azzaro The Most Wanted Parfum Vapo"), "parfum")
+        self.assertEqual(
+            normalize_fragrance_name("The Most Wanted Parfum Spray"),
+            "the most wanted")
+        self.assertEqual(
+            normalize_fragrance_name("The Most Wanted Parfum Vapo"),
+            "the most wanted")
+        # Generic use stays unknown / kept in the name.
+        self.assertIsNone(extract_concentration("Parfum für Herren"))
+        self.assertEqual(
+            normalize_fragrance_name("Parfum d'Empire Ambre Russe"),
+            "parfum d empire ambre russe")
+
     def test_only_ml_size_is_extracted_from_text(self):
         self.assertEqual(extract_size_from_text("Sauvage EDP 100 ml"), 100)
         self.assertIsNone(extract_size_from_text("Sauvage EDP 3.4 oz"))
@@ -71,11 +91,6 @@ class NormalizationTests(unittest.TestCase):
         self.assertIsNone(normalize_gtin("3348901368248"))
         self.assertIsNone(normalize_gtin("1234567"))
         self.assertIsNone(normalize_gtin("ABC3348901368247"))
-
-    def test_legacy_import_path_remains_compatible(self):
-        from app.models.normalization import build_identity as legacy_build_identity
-        from app.catalog.normalization import build_identity as catalog_build_identity
-        self.assertIs(legacy_build_identity, catalog_build_identity)
 
 
 
@@ -193,3 +208,20 @@ class NormalizationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpanishConcentrationTests(unittest.TestCase):
+    def test_sabina_spanish_concentration_field_values(self):
+        # Sabina (ES) explicit field / titles in Spanish stayed
+        # incomplete: none of these phrases were recognised.
+        self.assertEqual(extract_concentration("Agua de Perfume"), "edp")
+        self.assertEqual(extract_concentration("Agua de Colonia"), "edc")
+        self.assertEqual(extract_concentration("Extracto de Perfume"), "extrait")
+        self.assertEqual(extract_concentration("Perfume"), "parfum")
+        self.assertEqual(
+            extract_concentration("The Most Wanted Perfume Spray"), "parfum")
+        self.assertEqual(
+            normalize_fragrance_name("The Most Wanted Perfume Spray"),
+            "the most wanted")
+        # Generic Spanish use inside a name stays unknown.
+        self.assertIsNone(extract_concentration("Perfume para hombre"))

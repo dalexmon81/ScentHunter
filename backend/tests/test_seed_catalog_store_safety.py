@@ -363,13 +363,11 @@ class CanonicalGtinImportTests(unittest.TestCase):
                     self.assertEqual(before["count"], 0)
                     self.assertEqual(before["offer_count"], 0)
 
-                    from app.connectors.notino_feed import NotinoAffiliateFeedConnector
+                    from app.connectors.notino_apish import NotinoApiShConnector
                     from app.offers.ingestion import persist_connector_record
                     from scenthunter_next_engine.next_engine_service import NextEngineService
 
-                    connector = NotinoAffiliateFeedConnector(
-                        feed_loader=lambda: b"", cache_ttl_seconds=0,
-                    )
+                    connector = NotinoApiShConnector(api_key="test")
                     raw_record = {
                         "external_product_id": "CJ-DIOR-SAU-EDP-100",
                         "title": "Dior Sauvage Eau de Parfum 100 ml",
@@ -383,8 +381,9 @@ class CanonicalGtinImportTests(unittest.TestCase):
                         "availability": "in_stock",
                         "product_url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/",
                         "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/",
-                        "affiliate_url": None,
-                        "source": "authorized_cj_viv_xml_feed",
+                        "source": "api_sh_notino",
+                        "provider_cached": False,
+                        "provider_fetched_at": datetime.now(timezone.utc).isoformat(),
                         "raw_xml": "<product/>",
                         "source_updated_at": datetime.now(timezone.utc).isoformat(),
                     }

@@ -30,11 +30,11 @@ TABLE_ORDER = (
     "brand_aliases", "fragrance_aliases", "product_variant_aliases",
     "product_variant_gtins", "store_products",
     "legacy_product_id_map", "legacy_variant_id_map", "ingestion_runs",
-    "discovery_runs", "extraction_runs", "ingestion_raw", "offers",
+    "ingestion_raw", "offers",
     "price_history", "match_audit",
 )
-EXPECTED_REVISION = "0007_catalog_identity"
-SUPPORTED_SOURCE_REVISIONS = {EXPECTED_REVISION}
+EXPECTED_REVISION = "0009_automation_state"
+SUPPORTED_SOURCE_REVISIONS = {"0008_remove_dead_run_tables", EXPECTED_REVISION}
 SUPPORTED_TARGET_REVISIONS = {EXPECTED_REVISION}
 
 

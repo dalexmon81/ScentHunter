@@ -19,8 +19,8 @@ class QueueNotConfigured(RuntimeError):
 
 def _backend() -> str:
     value = os.environ.get("SCENTHUNTER_QUEUE_BACKEND", "redis").strip().lower()
-    if value not in {"sqlite", "redis", "postgres"}:
-        raise RuntimeError("SCENTHUNTER_QUEUE_BACKEND must be sqlite, redis or postgres")
+    if value not in {"redis", "postgres"}:
+        raise RuntimeError("SCENTHUNTER_QUEUE_BACKEND must be redis or postgres")
     return value
 
 
@@ -29,9 +29,6 @@ def _enqueue(stage: str, payload: Mapping[str, Any]):
         raise ValueError(f"unsupported ingestion stage: {stage}")
     safe_payload = json.loads(json.dumps(dict(payload), allow_nan=False))
     backend = _backend()
-    if backend == "sqlite":
-        from app.workers.sqlite_queue import enqueue
-        return enqueue(stage, safe_payload)
     if backend == "postgres":
         from app.workers.postgres_queue import enqueue
         return enqueue(stage, safe_payload)

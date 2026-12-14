@@ -21,7 +21,7 @@ from app.search.catalog import _offer_url_valid
 from app.offers.persistence import record_legacy_match, promote_offer
 from scenthunter_next_engine.canonical_matcher import CanonicalMatcher
 from scenthunter_next_engine.catalog_repository import CatalogRepository
-from scenthunter_next_engine.offer_normalizer import normalize_offer
+from app.offers.normalization import normalize_offer
 
 
 _SIZE_RE = re.compile(r"(?<!\d)(\d+(?:[.,]\d+)?)\s*(ml|cl|dl|l)\b", re.I)

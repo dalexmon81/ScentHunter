@@ -13,5 +13,5 @@
       "onAutoForward": "silent"
     }
   },
-  "postStartCommand": "nohup uvicorn backend.main:app --host 0.0.0.0 --port 8000 > /tmp/scenthunter-backend.log 2>&1 & nohup python3 -m http.server 3000 --directory frontend > /tmp/scenthunter-frontend.log 2>&1 &"
+  "postStartCommand": "nohup uvicorn backend.postgres_main:app --host 0.0.0.0 --port 8000 > /tmp/scenthunter-backend.log 2>&1 & nohup python3 -m http.server 3000 --directory frontend > /tmp/scenthunter-frontend.log 2>&1 &"
 }

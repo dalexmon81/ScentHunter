@@ -133,13 +133,17 @@ jobs:
                   )
                   queued[slug] = 0
                   continue
+              # 24h window, aligned with fly.yml step 16 (which counts refresh
+              # jobs created in the last 24 hours). A 1h window reported 0 jobs
+              # while 24 refresh jobs had been queued since 2026-12-06 and were
+              # simply waiting to be claimed by the worker.
               count = session.execute(
                   text("""
                       SELECT count(*) FROM ingestion_queue_jobs
                       WHERE stage='refresh'
                         AND payload->>'store_id'=:store_id
                         AND status IN ('queued','running')
-                        AND created_at >= now() - interval '1 hour'
+                        AND created_at >= now() - interval '24 hours'
                   """),
                   {"store_id": store_id},
               ).scalar_one()

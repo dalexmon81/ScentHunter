@@ -13,6 +13,5 @@
 - No retailer network access, discovery, scraping, offer publication or price refresh.
 - A successful database-native match always wins; the legacy matcher cannot override it.
 - Ambiguous, incomplete or unmapped legacy IDs remain pending for review.
-- `app.services.canonical_matching` is a temporary compatibility re-export only; new imports use this package.
 
 **Tests:** `backend/tests/test_canonical_matching.py` and `backend/tests/test_legacy_matching_fallback.py`.

@@ -14,7 +14,7 @@ from .canonical_matcher import CanonicalMatcher
 from .catalog_repository import CatalogRepository
 from .models import OfferMatch, RetailerOffer
 from .offer_aggregator import AggregationResult, aggregate_matches
-from .offer_normalizer import normalize_offers
+from app.offers.normalization import normalize_offers
 
 
 @dataclass(frozen=True, slots=True)

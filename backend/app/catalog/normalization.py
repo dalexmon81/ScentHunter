@@ -70,7 +70,16 @@ _CONCENTRATION_ALIASES = {
     "parfum extrait": "extrait",
     "parfum extract": "extrait",
     "parfum extrakt": "extrait",
+    # Seed catalogues store e.g. Azzaro The Most Wanted Parfum with
+    # concentration "Parfum Intense"; without this alias it normalized
+    # to None, so the canonical variant could never match and even a
+    # correct retailer association read as a concentration conflict.
+    "parfum intense": "parfum",
     "estratto di profumo": "extrait",
+    # Sabina (ES) explicit concentration field / titles in Spanish.
+    "agua de perfume": "edp",
+    "agua de colonia": "edc",
+    "extracto de perfume": "extrait",
     "acqua di profumo": "edp",
     "acqua di toilette": "edt",
     "acqua di colonia": "edc",
@@ -101,6 +110,19 @@ _ALL_CONCENTRATION_ALIASES = {
 _CONCENTRATION_PATTERNS = tuple(
     sorted(_ALL_CONCENTRATION_ALIASES, key=len, reverse=True)
 )
+
+
+def _concentration_phrase_pattern(phrase: str) -> str:
+    if phrase == "parfum intense":
+        # "Eau de Parfum Intense" is an EDP (and "Extrait de Parfum
+        # Intense" an extrait): the "parfum intense" tail of those
+        # phrases must not be read as the Parfum concentration, or
+        # EDP Intense collapses onto Parfum Intense.
+        return (
+            r"(?<!eau de )(?<!eau )(?<!extrait de )"
+            r"(?<!\w)parfum intense(?!\w)"
+        )
+    return rf"(?<!\w){re.escape(phrase)}(?!\w)"
 _FORMAT_PATTERNS = {
     "is_tester": ("tester", "testeur", "probiergroesse"),
     "is_refill": ("refill", "recharge", "ricarica", "nachfullbar", "navulbaar"),
@@ -214,14 +236,22 @@ def extract_concentration(value: str | None, *, market: str | None = None) -> st
             _MARKET_CONCENTRATION_ALIASES[market_code].items(),
             key=lambda item: len(item[0]), reverse=True,
         ):
-            if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", normalized):
+            if re.search(_concentration_phrase_pattern(phrase), normalized):
                 return concentration
     for phrase in _CONCENTRATION_PATTERNS:
         if phrase == "parfum":
-            if normalized == "parfum" or re.search(r"(?<!\w)parfum(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?$", normalized):
+            # "parfum" (FR/DE) and Spanish "perfume" are generic words:
+            # accept only as entire value or trailing concentration
+            # marker (optionally spray/vapo and/or size), never inside
+            # a fragrance name.
+            if normalized in {"parfum", "perfume"} or re.search(
+                r"(?<!\w)(?:parfum|perfume)(?:\s+(?:natural\s+)?(?:spray|vap|vapo|vaporisateur))?"
+                r"(?:\s+\d+(?:[.,]\d+)?\s*(?:ml|cl|l|oz))?$",
+                normalized,
+            ):
                 return "parfum"
             continue
-        if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", normalized):
+        if re.search(_concentration_phrase_pattern(phrase), normalized):
             return _ALL_CONCENTRATION_ALIASES[phrase]
     return None
 
@@ -300,13 +330,14 @@ def normalize_fragrance_name(value: str | None) -> str:
         if phrase == "parfum":
             continue
         normalized = re.sub(
-            rf"(?<!\w){re.escape(phrase)}(?!\w)", " ", normalized
+            _concentration_phrase_pattern(phrase), " ", normalized
         )
     tokens = normalized.split()
     removable = {
         "edp", "edt", "edc", "extrait", "tester", "testeur",
         "refill", "recharge", "ricarica", "coffret", "geschenkset",
         "cadeauset", "mini", "miniature", "minature", "spray", "vap",
+        "vapo", "vaporisateur",
     }
     result: list[str] = []
     index = 0
@@ -315,9 +346,18 @@ def normalize_fragrance_name(value: str | None) -> str:
         if token in removable:
             index += 1
             continue
-        if token == "parfum" and (
+        if token in {"parfum", "perfume"} and (
             index == len(tokens) - 1
             or (index + 1 < len(tokens) and re.fullmatch(r"\d+(?:[.,]\d+)?", tokens[index + 1]))
+            or (
+                index + 1 < len(tokens)
+                and tokens[index + 1] in {"spray", "vap", "vapo", "vaporisateur"}
+                and all(
+                    tail in {"spray", "vap", "vapo", "vaporisateur", "natural", "ml", "cl", "l", "oz"}
+                    or re.fullmatch(r"\d+(?:[.,]\d+)?", tail)
+                    for tail in tokens[index + 1:]
+                )
+            )
         ):
             index += 1
             continue

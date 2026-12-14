@@ -23,6 +23,11 @@ class RetailerOffer:
     gtin_raw: str | None = None
     gtin_normalized: str | None = None
     gtin_validation_reason: str | None = None
+    # Explicit retailer concentration field (e.g. Sabina
+    # "Concentracion: Eau de toilette"). Some retailer titles carry no
+    # concentration at all, so this is identity evidence, not display
+    # metadata; matchers must not ignore it.
+    concentration: str | None = None
 
     def __post_init__(self) -> None:
         if not self.retailer.strip():

@@ -704,7 +704,12 @@ def _bad_price_context(node):
                 "gutschein",
                 "rabattcode",
                 "discount-code",
-                "discount",
+                # NOTE: bare "discount" must not kill a candidate: a
+                # public sale price legitimately sits in a
+                # discount/discounted wrapper (Liquid Brun 2026-12-11:
+                # visible 33,10 EUR excluded, structured 34,12 won).
+                # Code/coupon pricing is still caught by the explicit
+                # text markers above and the -500 score penalty.
                 "old-price",
                 "old_price",
             )
@@ -784,6 +789,11 @@ def _is_struck(node):
                 current.get("id", "")
             ).lower()
         )
+
+        if "line-through" in str(
+            current.get("style", "")
+        ).lower():
+            return True
 
         if any(
             word in marker
@@ -928,6 +938,53 @@ def _extract_price(soup, data):
             add_candidate(node, 50)
 
     if candidates:
+        # A struck-through price is the pre-discount price, not the
+        # selling price. Structured data (itemprop meta / JSON-LD) can
+        # still carry that pre-discount value and outscore the visible
+        # discounted price via the itemprop bonus (Liquid Brun,
+        # 2026-12-11: promoted 34,12 € while the page showed 33,10 €
+        # with 34,12 € struck through). When a candidate equals a
+        # struck price and a lower, comparably-scored candidate exists,
+        # the struck-equal candidate must not win. The score window
+        # keeps heavily penalised code/coupon candidates from being
+        # promoted by this rule.
+        # Collect struck prices with the same recognition _is_struck
+        # already uses for candidate exclusion (del/s/strike tags,
+        # old/list/was/compare/crossed class markers, inline
+        # line-through). PR #1147 only looked at del/s/strike tags:
+        # when the retailer marks the old price up with a class or
+        # inline style instead, struck_prices stayed empty, this rule
+        # never fired, and the structured pre-discount price won
+        # again (Liquid Brun re-fetch 2026-12-11, still 34,12 EUR).
+        # Only single-price nodes count, so a container holding both
+        # the sale and the struck price cannot poison the set.
+        struck_prices = set()
+        for node in soup.find_all(
+            ["del", "s", "strike", "span", "div", "p", "strong", "b", "ins"]
+        ):
+            # _is_struck checks ancestors for del/s/strike, so the
+            # struck element itself needs the explicit tag check.
+            if node.name not in ("del", "s", "strike") and not _is_struck(node):
+                continue
+            text = node.get_text(" ", strip=True)
+            if len(re.findall(r"\d+(?:[.,]\d{2})\s*€", text)) != 1:
+                continue
+            struck = _node_price(node)
+            if struck is not None and struck > 1.0:
+                struck_prices.add(struck)
+        if struck_prices:
+            top_score = max(item[0] for item in candidates)
+            lower = [
+                item for item in candidates
+                if item[1] not in struck_prices
+                and item[0] >= top_score - 200
+                and any(item[1] < struck for struck in struck_prices)
+            ]
+            if lower:
+                candidates = [
+                    item for item in candidates
+                    if item[1] not in struck_prices
+                ] or candidates
         candidates.sort(
             key=lambda item: (
                 -item[0],

@@ -38,6 +38,10 @@ _GENERIC_TITLE_SUFFIXES = (
     "edp",
     "edt",
     "edc",
+    # Format descriptor, not identity (Easycosmetic: "... Eau de Parfum
+    # Spray (100 ml)", Liquid Brun 2026-12-11). The database-native
+    # normalization already treats "spray" as removable.
+    "spray",
     "parfum",
     "perfume",
     "for men",
@@ -104,6 +108,11 @@ _BRAND_ALIASES = {
     # Retailer feeds commonly use the parent brand while the catalog stores
     # the product brand. Exact alias only: do not collapse Emporio Armani.
     "giorgio armani": "armani",
+    # Parfumzentrum titles/brand say "Christian Dior" while the catalog
+    # brand is "Dior" (the database normalizer already aliases this);
+    # without it every Dior hole stopped at
+    # no_exact_canonical_name_and_brand_match (fill-holes 2026-12-11).
+    "christian dior": "dior",
 }
 
 
@@ -150,6 +159,14 @@ def _explicit_concentration(value: str | None) -> str | None:
     return None
 
 
+def _brand_prefix_forms(brand: str | None) -> tuple[str, ...]:
+    """Raw and alias-normalized brand phrases, longest first."""
+    return tuple(sorted(
+        {normalize_identity_text(brand), normalize_brand_text(brand)} - {""},
+        key=len, reverse=True,
+    ))
+
+
 def _strict_name_forms(value: str, brand: str | None) -> set[str]:
     """Return exact normalized forms, including a possible brand prefix."""
     normalized = normalize_identity_text(value)
@@ -157,10 +174,9 @@ def _strict_name_forms(value: str, brand: str | None) -> set[str]:
         return set()
 
     forms = {normalized}
-    brand_norm = normalize_identity_text(brand)
-
-    if brand_norm and normalized.startswith(brand_norm + " "):
-        forms.add(normalized[len(brand_norm):].strip())
+    for brand_norm in _brand_prefix_forms(brand):
+        if normalized.startswith(brand_norm + " "):
+            forms.add(normalized[len(brand_norm):].strip())
 
     return forms
 
@@ -169,18 +185,55 @@ def _offer_name_forms(value: str, brand: str | None) -> set[str]:
     """Add generic suffix and explicit brand-attribution normalization."""
     forms = _strict_name_forms(value, brand)
     attributed_title = normalize_identity_text(value)
-    brand_norm = normalize_identity_text(brand)
-    if brand_norm:
+    for brand_norm in _brand_prefix_forms(brand):
         attribution = f" by {brand_norm}"
         if attribution in f" {attributed_title} ":
             attributed_title = attributed_title.split(attribution, 1)[0].strip()
+            break
     core = _retailer_title_core(attributed_title)
     if core:
         forms.add(core)
-        brand_norm = normalize_identity_text(brand)
-        if brand_norm and core.startswith(brand_norm + " "):
-            forms.add(core[len(brand_norm):].strip())
+        for brand_norm in _brand_prefix_forms(brand):
+            if core.startswith(brand_norm + " "):
+                forms.add(core[len(brand_norm):].strip())
     return forms
+
+
+_CONCENTRATION_PHRASES = (
+    "extrait de parfum",
+    "eau de parfum",
+    "eau de toilette",
+    "eau de cologne",
+    "parfum intense",
+)
+
+
+def _without_concentration_phrases(normalized: str) -> str:
+    """Drop explicit concentration phrases wherever they sit in the name.
+
+    Catalog canonical names embed concentration ("The Most Wanted Eau de
+    Parfum Intense Eau de Parfum", "The Most Wanted Parfum Parfum
+    Intense") while retailer titles omit or shorten it ("The Most Wanted
+    Intense", "The Most Wanted Parfum 100 ml (man)"): suffix-only
+    stripping never produced a common form, so these holes stopped at
+    no_exact_canonical_name_and_brand_match (fill-holes 2026-12-11).
+    Qualifiers such as a trailing "intense" after "eau de parfum" are
+    preserved; the concentration guard in match() still decides between
+    products that collapse to the same stripped form.
+    """
+    result = normalized
+    for phrase in _CONCENTRATION_PHRASES:
+        result = re.sub(rf"(?<!\w){re.escape(phrase)}(?!\w)", " ", result)
+    result = _SPACE_RE.sub(" ", result).strip()
+    changed = True
+    while result and changed:
+        changed = False
+        for suffix in ("parfum", "perfume", "spray"):
+            if result.endswith(" " + suffix):
+                result = result[: -(len(suffix) + 1)].strip()
+                changed = True
+                break
+    return result
 
 
 def _name_forms(value: str, brand: str | None) -> set[str]:
@@ -194,6 +247,9 @@ def _name_forms(value: str, brand: str | None) -> set[str]:
                 shortened = form[: -(len(suffix) + 1)].strip()
                 if shortened:
                     expanded.add(shortened)
+        stripped = _without_concentration_phrases(form)
+        if stripped:
+            expanded.add(stripped)
 
     return expanded
 
@@ -619,7 +675,14 @@ class CanonicalMatcher:
         # it explicitly and every candidate has catalogued concentration data,
         # use that evidence to distinguish EDT/EDP/etc. Never infer a missing
         # concentration or choose between duplicates sharing the same one.
-        offer_concentration = _explicit_concentration(offer.raw_name)
+        # The explicit retailer concentration field wins over the title:
+        # Sabina titles such as "The Most Wanted" name no concentration,
+        # and the same bare title is used for both the EDT Intense and
+        # the Parfum product, so title-only evidence matched both onto
+        # the Parfum variant (2026-12-11).
+        offer_concentration = _explicit_concentration(
+            offer.concentration
+        ) or _explicit_concentration(offer.raw_name)
         if offer_concentration:
             concentration_candidates = [
                 (product, variants)
@@ -633,6 +696,43 @@ class CanonicalMatcher:
                 and concentration_candidates
                 and len(concentration_candidates) < len(candidates)
             ):
+                # An exact name/alias claim by a different concentration
+                # is a conflict, not something a concentration-stripped
+                # fallback form may override: Sabina's EDP Intense page
+                # is titled "The Most Wanted Intense", which is the EDT
+                # product's exact alias, while stripping "eau de parfum"
+                # from the EDP canonical name produces the same form.
+                # Resolving that to either product would re-create the
+                # Passo 3 wrong-concentration association, so fail
+                # closed exactly as before the stripped forms existed.
+                # Stripped forms still match when no exact alias of
+                # another concentration claims the title.
+                strict_ids = {
+                    product.product_id
+                    for product, _variants in strict_candidates
+                }
+                # Only when the concentration-matching candidate has
+                # no exact claim of its own: products sharing one bare
+                # canonical name (Habit Rouge EDP/EDT) are all exact
+                # claims and explicit concentration still disambiguates
+                # them, as before.
+                conflicting_strict = tuple(
+                    product.product_id
+                    for product, _variants in candidates
+                    if product.product_id in strict_ids
+                    and _explicit_concentration(product.concentration)
+                    != offer_concentration
+                ) if not any(
+                    product.product_id in strict_ids
+                    for product, _variants in concentration_candidates
+                ) else ()
+                if conflicting_strict:
+                    return OfferMatch(
+                        offer=offer,
+                        status=MatchStatus.UNRESOLVED,
+                        reason="canonical_concentration_conflict",
+                        candidate_product_ids=conflicting_strict,
+                    )
                 candidates = concentration_candidates
             elif len(candidates) == 1:
                 product_concentration = _explicit_concentration(

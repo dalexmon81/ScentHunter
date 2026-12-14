@@ -177,8 +177,6 @@ class IngestionRun(Base):
     offers_updated: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     offers_rejected: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     errors: Mapped[list] = mapped_column(JSON, nullable=False, default=list, server_default=text("'[]'"))
-    discovery_runs: Mapped[list["DiscoveryRun"]] = relationship(back_populates="ingestion_run")
-    extraction_runs: Mapped[list["ExtractionRun"]] = relationship(back_populates="ingestion_run")
 
 
 class BrandAlias(Base):
@@ -290,58 +288,5 @@ class StoreProduct(Base):
     product_variant: Mapped[ProductVariant | None] = relationship(back_populates="store_products")
     offers: Mapped[list["Offer"]] = relationship(back_populates="store_product")
     raw_observations: Mapped[list["IngestionRaw"]] = relationship(back_populates="store_product")
-    extraction_runs: Mapped[list["ExtractionRun"]] = relationship(back_populates="store_product")
 
 
-class DiscoveryRun(Base):
-    __tablename__ = "discovery_runs"
-    __table_args__ = (
-        CheckConstraint("status IN ('running','completed','partial','failed')", name="status"),
-        CheckConstraint("pages_scanned >= 0 AND products_seen >= 0 AND products_new >= 0 AND products_existing >= 0", name="nonnegative_counters"),
-        Index("ix_discovery_runs_store_started_at", "store_id", "started_at"),
-        Index("ix_discovery_runs_ingestion_run_id", "ingestion_run_id"),
-    )
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    ingestion_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("ingestion_runs.id", ondelete="SET NULL"))
-    store_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("stores.id", ondelete="RESTRICT"), nullable=False)
-    query_text: Mapped[str | None] = mapped_column(Text)
-    discovery_method: Mapped[str] = mapped_column(String(40), nullable=False)
-    source_url: Mapped[str | None] = mapped_column(Text)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    status: Mapped[str] = mapped_column(String(24), nullable=False, default="running", server_default="running")
-    pages_scanned: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    products_seen: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    products_new: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    products_existing: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    errors: Mapped[list] = mapped_column(JSON, nullable=False, default=list, server_default=text("'[]'"))
-    ingestion_run: Mapped[IngestionRun | None] = relationship(back_populates="discovery_runs")
-    store: Mapped[Store] = relationship()
-
-
-class ExtractionRun(Base):
-    __tablename__ = "extraction_runs"
-    __table_args__ = (
-        CheckConstraint("status IN ('running','completed','partial','failed','rejected')", name="status"),
-        CheckConstraint("http_status IS NULL OR (http_status >= 100 AND http_status <= 599)", name="http_status_range"),
-        Index("ix_extraction_runs_store_started_at", "store_id", "started_at"),
-        Index("ix_extraction_runs_store_product_started_at", "store_product_id", "started_at"),
-        Index("ix_extraction_runs_ingestion_run_id", "ingestion_run_id"),
-    )
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    ingestion_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("ingestion_runs.id", ondelete="SET NULL"))
-    store_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("stores.id", ondelete="RESTRICT"), nullable=False)
-    store_product_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("store_products.id", ondelete="SET NULL"))
-    requested_url: Mapped[str] = mapped_column(Text, nullable=False)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    status: Mapped[str] = mapped_column(String(24), nullable=False, default="running", server_default="running")
-    http_status: Mapped[int | None] = mapped_column(Integer)
-    parser_version: Mapped[str | None] = mapped_column(String(80))
-    response_sha256: Mapped[str | None] = mapped_column(String(64))
-    extracted_fields: Mapped[dict | None] = mapped_column(JSON)
-    error_code: Mapped[str | None] = mapped_column(String(100))
-    error_detail: Mapped[str | None] = mapped_column(Text)
-    ingestion_run: Mapped[IngestionRun | None] = relationship(back_populates="extraction_runs")
-    store: Mapped[Store] = relationship()
-    store_product: Mapped[StoreProduct | None] = relationship(back_populates="extraction_runs")

@@ -8,8 +8,13 @@ from urllib.parse import urlsplit
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.search.pricing import enrich_offer, normalize_country, offer_sort_key
 from app.models import Brand, Fragrance, IngestionRaw, MatchAudit, Offer, ProductVariant, Store
-from app.connectors.notino_links import validated_cj_offer_url
+
+# Notino is direct-only: public search accepts only offers whose persisted
+# source is the API.SH connector or a direct public-storefront capture.
+# Historical CJ/VIV feed rows stay quarantined.
+NOTINO_DIRECT_SOURCES = {"api_sh_notino", "notino_public_storefront"}
 
 
 def _utc(value: datetime) -> datetime:
@@ -32,6 +37,11 @@ def _offer_url_valid(url: str, domain: str | None) -> bool:
         parsed = urlsplit(url)
         host = (parsed.hostname or "").lower().rstrip(".")
         allowed = (domain or "").lower().rstrip(".")
+        # Apex and www are the same storefront: Easycosmetic product URLs
+        # fetched as easycosmetic.de were rejected against the seeded
+        # www.easycosmetic.de domain, hiding a promoted offer (2026-12-11).
+        host = host[4:] if host.startswith("www.") else host
+        allowed = allowed[4:] if allowed.startswith("www.") else allowed
         return (
             parsed.scheme in {"http", "https"} and bool(allowed)
             and (host == allowed or host.endswith("." + allowed))
@@ -43,12 +53,7 @@ def _offer_url_valid(url: str, domain: str | None) -> bool:
 
 
 def _display_offer_url(offer: Offer, store: Store, raw: IngestionRaw) -> str:
-    """Use CJ attribution only when its validated target is this exact Notino item."""
-    if store.slug in {"notino", "notino-fr"}:
-        affiliate_url = raw.raw_payload.get("affiliate_url")
-        validated = validated_cj_offer_url(affiliate_url, offer.url) if affiliate_url else None
-        if validated:
-            return validated
+    """Return the retailer product URL; catalog search never emits affiliate redirects."""
     return offer.url
 
 
@@ -64,6 +69,19 @@ def _notino_source_timestamp(raw: IngestionRaw) -> datetime | None:
             xml = observation.get("raw_xml")
         match = re.search(r"<last_updated>\s*([^<]+?)\s*</last_updated>", str(xml or ""), re.I)
         value = match.group(1) if match else None
+    if not value and payload.get("source") == "api_sh_notino":
+        # API.SH never sets source_updated_at: its provider-observed fetch
+        # time is provider_fetched_at (see notino_apish.py). That is the
+        # API.SH analogue of the retailer's updated_at, and the 12h window
+        # below applies to it unchanged. The ingestion gate already enforces
+        # uncached observations no older than 15 min at write time.
+        value = payload.get("provider_fetched_at")
+        if not value and isinstance(observation, dict):
+            value = observation.get("provider_fetched_at")
+    if not value and payload.get("source") == "notino_public_storefront":
+        value = payload.get("captured_at")
+        if not value and isinstance(observation, dict):
+            value = observation.get("captured_at")
     if not value:
         return None
     try:
@@ -110,24 +128,53 @@ def _eligible_offer_rows(session: Session, now: datetime, variant_ids: list | No
             continue
         if not _offer_url_valid(offer.url, store.domain):
             continue
-        if store.slug == "notino-fr":
+        if store.slug in {"notino", "notino-fr"}:
+            # Both legacy and current Notino store slugs are direct-only.
+            # Historical CJ/VIV rows stay quarantined.
+            if raw.raw_payload.get("source") not in NOTINO_DIRECT_SOURCES:
+                continue
             source_time = _notino_source_timestamp(raw)
-            # CJ's Notino catalogue can lag the live retailer page. Never label
-            # an old feed price as current merely because we downloaded it now.
             if source_time is None or source_time > now + timedelta(minutes=5):
                 continue
             if source_time < now - timedelta(hours=12):
                 continue
         eligible.append((offer, store, raw))
-    return eligible
+    return _dedupe_offers(eligible)
 
 
-def search_catalog(session: Session, query: str, *, now: datetime | None = None) -> dict:
+def _dedupe_offers(rows):
+    """One public offer per (store, canonical variant).
+
+    Live 2026-12-13: mirrors of one listing were published twice
+    (Easycosmetic Dior/Azzaro URL with/without ?variant=, Orioudh
+    Liquid Brun legacy vs Shopify identity, Sabina /es/ vs /it/),
+    inflating search results and the status total. The dedupe rules
+    already existed in app.catalog.offer_dedupe but had no production
+    caller; wiring them here, the single read path, keeps search and
+    status coherent. Freshest capture wins. Read-side only: no
+    database rows are deleted.
+    """
+    from app.catalog.offer_dedupe import dedupe_offers
+
+    dicts = [{
+        "store_slug": store.slug,
+        "variant_id": str(offer.product_variant_id),
+        "captured_at": offer.captured_at,
+        "url": offer.url,
+        "price": str(offer.price),
+        "_row": row,
+    } for row in rows for offer, store, _raw in [row]]
+    kept, _dropped = dedupe_offers(dicts)
+    return [item["_row"] for item in kept]
+
+
+def search_catalog(session: Session, query: str, *, now: datetime | None = None,
+                   destination_country: str = "LU") -> dict:
     """Search the database only; never contact a retailer or mutate catalog data."""
     now = _utc(now or datetime.now(timezone.utc))
     tokens = re.findall(r"[^\W\d_]+|\d+", query.casefold(), flags=re.UNICODE)
     if not tokens or all(token == "ml" for token in tokens):
-        return {"query": query, "count": 0, "offer_count": 0, "results": [], "status": "completed", "completed": True}
+        return {"query": query, "count": 0, "offer_count": 0, "results": [], "status": "completed", "completed": True, "destination_country": normalize_country(destination_country)}
 
     text_fields = (Brand.name, Fragrance.name, ProductVariant.concentration)
     statement = select(ProductVariant, Fragrance, Brand).join(
@@ -143,7 +190,7 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
             continue
         if token.isdecimal():
             if len(token) > 5 or int(token) > 10000:
-                return {"query": query, "count": 0, "offer_count": 0, "results": [], "status": "completed", "completed": True}
+                return {"query": query, "count": 0, "offer_count": 0, "results": [], "status": "completed", "completed": True, "destination_country": normalize_country(destination_country)}
             statement = statement.where(ProductVariant.size_ml == int(token))
         elif token in {"edp", "edt"}:
             concentration = "eau de parfum" if token == "edp" else "eau de toilette"
@@ -232,6 +279,9 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
             "captured_at": _utc(offer.captured_at).isoformat(),
             "shipping_cost": str(offer.shipping_cost) if offer.shipping_cost is not None else None,
         })
+        offers_by_variant[offer.product_variant_id][-1] = enrich_offer(
+            offers_by_variant[offer.product_variant_id][-1], store.slug,
+            normalize_country(destination_country))
 
     # One public result represents one fragrance + concentration + packaging
     # identity. The commercial sizes remain nested formats, never separate
@@ -280,28 +330,23 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
         group["offers"].extend(offers_by_variant.get(variant.id, []))
 
     results = list(grouped.values())
-    # Public search is a shopping surface: never show catalog-only products
-    # or bottle sizes unless at least one currently verified offer exists.
-    # Canonical variants remain stored in PostgreSQL and become visible as soon
-    # as a fresh, validated retailer offer is promoted.
+    # Public search is a shopping surface: a product is published only when
+    # at least one currently verified offer exists for it. Once published,
+    # every catalog-known bottle format of that fragrance/concentration is
+    # listed (owner rule, 2026-12-11): the product card shows the format
+    # choices, and a format without a verified retailer offer yet stays
+    # visible with an empty retailer list instead of silently disappearing.
     visible_results = []
     for group in results:
-        verified_sizes = {
-            offer.get("size_ml") for offer in group["offers"]
-            if offer.get("size_ml") is not None
-        }
-        group["formats"] = [
-            item for item in group["formats"]
-            if item.get("size_ml") in verified_sizes
-        ]
         if not group["offers"] or not group["formats"]:
             continue
         group["formats"].sort(key=lambda item: item["size_ml"])
+        # Per formato: totale reale (prezzo+spedizione verificata) crescente;
+        # spedizione non verificata in coda, mai totale inventato.
         group["offers"].sort(key=lambda item: (
             item.get("size_ml") is None,
             item.get("size_ml") or 0,
-            float(item["price"]),
-            item.get("store") or "",
+            *offer_sort_key(item),
         ))
         visible_results.append(group)
 
@@ -311,7 +356,8 @@ def search_catalog(session: Session, query: str, *, now: datetime | None = None)
     results.sort(key=lambda item: (item["brand"].casefold(), item["name"].casefold()))
 
     return {
-        "query": query, "count": len(results),
+        "query": query, "destination_country": normalize_country(destination_country),
+        "count": len(results),
         "offer_count": sum(len(result["offers"]) for result in results),
         "results": results, "status": "completed", "completed": True,
     }

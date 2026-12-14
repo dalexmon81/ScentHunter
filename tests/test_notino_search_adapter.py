@@ -89,10 +89,7 @@ def test_notino_live_search_is_france_only():
     assert all("notino.de" not in base for base, _language in scraper.MARKETS)
 
 
-def test_search_falls_back_to_public_storefront_when_feed_has_no_match(monkeypatch):
-    from backend.scrapers.notino import affiliate_feed
-
-    candidate = {"url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/"}
+def test_search_falls_back_to_public_storefront_when_apish_has_no_match(monkeypatch):
     public_offer = {
         "store": "notino",
         "name": "Dior Sauvage Eau de Parfum 100 ml",
@@ -101,15 +98,11 @@ def test_search_falls_back_to_public_storefront_when_feed_has_no_match(monkeypat
         "size_ml": 100,
         "availability": "in stock",
         "available": True,
-        "url": candidate["url"],
+        "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/",
     }
     monkeypatch.setattr(
-        affiliate_feed,
-        "search_feed",
-        lambda query: {
-            "status": "success", "verified": True, "results": [],
-            "error": None, "details": {"source": "cj_viv_authorized_xml"},
-        },
+        scraper, "_search_apish",
+        lambda query: ([], {"provider": "api_sh", "configured": False}),
     )
     monkeypatch.setattr(
         scraper, "_search_public",
@@ -127,44 +120,10 @@ def test_search_falls_back_to_public_storefront_when_feed_has_no_match(monkeypat
     assert report["results"][0]["available"] is True
 
 
-def test_search_does_not_fallback_when_feed_has_fresh_matching_offer(monkeypatch):
-    from backend.scrapers.notino import affiliate_feed
-
-    expected = [{
-        "store": "notino", "name": "Dior Sauvage Eau de Parfum 100 ml",
-        "price": "89.90 €", "price_num": 89.90,
-        "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/",
-    }]
-    monkeypatch.setattr(
-        affiliate_feed,
-        "search_feed",
-        lambda query: {
-            "status": "success", "verified": True, "results": expected,
-            "error": None, "details": {"source": "cj_viv_authorized_xml"},
-        },
-    )
-    monkeypatch.setattr(
-        scraper, "_search_public",
-        lambda query: (_ for _ in ()).throw(AssertionError("fallback should not run")),
-    )
-
-    report = scraper.search("Dior Sauvage Eau de Parfum")
-
-    assert report["results"] == expected
-    assert report["details"]["source"] == "cj_viv_authorized_xml"
-    assert report["details"]["public_fallback_attempted"] is False
-
-
 def test_search_keeps_empty_public_result_unverified(monkeypatch):
-    from backend.scrapers.notino import affiliate_feed
-
     monkeypatch.setattr(
-        affiliate_feed,
-        "search_feed",
-        lambda query: {
-            "status": "success", "verified": True, "results": [],
-            "error": None, "details": {"source": "cj_viv_authorized_xml"},
-        },
+        scraper, "_search_apish",
+        lambda query: ([], {"provider": "api_sh", "configured": False}),
     )
     monkeypatch.setattr(scraper, "_search_public", lambda query: ([], {"direct": [], "reader": []}))
 
@@ -379,17 +338,13 @@ def test_apish_search_rejects_non_perfume_results(monkeypatch):
     assert diagnostics["product_calls"] == 0
 
 
-def test_search_prefers_apish_before_direct_public_scraper_when_feed_empty(monkeypatch):
-    from backend.scrapers.notino import affiliate_feed
+def test_search_prefers_apish_before_direct_public_scraper(monkeypatch):
     raw_offer = {
         "name": "Dior Sauvage Eau de Parfum 100 ml", "brand": "Dior",
         "price": "89.90 €", "price_num": 89.9, "currency": "EUR",
         "size_ml": 100, "availability": "in_stock", "available": True,
         "url": "https://www.notino.fr/dior/sauvage-eau-de-parfum/p-15676518/",
     }
-    monkeypatch.setattr(affiliate_feed, "search_feed", lambda query: {
-        "status": "success", "verified": True, "results": [], "error": None, "details": {},
-    })
     monkeypatch.setattr(scraper, "_search_apish", lambda query: ([raw_offer], {"provider": "api_sh"}))
     monkeypatch.setattr(scraper, "_search_public", lambda query: (_ for _ in ()).throw(
         AssertionError("direct scraper should not run")

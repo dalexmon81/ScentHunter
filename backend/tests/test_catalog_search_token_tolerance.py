@@ -254,3 +254,41 @@ def test_notino_offer_with_stale_feed_timestamp_is_not_published():
     finally:
         session.close()
         engine.dispose()
+
+
+def test_published_product_lists_all_catalog_formats_even_without_offers():
+    """Owner rule: format choices show every existing format of the perfume.
+
+    A format with no verified retailer offer yet must stay in ``formats``
+    (the card renders it with an empty retailer list), while a fragrance
+    group with no verified offer at all stays unpublished.
+    """
+    engine, session = _session()  # Eau de Parfum 100 ml with a verified offer
+    try:
+        fragrance = session.query(Fragrance).filter_by(name="Sauvage").one()
+        session.add_all([
+            ProductVariant(
+                fragrance_id=fragrance.id, concentration="Eau de Parfum",
+                size_ml=size, is_tester=False, is_refill=False,
+                is_gift_set=False, is_mini=False,
+                canonical_key=f"dior|sauvage|edp|{size}|regular|standard|single|standard",
+            )
+            for size in (50, 150)
+        ] + [
+            ProductVariant(
+                fragrance_id=fragrance.id, concentration="Eau de Toilette",
+                size_ml=50, is_tester=False, is_refill=False,
+                is_gift_set=False, is_mini=False,
+                canonical_key="dior|sauvage|edt|50|regular|standard|single|standard",
+            )
+        ])
+        session.commit()
+
+        result = search_catalog(session, "Dior Sauvage")
+        assert result["count"] == 1, result["results"]
+        edp = result["results"][0]
+        assert [item["size_ml"] for item in edp["formats"]] == [50, 100, 150]
+        assert [offer["size_ml"] for offer in edp["offers"]] == [100]
+    finally:
+        session.close()
+        engine.dispose()

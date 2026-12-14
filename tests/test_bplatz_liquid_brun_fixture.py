@@ -79,7 +79,7 @@ def parse_liquid_brun_fixture():
 def normalize(record):
     import sys
     sys.path.insert(0, str(ROOT / "backend"))
-    from scenthunter_next_engine.offer_normalizer import normalize_offer
+    from app.offers.normalization import normalize_offer
     normalized = normalize_offer(record, retailer="Bplatz", currency_default="EUR")
     return normalized
 
@@ -466,7 +466,7 @@ def _real_pipeline_components(record):
     import sys
     sys.path.insert(0, str(ROOT / "backend"))
     from scenthunter_next_engine.next_engine_service import NextEngineService
-    from scenthunter_next_engine.offer_normalizer import normalize_offer
+    from app.offers.normalization import normalize_offer
 
     normalized = normalize_offer(record, retailer="Bplatz", currency_default="EUR")
     service = NextEngineService.from_catalog_file(ROOT / "backend" / "product_catalog.json")

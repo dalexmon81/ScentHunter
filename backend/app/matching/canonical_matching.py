@@ -22,7 +22,8 @@ from app.models import (
     ProductVariant, ProductVariantAlias, ProductVariantGtin, Store, StoreProduct,
 )
 from app.catalog.normalization import (
-    build_identity, extract_concentration, normalize_brand, normalize_fragrance_name,
+    build_identity, extract_concentration, extract_size_from_text,
+    normalize_brand, normalize_fragrance_name,
     normalize_gtin, normalize_retailer_product_id, normalize_text,
 )
 
@@ -53,13 +54,46 @@ def _fragrance_name_from_title(title: str, brand: str | None) -> str:
     brand. Only the literal, source-supplied brand phrase is removed.
     """
     normalized_title = normalize_text(title)
-    normalized_brand = normalize_brand(brand or "")
-    if normalized_brand and normalized_title.startswith(normalized_brand + " "):
-        return normalized_title[len(normalized_brand) + 1:]
-    attribution = f" by {normalized_brand}" if normalized_brand else ""
-    if attribution and attribution in f" {normalized_title} ":
-        normalized_title = normalized_title.split(attribution, 1)[0].strip()
+    # Retailer titles carry the full brand attribution ("Christian Dior
+    # Sauvage ... (man)") while the catalog brand is the alias target
+    # ("Dior"): strip either the raw brand phrase or its normalized alias,
+    # longest first, never a substring.
+    brand_forms = sorted(
+        {normalize_text(brand or ""), normalize_brand(brand or "")} - {""},
+        key=len, reverse=True,
+    )
+    for brand_form in brand_forms:
+        if normalized_title.startswith(brand_form + " "):
+            return normalized_title[len(brand_form) + 1:]
+    for brand_form in brand_forms:
+        attribution = f" by {brand_form}"
+        if attribution in f" {normalized_title} ":
+            normalized_title = normalized_title.split(attribution, 1)[0].strip()
+            break
     return normalized_title
+
+
+_RETAILER_GENDER_SUFFIXES = {
+    "man", "men", "herren", "male", "woman", "women", "damen", "female",
+    "uomo", "donna", "homme", "femme", "hombre", "mujer", "heren", "dames",
+}
+
+
+def _without_trailing_gender_suffix(normalized_fragrance: str) -> str:
+    """Drop trailing retailer gender descriptors ("... 100 ml (man)").
+
+    Parfumzentrum titles end with "(man)"/"(woman)"; the token survives
+    normalize_fragrance_name, so a re-fetch of an already-associated product
+    derived "liquid brun man" and conflicted with canonical "liquid brun"
+    (2026-12-11). Only used as a fallback comparison in the conflict check:
+    an exact match is tried first, so a fragrance genuinely named e.g.
+    "212 Men" still matches itself and is never collapsed onto "212" when
+    the retailer title carries the full name.
+    """
+    tokens = normalized_fragrance.split()
+    while len(tokens) > 1 and tokens[-1] in _RETAILER_GENDER_SUFFIXES:
+        tokens.pop()
+    return " ".join(tokens)
 
 
 def _variant_metadata_conflicts(session: Session, variant: ProductVariant, record: dict) -> list[str]:
@@ -93,11 +127,15 @@ def _variant_metadata_conflicts(session: Session, variant: ProductVariant, recor
         if _brand_ids_for_alias(session, str(brand_value), market=record.get("market") or record.get("country")) != {brand.id}:
             conflicts.append("brand")
     if identity.fragrance and identity.fragrance != normalize_fragrance_name(fragrance.name):
-        if _fragrance_ids_for_alias(
-            session, brand_ids={brand.id}, fragrance_value=str(fragrance_value or ""),
-            market=record.get("market") or record.get("country"),
-        ) != {fragrance.id}:
-            conflicts.append("fragrance")
+        # A trailing retailer gender descriptor ("(man)") is format
+        # metadata, not a different fragrance: if the name matches once it
+        # is dropped, there is no conflict. Exact match above runs first.
+        if _without_trailing_gender_suffix(identity.fragrance) != normalize_fragrance_name(fragrance.name):
+            if _fragrance_ids_for_alias(
+                session, brand_ids={brand.id}, fragrance_value=str(fragrance_value or ""),
+                market=record.get("market") or record.get("country"),
+            ) != {fragrance.id}:
+                conflicts.append("fragrance")
     canonical_concentration = extract_concentration(variant.concentration, market=record.get("market") or record.get("country"))
     if identity.concentration and identity.concentration != canonical_concentration:
         conflicts.append("concentration")
@@ -161,11 +199,28 @@ def _fragrance_ids_for_alias(
     normalized = normalize_fragrance_name(fragrance_value)
     alias_forms = {normalized, normalize_text(fragrance_value)}
     ids = set()
-    for fragrance in session.scalars(
+    fragrances = session.scalars(
         select(Fragrance).where(Fragrance.brand_id.in_(brand_ids))
-    ).all():
+    ).all()
+    for fragrance in fragrances:
         if normalize_fragrance_name(fragrance.name) == normalized:
             ids.add(fragrance.id)
+    if not ids:
+        # Parfumzentrum titles end with a gender descriptor ("... 100 ml
+        # (man)"/"(woman)") that survives normalize_fragrance_name, so the
+        # deterministic match derived "wanted man" against catalog "wanted"
+        # and every such hole fell through to the legacy matcher
+        # (fill-holes 2026-12-11). Exact match above runs first, so a
+        # fragrance genuinely named e.g. "212 Men" still matches itself;
+        # only when nothing matches exactly is the trailing descriptor
+        # dropped on both sides.
+        stripped = _without_trailing_gender_suffix(normalized)
+        if stripped != normalized:
+            for fragrance in fragrances:
+                if _without_trailing_gender_suffix(
+                    normalize_fragrance_name(fragrance.name)
+                ) == stripped:
+                    ids.add(fragrance.id)
     ids.update(session.scalars(
         select(FragranceAlias.fragrance_id).where(
             FragranceAlias.normalized_alias.in_(alias_forms),
@@ -323,6 +378,13 @@ def resolve_canonical_variant(
         extract_concentration(str(title), market=record.get("market") or record.get("country")) if title else None
     )
     size_ml = record.get("size_ml")
+    if not size_ml and title:
+        # Same explicit-source derivation as concentration above:
+        # Parfumzentrum titles carry "... 100 ml (man)" even when the
+        # scraper size attribute is missing. extract_size_from_text
+        # only accepts one unambiguous volume, so multi-size/set
+        # titles stay incomplete instead of guessing.
+        size_ml = extract_size_from_text(str(title))
     if not all((brand_value, fragrance_value, concentration, size_ml, title)):
         return CanonicalMatchResult(None, "incomplete_variant_identity")
 

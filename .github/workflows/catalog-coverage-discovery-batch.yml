@@ -1,0 +1,198 @@
+# Coverage holes + systematic discovery batch (manual, controlled)
+#
+# Runs backend/scripts/coverage_discovery_batch.py on the Fly app
+# machine. Modes:
+# - diagnose: read-only exact hole cells, zero fragrances, pending
+#   ingestion counts by reason/store. Full list in the run log.
+# - fill-holes: search each fixed retailer (Sabina, Parfumzentrum,
+#   Easycosmetic) for every hole fragrance and synchronously fetch
+#   candidates; outcome per target in the log. Cells that stay empty
+#   are not sellable now (no page / no price / not carried).
+# - discovery: same for zero-variant fragrances, prioritising
+#   fragrances with an already covered variant. First block default:
+#   5 fragrances x 3 retailers.
+#
+# Safety: dry-run unless apply=true; allowlist of the three fixed
+# retailers in the script (Deloox Passo 4, Notino gate, Bplatz
+# quarantine never touched); caps in the script; a retailer that
+# blocks (ConnectorUnavailable) is stopped, not retried.
+# Requires the coverage_discovery_batch script merged and deployed.
+# Upload via web UI (integration lacks workflows permission).
+#
+# Execution model: the batch runs in BACKGROUND on the app machine,
+# writing to /tmp/coverage-batch-<run_id>.log (+ .exit with the exit
+# code); the workflow polls with short execs until the exit file
+# appears, then prints the full log. A single synchronous
+# `flyctl machine exec` dies with HTTP 408 after ~66s regardless of
+# --timeout (observed twice on fill-holes apply=true, 11 Dec 2026:
+# the remote command kept applying work but the workflow saw only
+# the 408 and lost the per-cell outcomes). Short targeted fetches
+# stay synchronous; this batch does not fit in one exec.
+
+name: Coverage holes + discovery batch (background + polling)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "diagnose | fill-holes | discovery"
+        required: true
+        default: "diagnose"
+        type: choice
+        options:
+          - diagnose
+          - fill-holes
+          - discovery
+      apply:
+        description: "Actually fetch candidates (off = dry-run)"
+        required: true
+        default: false
+        type: boolean
+      max_fragrances:
+        description: "Discovery only: fragrances in this block"
+        required: true
+        default: "5"
+        type: string
+      max_cells:
+        description: "Fill-holes only: (store, fragrance) targets per run (small chunk)"
+        required: true
+        default: "5"
+        type: string
+      max_minutes:
+        description: "Stop starting new targets after this many minutes"
+        required: true
+        default: "3"
+        type: string
+      offset:
+              description: "Fill-holes only: skip this many targets (rotate chunks)"
+              required: true
+              default: "0"
+              type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-coverage-discovery-batch
+  cancel-in-progress: false
+
+jobs:
+  batch:
+    name: Coverage/discovery batch
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      MODE: ${{ inputs.mode }}
+      APPLY: ${{ inputs.apply }}
+      MAX_FRAGRANCES: ${{ inputs.max_fragrances }}
+      MAX_CELLS: ${{ inputs.max_cells }}
+      MAX_MINUTES: ${{ inputs.max_minutes }}
+      OFFSET: ${{ inputs.offset }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Run batch in background on the app machine and poll
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$FLY_API_TOKEN" || {
+            echo "::error::FLY_API_TOKEN repository secret is missing."
+            exit 1
+          }
+          case "$MODE" in diagnose|fill-holes|discovery) ;; *)
+            echo "::error::Invalid mode $MODE"; exit 1;; esac
+          case "$MAX_FRAGRANCES" in ''|*[!0-9]*)
+            echo "::error::max_fragrances must be a positive integer"; exit 1;; esac
+          case "$MAX_CELLS" in ''|*[!0-9]*)
+            echo "::error::max_cells must be a positive integer"; exit 1;; esac
+          case "$MAX_MINUTES" in ''|*[!0-9.]*)
+            echo "::error::max_minutes must be a positive number"; exit 1;; esac
+          case "$OFFSET" in ''|*[!0-9]*)
+            echo "::error::offset must be a non-negative integer"; exit 1;; esac
+          machine_id="$(flyctl machine list --app scenthunter --json | python3 -c 'import json,sys; ms=json.load(sys.stdin); s=[m for m in ms if m.get("state")=="started" and m.get("config",{}).get("metadata",{}).get("fly_process_group")=="app"]; print(s[0]["id"] if s else "")')"
+          test -n "$machine_id" || {
+            echo "::error::No started app machine; visit https://scenthunter.fly.dev to wake it, then re-run."
+            exit 1
+          }
+          apply_flag=""
+          if [ "$APPLY" = "true" ]; then apply_flag="--apply"; fi
+          log_file="/tmp/coverage-batch-${GITHUB_RUN_ID}.log"
+          exit_file="/tmp/coverage-batch-${GITHUB_RUN_ID}.exit"
+          # Launcher script for the machine, base64 to avoid quoting
+          # traps through flyctl machine exec. -u: unbuffered output
+          # so the log grows while the batch runs.
+          launcher="$(cat <<EOF
+          #!/bin/sh
+          cd /app/backend || { echo 97 > "$exit_file"; exit 97; }
+          /app/.venv/bin/python -u scripts/coverage_discovery_batch.py $MODE $apply_flag --max-fragrances $MAX_FRAGRANCES --max-cells $MAX_CELLS --max-minutes $MAX_MINUTES --offset $OFFSET > "$log_file" 2>&1
+          echo \$? > "$exit_file"
+          EOF
+          )"
+          launcher_b64="$(printf '%s\n' "$launcher" | base64 -w0)"
+          echo "Launching batch in background on machine $machine_id (mode=$MODE apply=$APPLY); log=$log_file"
+          flyctl machine exec "$machine_id" \
+            "sh -c 'echo $launcher_b64 | base64 -d > /tmp/coverage-batch-launcher.sh && rm -f $exit_file $log_file && nohup sh /tmp/coverage-batch-launcher.sh >/dev/null 2>&1 </dev/null & echo launched'" \
+            --app scenthunter --timeout 60
+          # Poll with short execs until the exit file appears.
+          # Deadline 25 minutes; transient exec failures are retried,
+          # the batch keeps running on the machine regardless.
+          deadline=$(( $(date +%s) + 600 ))
+          poll_failures=0
+          while :; do
+            # Keepalive: fly.toml auto_stop_machines="stop" with
+            # min_machines_running=0 stops the machine after a few
+            # minutes without HTTP traffic, killing the background
+            # batch (observed twice 11 Dec 2026, contact lost after
+            # ~4 min of exec polling; exec is not HTTP traffic).
+            curl -fsS -o /dev/null --max-time 15 https://scenthunter.fly.dev/ || true
+            sleep 20
+            state="$(flyctl machine exec "$machine_id" \
+              "sh -c 'cat $exit_file 2>/dev/null || echo RUNNING'" \
+              --app scenthunter --timeout 60 2>/dev/null | tr -d '[:space:]')" || state=""
+            case "$state" in
+              RUNNING)
+                poll_failures=0
+                echo "Batch still running ($(date -u +%H:%M:%S) UTC)..."
+                ;;
+              ''|*[!0-9]*)
+                poll_failures=$((poll_failures + 1))
+                echo "Poll failed ($poll_failures in a row); batch state unknown, retrying..."
+                if [ "$poll_failures" -ge 10 ]; then
+                  echo "::error::Lost contact with the app machine while polling; the batch may still be running there. Check $log_file on the machine, then re-run diagnose."
+                  exit 1
+                fi
+                ;;
+              *)
+                echo "Batch finished with exit code $state; full log follows."
+                break
+                ;;
+            esac
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Batch did not finish within 10 minutes; it may still be running on the machine. Partial log follows."
+              flyctl machine exec "$machine_id" "sh -c 'cat $log_file 2>/dev/null || true'" \
+                --app scenthunter --timeout 60 || true
+              exit 1
+            fi
+          done
+          remote_output="$(flyctl machine exec "$machine_id" \
+            "sh -c 'cat $log_file'" --app scenthunter --timeout 60)"
+          printf '%s\n' "$remote_output"
+          if [ "$state" != "0" ]; then
+            echo "Remote batch exited with code $state." >&2
+            exit 1
+          fi
+          if [ "$MODE" != "diagnose" ]; then
+            grep -Fq "COVERAGE_DISCOVERY_BATCH=PASS" <<< "$remote_output" || {
+              echo "Remote batch did not complete successfully." >&2
+              exit 1
+            }
+          fi
+
+      - name: Confirm boundary
+        run: echo "Batch done. Re-run diagnose to read remaining holes; verify live search for promoted offers."

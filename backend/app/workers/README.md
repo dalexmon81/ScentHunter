@@ -70,15 +70,22 @@ transactions, retains bounded error messages and closes each run as
 `completed`, `partial` or `failed`. The helpers never commit on behalf of
 the caller.
 
-## Notino pilot
+## Notino publication policy
 
-The Notino connector reads the authorized CJ/VIV feed snapshot. Discovery
+The Notino connector is API.SH, the single Notino source since Cleanup
+Block 10 (the authorized CJ/VIV feed import was removed). Discovery
 queues one fetch task per retailer product. Fetch stages the original evidence,
 uses the database-native canonical matcher first, and retains the legacy
 catalog matcher only as a conservative fallback through explicit persisted ID
 maps. Publication requires a resolved canonical UUID, explicit currency
 provenance, valid positive price, valid URL and explicit stock. Unmatched or
 ambiguous products remain in staging.
+
+Public catalog search exposes Notino offers only when their persisted source is
+`api_sh_notino` (API.SH connector) or `notino_public_storefront` (direct
+storefront capture). Historical CJ/VIV feed rows are intentionally quarantined,
+even if their old feed timestamps appear recent. Search always returns the
+direct retailer product URL, never an affiliate redirect.
 
 The pilot catalog must explicitly seed the `notino-fr` store before discovery.
 To add only the missing store row (without re-importing canonical identities):
@@ -89,7 +96,7 @@ python scripts/seed_notino_store.py --confirm
 ```
 
 The command is idempotent, refuses to reactivate an inactive or quarantined row,
-and does not contact the CJ feed. The broader catalog seed remains available
+and does not contact any feed. The broader catalog seed remains available
 as `seed_catalog.py --apply --seed-notino-store`.
 
 After shared PostgreSQL, Redis and a separate worker are ready, the first

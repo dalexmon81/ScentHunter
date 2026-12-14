@@ -1,0 +1,1 @@
+{"enabled":false,"max_batch":200,"note":"Dry-run CLI only; seed via supplemental additions format after review of counts.","tier_a":"gtin_gs1_valid_perfumemarket_perfume_only_or_2_retailers","tier_b":"review_queue_only_never_auto_seed"}

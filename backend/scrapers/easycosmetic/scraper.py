@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from app.catalog.normalization import extract_concentration
 from urllib.parse import parse_qs, quote_plus, urljoin, urlparse
 
 import requests
@@ -580,23 +583,27 @@ def _extract_brand(product_json: Dict[str, Any]) -> str:
 
     return _clean(brand)
 
-def _brand_from_product_url(url: str) -> str:
-    """Use Easycosmetic's first product-path segment as a fallback brand hint.
 
-    This is retailer taxonomy evidence, not an automatic catalog match: the
-    canonical matcher still requires an exact known brand/fragrance/variant.
-    """
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if host not in {"easycosmetic.de", "www.easycosmetic.de"}:
+def _brand_comparison_text(value: str) -> str:
+    """Compare retailer URL slugs and titles without accent-only mismatches."""
+    normalized = _normalise_text(value)
+    decomposed = unicodedata.normalize("NFKD", normalized)
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
+def _brand_from_product_url_title(url: str, name: str) -> str:
+    """Use the URL's brand category only when the visible title repeats it."""
+    try:
+        slug = urlparse(url).path.strip("/").split("/", 1)[0]
+    except ValueError:
         return ""
-    segments = [part for part in parsed.path.split("/") if part]
-    if len(segments) < 2:
+    slug_brand = _clean(slug.replace("-", " ").replace("_", " "))
+    if not slug_brand or not name:
         return ""
-    slug = segments[0]
-    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug, flags=re.I):
-        return ""
-    return " ".join(part.capitalize() for part in slug.split("-"))
+    title_prefix = " ".join(str(name).split()[:len(slug_brand.split())])
+    if _brand_comparison_text(title_prefix) == _brand_comparison_text(slug_brand):
+        return title_prefix
+    return ""
 
 
 def _extract_offer_data(
@@ -626,25 +633,82 @@ def _extract_offer_data(
     return None, "EUR", ""
 
 
-def _availability_from_page(text: str) -> Tuple[Optional[bool], str]:
+def _availability_signals_from_page(text: str) -> Tuple[bool, bool]:
+    """Return (has_in_stock_signal, has_out_of_stock_signal) for page text.
+
+    The whole page is scanned, so both can be present at once: the size
+    selector lists every bottle size and a sold-out size (e.g. the 10 ml
+    mini) renders "Ausverkauft" next to the selected size's "auf Lager"
+    (Azzaro The Most Wanted EDP/Parfum 100 ml, 2026-12-11: page said
+    "auf Lager", offer promoted as out_of_stock). Callers must not let
+    one size's signal decide another size's availability.
+    """
     normalized = _normalise_text(text)
+    # "nicht auf lager" contains "auf lager": remove the negative form
+    # before looking for the positive one.
+    positive_text = normalized.replace("nicht auf lager", " ")
+    has_out = any(
+        marker in normalized
+        for marker in ("nicht auf lager", "ausverkauft", "nicht verfugbar")
+    )
+    # Bare "lieferbar" is not a positive signal: sold-out pages say
+    # "sobald der Artikel wieder lieferbar ist" (Liquid Brun).
+    has_in = any(
+        marker in positive_text
+        for marker in ("auf lager", "sofort lieferbar")
+    )
+    return has_in, has_out
 
-    if "nicht auf lager" in normalized:
-        return False, "Out of stock"
-    if "ausverkauft" in normalized:
-        return False, "Out of stock"
-    if "nicht verfugbar" in normalized:
-        return False, "Unavailable"
-    if "auf lager" in normalized:
-        return True, "In stock"
-    if "sofort lieferbar" in normalized:
-        return True, "In stock"
-    if "lieferbar" in normalized:
-        return True, "Available"
 
-    # Unknown is not the same as in stock. Do not turn a missing stock signal
-    # into a positive availability claim.
+def _availability_from_page(text: str) -> Tuple[Optional[bool], str]:
+    has_in, has_out = _availability_signals_from_page(text)
+
+    if has_out and not has_in:
+        return False, "Out of stock"
+    if has_in and not has_out:
+        return True, "In stock"
+
+    # Both signals (another size is sold out) or neither: the page text
+    # alone does not decide the selected variant. Unknown is not the
+    # same as in stock; structured data for the selected variant, when
+    # present, is the tie-breaker in the caller.
     return None, ""
+
+
+# Keep this list limited to explicit non-fragrance category signals observed in live results.
+NON_FRAGRANCE_PRODUCT_MARKERS = (
+    "make up", "makeup", "cosmetics", "cosmetic", "skincare", "skin care",
+    "face cream", "facial cream", "gesichtscreme", "gesichtspflege", "hautpflege",
+    "body lotion", "body cream", "hand cream", "handcreme", "shampoo",
+    "conditioner", "shower gel", "duschgel", "body wash", "deodorant",
+    "antiperspirant", "mascara", "lipstick", "lip gloss", "lip glow", "lip balm",
+    "foundation", "concealer", "eyeshadow", "eye shadow", "eyeliner",
+    "eye palette", "rosy glow", "crème fine", "creme fine", "crème riche",
+    "creme riche", "hyalushot", "tagescreme", "tagespflege", "pdrn shot",
+    "pdrn-shot", "le sérum", "le serum", "pro-collagen shot",
+    "pro collagen shot", "augenfluid", "retishot", "contour stick",
+    "aftershave spray", "seife", "dreamskin", "mask", "pflegemaske",
+    "luminizer", "highlighter", "illuminator", "star filter",
+    "spezialprodukt", "serum", "serum yeux", "augenserum", "dermo system",
+    "nail polish", "nagellack", "sunscreen", "sun cream", "sonnencreme",
+    "aftershave balm", "after shave balm", "aftershave lotion", "after shave lotion", "rasiergel",
+    "scented candle", "candle", "duftkerze", "kerze", "vela aromatica", "bougie",
+)
+
+
+def _is_non_fragrance_product(text: str) -> bool:
+    """Reject clearly non-fragrance product categories during perfume discovery.
+
+    Unknown categories remain eligible for the product-page parser; this is a
+    conservative exclusion filter, not a requirement that every perfume title
+    contain the word 'parfum'.
+    """
+    normalized = _normalise_text(text)
+    padded = f" {normalized} "
+    return any(
+        f" {_normalise_text(marker)} " in padded
+        for marker in NON_FRAGRANCE_PRODUCT_MARKERS
+    )
 
 
 def _extract_candidate_links(
@@ -661,6 +725,8 @@ def _extract_candidate_links(
         normalized_candidate_text = _normalise_text(
             f"{text} {url}"
         )
+        if _is_non_fragrance_product(normalized_candidate_text):
+            return
 
         bundle_markers = (
             "box",
@@ -1003,6 +1069,23 @@ def _extract_size_ml(
     has_variant = bool(parse_qs(urlparse(url).query).get("variant"))
 
     if has_variant:
+        # Variant URLs carry the selected size in the slug itself, e.g.
+        # "...-edp-vapo-30ml.aspx?variant=84322" (title has no size:
+        # "Ariana Grande R.E.M. Eau de Parfum Spray"). That slug is
+        # variant-specific evidence, unlike generic page text listing
+        # every size. Without it size_ml stayed None and the offer
+        # pending incomplete_variant_identity (discovery run #26).
+        slug_text = urlparse(url).path.replace("-", " ")
+        slug_sizes = {
+            parse_size(match.group(0))
+            for match in re.finditer(
+                r"(?<!\d)\d{1,4}(?:[.,]\d{1,2})?\s*"
+                r"(?:ml|milliliter|millilitre|liter|litre|l)\b",
+                slug_text, flags=re.I,
+            )
+        } - {None}
+        if len(slug_sizes) == 1:
+            return slug_sizes.pop()
         # The .de storefront often omits the selected article number from
         # visible text, while the selected main product image contains the
         # bottle size in its alt text or filename (for example "-10ml.png").
@@ -1151,8 +1234,10 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
         price, currency, availability = _extract_offer_data(product_json)
         image = _extract_image_url(product_json.get("image"))
 
+    # Some Easycosmetic product JSON-LD omits brand. Recover it only when the
+    # first URL category exactly matches the beginning of the visible H1.
     if not brand:
-        brand = _brand_from_product_url(url)
+        brand = _brand_from_product_url_title(url, name)
 
     if not image:
         image = _extract_page_image(soup, name)
@@ -1170,7 +1255,20 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
     page_available, page_availability = _availability_from_page(page_text)
 
     available = page_available
-    if availability:
+    if page_available is False:
+        # An explicit visible sold-out signal ("Ausverkauft") must not be
+        # overridden by structured data: JSON-LD can be cached or describe
+        # another variant/offer on the same page (Liquid Brun, 2026-12-11:
+        # page Ausverkauft/OutOfStock, evidence promoted as in_stock).
+        availability = page_availability
+    elif page_available is True:
+        # Symmetric rule: an unambiguous visible "auf Lager" must not be
+        # overridden by structured data either. When the page carries
+        # both signals (another size sold out), page_available is None
+        # and the selected variant's structured availability below
+        # decides instead.
+        availability = page_availability
+    elif availability:
         normalized = _normalise_text(availability)
         # Schema.org availability often arrives as a URL, e.g.
         # https://schema.org/OutOfStock. Normalization turns that into tokens
@@ -1214,18 +1312,28 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
             available = None
             availability = "Preorder"
         else:
-            # Preserve an unknown signal as unknown instead of trusting a
-            # potentially contradictory page-text heuristic.
-            available = None
+            # Unknown structured availability must not erase an explicit
+            # page signal; fall back to the page reading.
+            available = page_available
+            availability = page_availability
     else:
         availability = page_availability
 
     if not name:
         return None
 
+    # Search-page filtering is not enough: queued URLs and direct callers can
+    # bypass it. Enforce the fragrance-only boundary on every parsed product.
+    if _is_non_fragrance_product(f"{name} {url}"):
+        return None
+
     size_ml = _extract_size_ml(
         soup, name, url, image, product_json=product_json
     )
+    # Use only the selected product H1 as concentration evidence. The page body
+    # can contain recommendations with different concentrations and must not
+    # bleed into this variant's canonical identity.
+    concentration = extract_concentration(name, market="DE")
     if product_json:
         # Some Easycosmetic Product objects expose multiple images. Select the
         # one matching the parsed bottle size instead of blindly taking index 0.
@@ -1246,6 +1354,7 @@ def _parse_product_html(url: str, html: str) -> Optional[Dict[str, Any]]:
         "availability": availability,
         "image": image,
         "size_ml": size_ml,
+        "concentration": concentration,
         "url": url,
         # Keep structured source evidence so catalog ingestion can distinguish
         # an explicit ISO currency from the parser's EUR fallback.

@@ -1,4 +1,5 @@
 import json
+import time
 import re
 import unicodedata
 import uuid
@@ -19,6 +20,7 @@ SEARCH_ENDPOINTS = (
 )
 TIMEOUT = 7
 DISCOVERY_TIMEOUT = 7
+DISCOVERY_TIMEOUT_SECONDS = 60  # total budget for all operator-approved discovery queries
 PRODUCT_WORKERS = 6
 MAX_CANDIDATES = 40
 MAX_SITEMAP_CANDIDATES = 40
@@ -220,19 +222,67 @@ CONCENTRATION_RULES = (
 )
 
 
+_CONCENTRATION_LABEL_RE = re.compile(
+    r"\b(?:concentration|concentracion|concentrazione|konzentration|"
+    r"concentratie)\s*[:\-]?\s*"
+    r"(extrait\s+(?:de\s+)?parfum|eau\s+de\s+parfum|eau\s+de\s+toilette|"
+    r"eau\s+de\s+cologne|edp|edt|edc|parfum)\b"
+)
+
+_CONCENTRATION_VALUE_LABELS = {
+    "edp": "Eau de Parfum",
+    "edt": "Eau de Toilette",
+    "edc": "Eau de Cologne",
+}
+
+
 def extract_concentration(*texts):
+    """Extract the product's own concentration, not page-wide bleed.
+
+    Callers pass (title, full page text). The full page also contains
+    navigation, category and cross-sell text, and the rule order checks
+    "Extrait" first: a stray "extrait" anywhere on the page used to label
+    an Eau de Parfum product as "Extrait de Parfum" (Liquid Brun,
+    2026-12-11: re-fetch blocked by
+    retailer_identity_metadata_conflict:concentration). Product-scoped
+    evidence wins: an explicit "Concentration: ..." field, then the
+    title. Page-wide text is only trusted when it names exactly one
+    concentration; ambiguous page-wide evidence stays unknown rather
+    than guessing the wrong one.
+    """
     normalized = norm(
         " ".join(str(text or "") for text in texts)
     )
 
+    labeled = _CONCENTRATION_LABEL_RE.search(normalized)
+    if labeled:
+        value = labeled.group(1)
+        label = _CONCENTRATION_VALUE_LABELS.get(value)
+        if label is None:
+            for candidate, patterns in CONCENTRATION_RULES:
+                if any(re.search(pattern, value) for pattern in patterns):
+                    label = candidate
+                    break
+        if label is not None:
+            return label, "product_text"
+
+    title = norm(str(texts[0] or "")) if texts else ""
     for label, patterns in CONCENTRATION_RULES:
-        for pattern in patterns:
-            if re.search(
-                pattern,
-                normalized,
-                re.I,
-            ):
-                return label, "product_text"
+        if any(re.search(pattern, title) for pattern in patterns):
+            return label, "product_text"
+
+    found = [
+        label
+        for label, patterns in CONCENTRATION_RULES
+        if any(re.search(pattern, normalized) for pattern in patterns)
+    ]
+    # "Parfum" alone is a substring of every other label; it only counts
+    # as its own concentration when nothing more specific is present.
+    specific = [label for label in found if label != "Parfum"]
+    if len(specific) == 1:
+        return specific[0], "product_text"
+    if not specific and found:
+        return "Parfum", "product_text"
 
     return None, None
 
@@ -627,6 +677,16 @@ def availability_from_product_page(soup, jsonld_offer=None):
         "producto no disponible",
         "producto agotado",
         "articulo agotado",
+        # English storefront (/en/ URLs): "Product out of stock. Do you
+        # want us to let you know when it's available?" (Liquid Brun page,
+        # 2026-12-11). Without these, an English out-of-stock page fell
+        # through to the cross-sell "Add to cart" buttons below.
+        "product out of stock",
+        "this product is not available",
+        "product not available",
+        # Italian storefront (/it/ URLs).
+        "prodotto non disponibile",
+        "prodotto esaurito",
     )
     if any(marker in product_text for marker in unavailable_markers):
         return "out_of_stock", "sabina_product_unavailable_message"
@@ -694,6 +754,13 @@ def availability_from_product_page(soup, jsonld_offer=None):
                 has_disabled_purchase = True
             else:
                 has_purchase = True
+
+    # An explicit structured OutOfStock signal must not be overridden by a
+    # generic purchase control: purchase_roots spans the whole <main>, so
+    # cross-sell "Add to cart" buttons ("Customers who buy this item also
+    # bought") otherwise mark a sold-out product as in_stock.
+    if explicit_out_of_stock:
+        return "out_of_stock", "sabina_html_availability"
 
     if has_purchase:
         return "in_stock", "sabina_purchase_control"
@@ -1784,7 +1851,7 @@ def _fetch_candidate(url, query, authoritative_search=False):
         local_session.close()
 
 
-def search(query):
+def search(query, deadline=None):
     query = clean(query)
 
     if not query:
@@ -1793,7 +1860,11 @@ def search(query):
     session = requests.Session()
 
     try:
+        if deadline is not None and time.time() >= deadline:
+            raise requests.Timeout("Sabina discovery deadline expired before search")
         candidates = _discover_product_candidates(session, query)
+        # Finish this already-started query and let the connector stop before
+        # starting another one; this preserves partial results at the deadline.
         if not candidates:
             return []
 
@@ -1839,7 +1910,7 @@ def search(query):
         session.close()
 
 
-def search_stream(query, emit=None):
+def search_stream(query, emit=None, deadline=None):
     """
     Return the common ScentHunter scraper contract.
 
@@ -1861,7 +1932,7 @@ def search_stream(query, emit=None):
         return report
 
     try:
-        rows = search(query)
+        rows = search(query, deadline=deadline)
     except requests.Timeout as exc:
         return {
             "status": "timeout",

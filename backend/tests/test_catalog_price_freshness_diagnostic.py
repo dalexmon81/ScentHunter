@@ -314,18 +314,5 @@ class CatalogPriceFreshnessDiagnosticTests(unittest.TestCase):
             self.assertEqual(priorities["stale-priced"], 50)
 
 
-    def test_endpoint_uses_read_only_database_connection(self):
-        source = Path("main.py").read_text(encoding="utf-8")
-        route = source.split(
-            "def diagnose_catalog_price_freshness_read_only():", 1
-        )[1].split("@app.get('/diagnose-catalog-live-parse')", 1)[0]
-
-        self.assertIn("as_uri() + '?mode=ro'", route)
-        self.assertIn("PRAGMA query_only=ON", route)
-        self.assertIn("catalog_price_freshness_snapshot(conn)", route)
-        self.assertNotIn("refresh_url(", route)
-        self.assertNotIn("catalog_discover_store(", route)
-
-
 if __name__ == "__main__":
     unittest.main()

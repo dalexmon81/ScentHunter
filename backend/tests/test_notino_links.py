@@ -13,10 +13,6 @@ class NotinoLinkBoundaryTests(unittest.TestCase):
         from app.connectors.base import StoreConnector as direct
         self.assertIs(exported, direct)
 
-    def test_legacy_feed_module_reexports_the_same_url_validator(self):
-        from scrapers.notino.affiliate_feed import validated_cj_offer_url as legacy_validator
-        self.assertIs(legacy_validator, validated_cj_offer_url)
-
     def test_pure_link_import_does_not_eagerly_import_retailer_scraper(self):
         code = (
             "import sys; "

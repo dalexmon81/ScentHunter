@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -71,7 +72,7 @@ def _seed_real_catalog(db_url):
 def _real_bplatz_components():
     from scrapers.bplatz.scraper import parse_product_html
     from scenthunter_next_engine.next_engine_service import NextEngineService
-    from scenthunter_next_engine.offer_normalizer import normalize_offer
+    from app.offers.normalization import normalize_offer
 
     fixture = ROOT / "tests/fixtures/bplatz/liquid-brun-54015243419916.raw.html"
     meta = json.loads((ROOT / "tests/fixtures/bplatz/liquid-brun-54015243419916.meta.json").read_text())
@@ -125,7 +126,7 @@ def test_alembic_0002_migration_creates_required_schema(tmp_path):
         assert "ingestion_raw_id" in offer_columns
         with engine.connect() as connection:
             revision = connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
-        assert revision == "0007_catalog_identity"
+        assert revision == "0009_automation_state"
         print("ALEMBIC_REVISION=0004_variant_mini")
         print("MIGRATION_TABLES=OK")
     finally:
@@ -264,12 +265,6 @@ def test_invalid_offer_fields_block_promotion_after_real_legacy_resolution(tmp_p
 
 
 
-
-def test_legacy_bplatz_adapter_is_a_compatibility_reexport():
-    from app.services.bplatz_phase2_adapter import persist_bplatz_record as legacy_adapter
-    from app.offers.bplatz_adapter import persist_bplatz_record as canonical_adapter
-    assert legacy_adapter is canonical_adapter
-
 def test_bplatz_phase2_adapter_runs_real_persistence_contract(tmp_path):
     from app.offers.bplatz_adapter import persist_bplatz_record
     from scenthunter_next_engine.next_engine_service import NextEngineService
@@ -292,6 +287,13 @@ def test_bplatz_phase2_adapter_runs_real_persistence_contract(tmp_path):
             assert result.fragrance_id is not None
             assert result.product_variant_id is not None
             assert result.reason is None
+            expected = resolve_legacy_ids(
+                session, legacy_product_id=group.canonical_product_id,
+                legacy_variant_id=group.canonical_variant_id,
+            )
+            assert expected is not None
+            assert result.fragrance_id == expected.fragrance_id
+            assert result.product_variant_id == expected.product_variant_id
 
         with Session(engine) as session:
             offer = session.get(Offer, result.offer_id)
@@ -309,8 +311,11 @@ def test_bplatz_phase2_adapter_runs_real_persistence_contract(tmp_path):
                 "Bplatz", "bplatz.de", "DE", "EUR", "active",
             )
             assert raw is not None and raw.status == "promoted"
-            assert raw.legacy_product_id == group.canonical_product_id
-            assert raw.legacy_variant_id == group.canonical_variant_id
+            # Seed format flags now let the canonical matcher resolve this
+            # record directly, so no legacy-matcher provenance is recorded.
+            assert raw.match_method != "bplatz_legacy_fallback"
+            assert raw.legacy_product_id is None
+            assert raw.legacy_variant_id is None
             assert session.scalar(select(PriceHistory).where(
                 PriceHistory.offer_id == result.offer_id
             )) is not None
@@ -686,7 +691,7 @@ def test_normal_bplatz_hydration_worker_logs_only_after_phase2_persistence(
 
 
 def test_notino_connector_record_uses_shared_phase2_persistence_and_search(tmp_path):
-    from app.connectors.notino_feed import NotinoAffiliateFeedConnector
+    from app.connectors.notino_apish import NotinoApiShConnector
     from app.search.catalog import search_catalog
     from app.offers.ingestion import persist_connector_record
     from scenthunter_next_engine.next_engine_service import NextEngineService
@@ -695,7 +700,7 @@ def test_notino_connector_record_uses_shared_phase2_persistence_and_search(tmp_p
     engine, db_url, _ = _migrated_database(tmp_path)
     try:
         _seed_real_catalog(db_url)
-        connector = NotinoAffiliateFeedConnector(feed_loader=lambda: b"<rss/>")
+        connector = NotinoApiShConnector(api_key="test")
         matcher = NextEngineService.from_catalog_file(BACKEND / "product_catalog.json")
         raw = {
             "external_product_id": "notino-liquid-brun-fixture-001",
@@ -710,7 +715,12 @@ def test_notino_connector_record_uses_shared_phase2_persistence_and_search(tmp_p
             "availability": "in_stock",
             "product_url": "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/",
             "url": "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/",
-            "source": "authorized_cj_viv_xml_feed",
+            "source": "api_sh_notino",
+            # A realistic API.SH observation: the provider-observed fetch
+            # time is what the search freshness gate reads for api_sh_notino
+            # rows (provider_fetched_at, not source_updated_at).
+            "provider_cached": False,
+            "provider_fetched_at": datetime.now(timezone.utc).isoformat(),
             "raw_xml": "<item><title>French Avenue Liquid Brun</title></item>",
         }
 
@@ -741,7 +751,7 @@ def test_notino_connector_record_uses_shared_phase2_persistence_and_search(tmp_p
 
 
 def test_connector_persistence_does_not_publish_defaulted_currency(tmp_path):
-    from app.connectors.notino_feed import NotinoAffiliateFeedConnector
+    from app.connectors.notino_apish import NotinoApiShConnector
     from app.offers.ingestion import persist_connector_record
     from scenthunter_next_engine.next_engine_service import NextEngineService
 
@@ -749,7 +759,7 @@ def test_connector_persistence_does_not_publish_defaulted_currency(tmp_path):
     engine, db_url, _ = _migrated_database(tmp_path)
     try:
         _seed_real_catalog(db_url)
-        connector = NotinoAffiliateFeedConnector(feed_loader=lambda: b"<rss/>")
+        connector = NotinoApiShConnector(api_key="test")
         matcher = NextEngineService.from_catalog_file(BACKEND / "product_catalog.json")
         raw = {
             "external_product_id": "notino-currency-unknown-001",
@@ -764,7 +774,7 @@ def test_connector_persistence_does_not_publish_defaulted_currency(tmp_path):
             "availability": "in_stock",
             "product_url": "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/",
             "url": "https://www.notino.fr/french-avenue/liquid-brun-eau-de-parfum-mixte/p-16289640/",
-            "source": "authorized_cj_viv_xml_feed",
+            "source": "api_sh_notino",
         }
         with Session(engine) as session, session.begin():
             store = Store(
@@ -779,6 +789,6 @@ def test_connector_persistence_does_not_publish_defaulted_currency(tmp_path):
             )
             assert result.status == "matched"
             assert result.offer_id is None
-            assert result.reason == "currency_not_explicit_in_source"
+            assert result.reason == "currency_not_explicit"
     finally:
         engine.dispose()

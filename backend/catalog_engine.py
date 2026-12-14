@@ -1589,13 +1589,13 @@ def _store_allowed_variant_url(store, raw_url, base_url=None):
 def _notino_variant_url(raw_url, product_url):
     """Preserve validated CJ attribution without widening retailer host rules."""
     try:
-        from scrapers.notino.affiliate_feed import (
+        from app.connectors.notino_links import (
             _canonical_notino_product_url, validated_cj_offer_url,
         )
     except ModuleNotFoundError as exc:
-        if exc.name != 'scrapers':
+        if exc.name != 'app':
             raise
-        from backend.scrapers.notino.affiliate_feed import (
+        from backend.app.connectors.notino_links import (
             _canonical_notino_product_url, validated_cj_offer_url,
         )
 
@@ -3399,39 +3399,16 @@ def _set_sync_state(store, status, started_at=None, finished_at=None, discovered
 def discover_store(store):
     """Refresh active retailer discovery; disabled marketplaces are never crawled."""
     started_at = time.time()
-    notino_feed_error = None
     if store == 'notino':
-        # The authenticated CJ feed has one production writer: the dedicated
-        # Notino CJ Feed Import workflow. Importing it again from the app's
-        # startup/bootstrap discovery pool races that workflow for the same
-        # SQLite writer lock and can leave both imports incomplete.
-        # Keep discovery read-only here; the workflow owns scheduled and
-        # post-deploy feed publication.
-        conn = db()
-        try:
-            last_feed = conn.execute(
-                "SELECT status, finished_at, discovered_count FROM sync_state WHERE store=?",
-                (store,),
-            ).fetchone()
-        finally:
-            conn.close()
-        if (
-            last_feed
-            and last_feed['status'] == 'FEED_IMPORTED'
-            and last_feed['finished_at'] is not None
-            and started_at - float(last_feed['finished_at']) < 23 * 60 * 60
-        ):
-            return {
-                'status': 'FEED_RECENT',
-                'count': int(last_feed['discovered_count'] or 0),
-                'source': 'cj_viv_authorized_xml',
-                'next_refresh_after': float(last_feed['finished_at']) + 23 * 60 * 60,
-            }
+        # Notino discovery is owned by the PostgreSQL worker through API.SH,
+        # the single Notino source since Cleanup Block 10. The authorized
+        # CJ/VIV feed import and its workflow were removed; this legacy
+        # SQLite discovery pool must never crawl Notino on its own.
         return {
             'status': 'FEED_IMPORT_MANAGED_EXTERNALLY',
             'count': 0,
-            'source': 'cj_viv_authorized_xml',
-            'reason': 'dedicated_notino_cj_feed_workflow',
+            'source': 'api_sh_notino',
+            'reason': 'postgres_worker_owns_notino_discovery',
         }
     # Persist state BEFORE network work so a slow/failing store is never falsely NOT_SYNCED.
     _set_sync_state(store, 'DISCOVERY_RUNNING', started_at=started_at, error='discovery_started')
@@ -3609,11 +3586,6 @@ def discover_store(store):
 
     details=[]
     if sitemap_errors: details.append('sitemap_warnings='+' | '.join(sitemap_errors[:8]))
-    if notino_feed_error:
-        # FeedImportError contains aggregate-only parser rejection counters;
-        # retain the complete bounded summary so the production monitor can
-        # distinguish missing fields from a feed transport/access failure.
-        details.append('notino_feed=' + str(notino_feed_error)[:512])
     if deloox_graph is not None:
         details.append(
             f'deloox_category_graph=visited:{deloox_graph["visited"]};'
@@ -4214,7 +4186,7 @@ def _maybe_persist_bplatz_phase2(item, url):
             "legacy_product_id_map", "legacy_variant_id_map",
         }
         missing = sorted(required_tables - tables)
-        if revision not in {"0002_ingestion_raw", "0003_store_domain", "0004_variant_mini", "0005_connector_quarantine", "0006_postgres_ingestion_queue", "0007_catalog_identity"} or missing:
+        if revision not in {"0002_ingestion_raw", "0003_store_domain", "0004_variant_mini", "0005_connector_quarantine", "0006_postgres_ingestion_queue", "0007_catalog_identity", "0008_remove_dead_run_tables", "0009_automation_state"} or missing:
             print(
                 f"BPLATZ_PHASE2_SKIPPED reason=schema_not_ready "
                 f"revision={revision!r} missing_tables={missing}", flush=True,
@@ -4440,6 +4412,49 @@ def refresh_url(store, url):
         except Exception:
             parser_available = False
 
+        # Notino's destination identity guard must run independently of
+        # parser discovery. If the retailer adapter cannot be imported (or
+        # returns no product), a related JSON-LD perfume must never override
+        # an H1 that identifies a deodorant, shower gel, set, etc.
+        notino_non_perfume_rejection = False
+        if store == 'notino':
+            try:
+                notino_parser = importlib.import_module('scrapers.notino.scraper')
+                marker_check = getattr(notino_parser, '_has_non_perfume_marker', None)
+                soup = BeautifulSoup(data or b'', 'html.parser')
+                h1 = soup.find('h1')
+                h1_text = h1.get_text(' ', strip=True) if h1 else ''
+                if h1_text and callable(marker_check):
+                    notino_non_perfume_rejection = bool(marker_check(h1_text))
+                elif h1_text:
+                    # Fail closed even if the retailer adapter module is not
+                    # importable in this runtime. Normalize accents/punctuation
+                    # before checking destination product-type markers.
+                    normalized_h1 = unicodedata.normalize(
+                        'NFKD', h1_text.casefold()
+                    )
+                    normalized_h1 = ''.join(
+                        ch for ch in normalized_h1
+                        if not unicodedata.combining(ch)
+                    )
+                    normalized_h1 = re.sub(r'[^a-z0-9]+', ' ', normalized_h1)
+                    non_perfume_terms = (
+                        'deodorant', 'deo spray', 'shower gel', 'body wash',
+                        'body lotion', 'body cream', 'aftershave', 'after shave',
+                        'gift set', 'discovery set', 'fragrance set', 'coffret',
+                        'tester', 'testeur', 'shampoo',
+                    )
+                    notino_non_perfume_rejection = any(
+                        f' {term} ' in f' {normalized_h1} '
+                        for term in non_perfume_terms
+                    )
+            except Exception as exc:
+                print(
+                    f'NOTINO IDENTITY GUARD ERROR url={url!r} '
+                    f'error={type(exc).__name__}:{exc}',
+                    flush=True,
+                )
+
         if parser_available:
             try:
                 item = _secondary_store_parser(store, final, url, html_data=data)
@@ -4447,11 +4462,11 @@ def refresh_url(store, url):
             except Exception as exc:
                 parser_error = f'{type(exc).__name__}:{exc}'
                 item = None
-            if not item or not item.get('name'):
+            if (not item or not item.get('name')) and not notino_non_perfume_rejection:
                 fallback_item = parse_product(store, final, data)
                 if fallback_item and fallback_item.get('name'):
                     item = fallback_item
-        else:
+        elif not notino_non_perfume_rejection:
             item = parse_product(store, final, data)
 
         # Keep the diagnostic flag defined on every parser path. A missing

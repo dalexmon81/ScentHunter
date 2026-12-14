@@ -10,7 +10,7 @@ from pathlib import Path
 
 from backend.scenthunter_next_engine.catalog_repository import CatalogRepository, CatalogFormatError
 from backend.scenthunter_next_engine.models import MatchStatus, OfferMatch, RetailerOffer
-from backend.scenthunter_next_engine.offer_normalizer import normalize_offer, normalize_offers
+from backend.app.offers.normalization import normalize_offer, normalize_offers
 
 
 class OfferNormalizerTests(unittest.TestCase):

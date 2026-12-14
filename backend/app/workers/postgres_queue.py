@@ -22,6 +22,26 @@ STALE_AFTER_SECONDS = 900
 # refresh jobs therefore jump the queue. 1h is far below the 24h
 # offer-freshness gate and far above the 30 min refresh-scheduling interval.
 REFRESH_STARVATION_AFTER_SECONDS = 3600
+# Fairness between queue stages (see claim_next): strict stage priority lets
+# self-seeding discovery starve refresh forever -- every full discover page
+# enqueues the next one, so the discover queue never empties and a refresh
+# job queued on 2026-12-06 was still waiting with 0 attempts three days
+# later. After this many consecutive discover claims the oldest queued
+# refresh gets its turn, then the streak resets.
+REFRESH_FAIRNESS_AFTER_DISCOVER_CLAIMS = 5
+_FAIRNESS_STREAK_KEY = "queue-fairness:discover-streak"
+# Same structural starvation, one stage lower: fetch is priority 2 (after
+# discover 0 and refresh 1), so while the discover queue never empties --
+# and refresh keeps getting its own fair turns -- a fetch job is never
+# claimed at all. The Hawas Kobra fetch queued 2026-12-10 06:52 was still
+# waiting at noon the same day while discover advanced and refresh
+# completed, and the fetch queue sat at ~992 queued / 0 running for hours.
+# After this many consecutive claims that are not a fetch, the oldest
+# queued fetch gets its turn, then the streak resets. A refresh turn still
+# outranks a fetch turn when both are due, because refresh protects the
+# 24h freshness gate of already-published offers.
+FETCH_FAIRNESS_AFTER_NON_FETCH_CLAIMS = 5
+_FAIRNESS_NON_FETCH_STREAK_KEY = "queue-fairness:non-fetch-streak"
 _ALLOWED_STAGES = {"discover", "fetch", "refresh"}
 _metadata = MetaData()
 _jobs = Table(
@@ -40,6 +60,15 @@ _schedule = Table(
     Column("schedule_key", String(200), primary_key=True),
     Column("scheduled_day", String(10), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+# Canonical retailer stores (see app.models.Store): only the id, slug and
+# status columns are needed here, to decide in claim_next whether a queued
+# job's store can do any work at all.
+_stores = Table(
+    "stores", _metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column("slug", String(180), nullable=False),
+    Column("status", String(24), nullable=False),
 )
 
 
@@ -160,6 +189,161 @@ def enqueue_daily_once(schedule_key: str, stage: str, payload: Mapping[str, Any]
         engine.dispose()
 
 
+def _refresh_turn_due(discover_streak: int) -> bool:
+    """True once the worker has claimed this many discover jobs in a row."""
+    return discover_streak >= REFRESH_FAIRNESS_AFTER_DISCOVER_CLAIMS
+
+
+def _fetch_turn_due(non_fetch_streak: int) -> bool:
+    """True once the worker has claimed this many non-fetch jobs in a row."""
+    return non_fetch_streak >= FETCH_FAIRNESS_AFTER_NON_FETCH_CLAIMS
+
+
+def _next_non_fetch_streak(claimed_stage: str, non_fetch_streak: int) -> int:
+    """Advance the consecutive-non-fetch counter after a claim.
+
+    A discover or refresh claim extends the streak; only a fetch claim
+    resets it. Unlike the discover streak, a refresh claim does NOT reset
+    this counter: refresh already gets its own fair turns, and resetting
+    here would let the refresh cadence (one turn every five discovers)
+    keep the fetch streak below its threshold forever.
+    """
+    if claimed_stage == "fetch":
+        return 0
+    return non_fetch_streak + 1
+
+
+def _next_discover_streak(claimed_stage: str, discover_streak: int) -> int:
+    """Advance the consecutive-discover counter after a claim.
+
+    A discover claim extends the streak; any other claimed stage (refresh or
+    fetch) resets it, because claiming a lower-priority stage means the
+    discover backlog was empty at that moment.
+    """
+    if claimed_stage == "discover":
+        return discover_streak + 1
+    return 0
+
+
+def _stage_priority(refresh_due: bool, fetch_due: bool = False):
+    """ORDER BY key for claim_next.
+
+    Normally discover first, refresh second, fetch last. When a refresh turn
+    is due, the oldest queued refresh jumps ahead of discover so a
+    self-seeding discovery backlog cannot starve it forever. When a fetch
+    turn is due, the oldest queued fetch jumps ahead of discover for the
+    same reason. When both turns are due at once, refresh outranks fetch:
+    refresh protects the 24h freshness gate of already-published offers,
+    while fetch creates new ones.
+    """
+    if refresh_due and fetch_due:
+        return case(
+            (_jobs.c.stage == "refresh", 0),
+            (_jobs.c.stage == "fetch", 1),
+            else_=2,
+        )
+    if refresh_due:
+        return case(
+            (_jobs.c.stage == "refresh", 0),
+            (_jobs.c.stage == "discover", 1),
+            else_=2,
+        )
+    if fetch_due:
+        return case(
+            (_jobs.c.stage == "fetch", 0),
+            (_jobs.c.stage == "refresh", 1),
+            else_=2,
+        )
+    return case(
+        (_jobs.c.stage == "discover", 0),
+        (_jobs.c.stage == "refresh", 1),
+        else_=2,
+    )
+
+
+def _read_streak(conn, key: str) -> int:
+    """Read a fairness counter from the schedule ledger.
+
+    Reuses the existing ingestion_queue_schedule table under a dedicated key
+    (no migration): for these keys only, the scheduled_day column holds the
+    count as a decimal string instead of a calendar day. The keys never
+    collide with the per-store fairness keys ("queue-store:<store_id>") or
+    the daily-discovery keys ("schedule:<store>:daily-discovery"), and the
+    claim fairness join only matches "queue-store:" keys. A missing or
+    unreadable row means "no streak yet".
+    """
+    row = conn.execute(
+        select(_schedule.c.scheduled_day)
+        .where(_schedule.c.schedule_key == key)
+    ).scalar_one_or_none()
+    if row is None:
+        return 0
+    try:
+        return max(0, int(str(row).strip()))
+    except ValueError:
+        return 0
+
+
+def _write_streak(conn, key: str, value: int) -> None:
+    conn.execute(pg_insert(_schedule).values(
+        schedule_key=key,
+        scheduled_day=str(value),
+        updated_at=_now(),
+    ).on_conflict_do_update(
+        index_elements=[_schedule.c.schedule_key],
+        set_={"scheduled_day": str(value), "updated_at": _now()},
+    ))
+
+
+def _read_discover_streak(conn) -> int:
+    """Read the consecutive-discover-claim counter from the schedule ledger."""
+    return _read_streak(conn, _FAIRNESS_STREAK_KEY)
+
+
+def _write_discover_streak(conn, discover_streak: int) -> None:
+    _write_streak(conn, _FAIRNESS_STREAK_KEY, discover_streak)
+
+
+def _read_non_fetch_streak(conn) -> int:
+    """Read the consecutive-non-fetch-claim counter from the schedule ledger."""
+    return _read_streak(conn, _FAIRNESS_NON_FETCH_STREAK_KEY)
+
+
+def _write_non_fetch_streak(conn, non_fetch_streak: int) -> None:
+    _write_streak(conn, _FAIRNESS_NON_FETCH_STREAK_KEY, non_fetch_streak)
+
+
+def _store_status_claimable(status: str | None) -> bool:
+    """True when a job for a store with this status may be claimed.
+
+    None means the store row is unknown (no matching row, or no store_id in
+    the payload): claimable, fail closed to the previous behaviour, and let
+    the handler raise as before. Only a known non-active status (for
+    example "quarantined") blocks the claim.
+    """
+    return status is None or status == "active"
+
+
+def _active_store_condition(store_table):
+    """SQL filter: skip jobs whose store exists but is not active.
+
+    Every stage handler (legacy discovery/fetch/refresh and the Notino
+    handlers) raises ValueError before doing any work when the job's store
+    is not active, and that failure is terminal at the first attempt. The
+    fetch queue head is dominated by quarantined stores (diagnosis run
+    #15: notino-fr 82 jobs, bplatz 51), so after the PR #1142 fair claim
+    started working, every fetch turn was spent on a job that failed
+    immediately -- fetch completed stuck at 2081 while failures grew to
+    115. Skipping these jobs in claim_next costs no turn and no attempt:
+    the job stays queued, so it becomes claimable again if the store is
+    reactivated. Nothing is deleted and no store is reactivated here.
+    """
+    return or_(
+        store_table.c.id.is_(None),
+        store_table.c.status == "active",
+    )
+
+
 def claim_next(worker_id: str) -> dict[str, Any] | None:
     _require_postgresql()
     engine = make_engine()
@@ -179,17 +363,40 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
                     _jobs.c.created_at >= minimum_created_at,
                     _jobs.c.stage == "refresh",
                 ))
+            # Refresh fairness: after N consecutive discover claims, the
+            # oldest queued refresh gets its turn even while the discover
+            # queue is non-empty (see REFRESH_FAIRNESS_AFTER_DISCOVER_CLAIMS).
+            # Fetch fairness is the same idea one stage lower: after N
+            # consecutive non-fetch claims, the oldest queued fetch gets
+            # its turn even while discover and refresh keep flowing (see
+            # FETCH_FAIRNESS_AFTER_NON_FETCH_CLAIMS). Both streaks live in
+            # the schedule ledger and are updated in the same transaction
+            # as the claim below.
+            discover_streak = _read_discover_streak(conn)
+            refresh_due = _refresh_turn_due(discover_streak)
+            non_fetch_streak = _read_non_fetch_streak(conn)
+            fetch_due = _fetch_turn_due(non_fetch_streak)
             # The existing schedule table also stores per-retailer claim times.
             # Missing timestamps sort first, so a retailer that has not recently
             # received work gets its turn before one with a large backlog.
             fairness = _schedule.alias("queue_store_fairness")
             store_key = func.concat("queue-store:", func.json_extract_path_text(_jobs.c.payload, "store_id"))
+            # Skip jobs of inactive stores (see _active_store_condition):
+            # their handlers fail terminally at the first attempt, so
+            # claiming them only wastes a worker turn. The store id in the
+            # payload is text; compare it against the uuid cast to text so
+            # a missing or malformed store_id simply finds no store row and
+            # the job stays claimable (fail closed).
+            store = _stores.alias("queue_claim_store")
             row = conn.execute(
                 select(_jobs)
                 .select_from(_jobs.outerjoin(
                     fairness, fairness.c.schedule_key == store_key
+                ).outerjoin(
+                    store,
+                    store.c.id.cast(Text) == func.json_extract_path_text(_jobs.c.payload, "store_id"),
                 ))
-                .where(*conditions)
+                .where(*conditions, _active_store_condition(store))
                 .order_by(
                     # Aged refresh jobs jump the queue: without this, strict
                     # discover-first priority plus self-replenishing discovery
@@ -199,11 +406,7 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
                         ((_jobs.c.stage == "refresh") & (_jobs.c.created_at <= starvation_cutoff), 0),
                         else_=1,
                     ),
-                    case(
-                        (_jobs.c.stage == "discover", 0),
-                        (_jobs.c.stage == "refresh", 1),
-                        else_=2,
-                    ),
+                    _stage_priority(refresh_due, fetch_due),
                     fairness.c.updated_at.asc().nulls_first(),
                     _jobs.c.available_at, _jobs.c.created_at, _jobs.c.id,
                 )
@@ -216,6 +419,12 @@ def claim_next(worker_id: str) -> dict[str, Any] | None:
                 status="running", attempts=_jobs.c.attempts + 1,
                 started_at=now, finished_at=None, worker_id=worker_id, last_error=None,
             ))
+            _write_discover_streak(
+                conn, _next_discover_streak(str(row["stage"]), discover_streak)
+            )
+            _write_non_fetch_streak(
+                conn, _next_non_fetch_streak(str(row["stage"]), non_fetch_streak)
+            )
             store_id = str((row["payload"] or {}).get("store_id") or "").strip()
             if store_id:
                 # Reuse the already-migrated schedule ledger; no schema change

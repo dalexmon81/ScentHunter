@@ -28,13 +28,13 @@ from app.models import (  # noqa: E402
 )
 from app.offers.bplatz_adapter import persist_bplatz_record  # noqa: E402
 from scenthunter_next_engine.next_engine_service import NextEngineService  # noqa: E402
-from scenthunter_next_engine.offer_normalizer import normalize_offer  # noqa: E402
+from app.offers.normalization import normalize_offer  # noqa: E402
 
 
 PRODUCT_URL_PATH = "/products/fragrance-world-liquid-brun-eau-de-parfum-100ml"
 CANONICAL_PRODUCT_ID = "SH-0030"
 CANONICAL_VARIANT_ID = "VAR-f87146c82d167f4c"
-SCHEMA_REVISION = "0007_catalog_identity"
+SCHEMA_REVISION = "0009_automation_state"
 TABLES = (
     "brands", "fragrances", "ingestion_raw", "ingestion_runs",
     "legacy_product_id_map", "legacy_variant_id_map", "match_audit",

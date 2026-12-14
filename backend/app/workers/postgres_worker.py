@@ -8,11 +8,11 @@ import signal
 import socket
 import time
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.exc import SQLAlchemyError
 from app.models import Offer, Store
 from app.connectors.legacy_scrapers import STORE_SLUGS
@@ -34,6 +34,14 @@ def _stop(_signum, _frame):
     _STOP = True
 
 
+def _legacy_discovery_enabled(store_slug: str, env=None) -> bool:
+    """Keep OriOudh legacy discovery opt-in; Shopify activation is separate."""
+    env = os.environ if env is None else env
+    if store_slug == "orioudh":
+        return str(env.get("SCENTHUNTER_ORIOUDH_LEGACY_DISCOVERY_ENABLED", "0")).strip() == "1"
+    return True
+
+
 def _schedule_daily_discovery(session_factory) -> None:
     day = datetime.now(timezone.utc).date().isoformat()
     try:
@@ -49,6 +57,9 @@ def _schedule_daily_discovery(session_factory) -> None:
                 Store.status == "active", Store.slug.in_(tuple(STORE_SLUGS))
             )).all()
         for store_id, slug in stores:
+            if not _legacy_discovery_enabled(slug):
+                log.info("Skipping legacy discovery store=%s; explicit opt-in is disabled", slug)
+                continue
             connector_key = STORE_SLUGS[slug]
             if not os.environ.get("SCENTHUNTER_DISCOVERY_QUERIES_" + connector_key.upper(), "").strip():
                 continue
@@ -72,13 +83,25 @@ def _schedule_active_offer_refresh(session_factory) -> None:
         return
     try:
         with session_factory() as session:
+            # Only offers approaching the 24h publishability expiry need a
+            # refresh job. Enqueueing every active offer every 30 minutes
+            # flooded the queue (60+ queued refreshes on 2026-12-11) and
+            # already-expired backlog starved offers expiring soon, e.g.
+            # Azzaro EDT Intense 100 ml at Parfumzentrum expired unrefreshed.
+            # Offers captured 12-24h ago go first (oldest first); already
+            # expired offers follow, also oldest first.
+            now = datetime.now(timezone.utc)
             rows = session.execute(select(
                 Store.slug, Offer.store_id, Offer.external_product_id, Offer.url
             ).join(Store).where(
                 Store.status == "active", Store.slug.in_(("notino-fr", *tuple(STORE_SLUGS))),
                 Offer.status == "active",
-                Offer.external_product_id.is_not(None)
-            ).order_by(Offer.captured_at.asc()).limit(200)).all()
+                Offer.external_product_id.is_not(None),
+                Offer.captured_at < now - timedelta(hours=12),
+            ).order_by(
+                case((Offer.captured_at >= now - timedelta(hours=24), 0), else_=1),
+                Offer.captured_at.asc(),
+            ).limit(50)).all()  # Fase 0 cap: retailer rate + 1GB machine
         for store_slug, store_id, external_product_id, product_url in rows:
             # Bplatz legacy rows use GTIN as external_product_id; its parser fetches
             # by product URL. Keep canonical identity unchanged and refresh by URL.
@@ -109,6 +132,27 @@ def _stop_heartbeat(stop_event, heartbeat_thread) -> None:
         heartbeat_thread.join(timeout=5)
 
 
+def _automation_loop(session_factory) -> None:
+    """Fase 0: scheduled discovery/fill-holes rotation + daily diagnosis."""
+    from app.workers.automation import (
+        automation_enabled, env_int, run_automation_cycle, run_daily_diagnosis,
+    )
+    if not automation_enabled():
+        log.info("Automation disabled by SCENTHUNTER_AUTOMATION_ENABLED")
+        return
+    cycle_seconds = env_int("SCENTHUNTER_AUTOMATION_CYCLE_MINUTES", 30) * 60
+    while not _STOP:
+        try:
+            run_daily_diagnosis(session_factory)
+            run_automation_cycle(session_factory)
+        except Exception:
+            log.exception("Automation cycle failed; next cycle will retry")
+        for _ in range(cycle_seconds):
+            if _STOP:
+                return
+            time.sleep(1)
+
+
 def main() -> None:
     global _STOP
     signal.signal(signal.SIGTERM, _stop)
@@ -116,6 +160,10 @@ def main() -> None:
     worker_id = f"{socket.gethostname()}:{os.getpid()}"
     session_factory = make_session_factory()
     log.info("PostgreSQL ingestion worker started worker=%s", worker_id)
+    threading.Thread(
+        target=_automation_loop, args=(session_factory,),
+        name="fase0-automation", daemon=True,
+    ).start()
     last_recovery = 0.0
     last_schedule = 0.0
     last_refresh_schedule = 0.0

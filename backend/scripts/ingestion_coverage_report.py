@@ -17,11 +17,48 @@ import json
 from datetime import datetime, timedelta, timezone
 from collections import Counter
 
-from sqlalchemy import func, select
+from sqlalchemy import create_engine, event, func, make_url, select
 from sqlalchemy.orm import Session
 
-from app.db import make_engine
+from app.db import database_url
 from app.models import IngestionRaw, IngestionRun, Offer, Store
+
+
+def _read_only_engine():
+    """Create a PostgreSQL engine whose server-side session is read-only."""
+    url = make_url(database_url())
+    if url.get_backend_name() != "postgresql":
+        raise RuntimeError("Coverage report requires PostgreSQL read-only enforcement.")
+    url = url.update_query_dict({"options": "-c default_transaction_read_only=on"})
+    engine = create_engine(
+        url, pool_pre_ping=True, pool_size=1, max_overflow=0, pool_recycle=1800
+    )
+
+    @event.listens_for(engine, "connect")
+    def _enforce_session_read_only(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("SET default_transaction_read_only = on")
+        finally:
+            cursor.close()
+        dbapi_connection.commit()
+
+    return engine
+
+
+def _verify_read_only(connection) -> None:
+    """Fail closed unless both the session and current transaction are read-only."""
+    session_value = connection.exec_driver_sql(
+        "SHOW default_transaction_read_only"
+    ).scalar()
+    transaction_value = connection.exec_driver_sql(
+        "SHOW transaction_read_only"
+    ).scalar()
+    allowed = {"on", "true", "1"}
+    if str(session_value).lower() not in allowed:
+        raise RuntimeError("PostgreSQL session is not read-only; refusing coverage report.")
+    if str(transaction_value).lower() not in allowed:
+        raise RuntimeError("PostgreSQL transaction is not read-only; refusing coverage report.")
 
 
 def _utc(value: datetime | None) -> datetime | None:
@@ -176,12 +213,19 @@ def main() -> int:
     if isinstance(args.hours, bool) or not 1 <= args.hours <= 24 * 365:
         parser.error("--hours must be between 1 and 8760")
     since = datetime.now(timezone.utc) - timedelta(hours=args.hours)
-    engine = make_engine()
+    engine = _read_only_engine()
     try:
-        with Session(engine) as session:
-            report = build_report(session, since=since)
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 0
+        with engine.connect() as connection:
+            _verify_read_only(connection)
+            try:
+                with Session(bind=connection) as session:
+                    report = build_report(session, since=since)
+                print(json.dumps(report, ensure_ascii=False, indent=2))
+                return 0
+            finally:
+                # Do not leak the session-level read-only flag through a pooler.
+                connection.rollback()
+                connection.exec_driver_sql("SET default_transaction_read_only = off")
     finally:
         engine.dispose()
 

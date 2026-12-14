@@ -91,6 +91,12 @@ GATES = (
     GATE_NOTINO_SOURCE_FRESH_12H,
 )
 
+# Retailers whose coverage holes must surface on their own (owner rule
+# 2026-12-11: every existing format, for every fixed retailer). Deloox is
+# excluded until Passo 4 (JS challenge, never bypass); Notino is gated on
+# API.SH terms; Bplatz is quarantined.
+COVERAGE_STORE_SLUGS = ("sabina-es", "parfumzentrum-de", "easycosmetic-de")
+
 LIQUID_BRUN_GTIN = "6291108730001"
 LIQUID_BRUN_LEGACY_VARIANT_ID = "VAR-f87146c82d167f4c"
 
@@ -377,6 +383,70 @@ def _run_postgresql_diagnosis(engine, now):
         return report
 
 
+def _coverage_matrix(session, eligible):
+    """Catalog variants x fixed retailers: publishable offers per cell.
+
+    The freshness sections above only examine offers that already exist,
+    so a variant with no offer anywhere was invisible and format holes
+    were found by hand on the site. This matrix lists every catalog
+    variant, counts publishable offers per fixed retailer, and names
+    both the variants at zero everywhere and the per-retailer holes
+    where another fixed retailer already proves the format exists.
+    """
+    publishable_by_cell = Counter()
+    for offer, store, _raw in eligible:
+        if store.slug in COVERAGE_STORE_SLUGS and offer.product_variant_id:
+            publishable_by_cell[(offer.product_variant_id, store.slug)] += 1
+
+    variants = []
+    zero_variants = []
+    holes = []
+    for variant, fragrance, brand in session.execute(
+        select(ProductVariant, Fragrance, Brand)
+        .join(Fragrance, ProductVariant.fragrance_id == Fragrance.id)
+        .join(Brand, Fragrance.brand_id == Brand.id)
+        .order_by(Brand.name, Fragrance.name, ProductVariant.concentration,
+                  ProductVariant.size_ml, ProductVariant.id)
+    ).all():
+        cells = {
+            slug: publishable_by_cell.get((variant.id, slug), 0)
+            for slug in COVERAGE_STORE_SLUGS
+        }
+        row = {
+            "product_variant_id": str(variant.id),
+            "brand": brand.name,
+            "fragrance": fragrance.name,
+            "concentration": variant.concentration,
+            "size_ml": variant.size_ml,
+            "is_tester": variant.is_tester,
+            "is_refill": variant.is_refill,
+            "is_gift_set": variant.is_gift_set,
+            "is_mini": variant.is_mini,
+            "publishable_by_store": cells,
+            "publishable_total": sum(cells.values()),
+        }
+        variants.append(row)
+        if row["publishable_total"] == 0:
+            zero_variants.append(row)
+        elif any(count == 0 for count in cells.values()):
+            holes.append(row)
+
+    return {
+        "stores": list(COVERAGE_STORE_SLUGS),
+        "variant_count": len(variants),
+        "variants_with_publishable_offer": len(variants) - len(zero_variants),
+        "variants_at_zero": len(zero_variants),
+        "retailer_holes": len(holes),
+        "hole_cells": sum(
+            1 for row in holes
+            for count in row["publishable_by_store"].values() if count == 0
+        ),
+        "zero_variants": zero_variants,
+        "holes": holes,
+        "variants": variants,
+    }
+
+
 def build_report(session, now):
     # One SELECT for every active offer with its store and raw row; the raw
     # join is outer because an offer without a raw row must still be reported.
@@ -490,6 +560,7 @@ def build_report(session, now):
                 **_spot_check(set(hawas_ids), offer_rows),
             },
         },
+        "coverage": _coverage_matrix(session, eligible),
         "offers": offer_rows,
     }
 
@@ -521,6 +592,20 @@ def main() -> int:
         print(
             "SUMMARY top failing gates: "
             + ", ".join(f"{gate}={count}" for gate, count in top_gates),
+            file=sys.stderr,
+        )
+        coverage = report["coverage"]
+        print(
+            "SUMMARY coverage stores={stores} variants={variants} "
+            "with_publishable={with_pub} at_zero={zero} "
+            "retailer_holes={holes} hole_cells={cells}".format(
+                stores=",".join(coverage["stores"]),
+                variants=coverage["variant_count"],
+                with_pub=coverage["variants_with_publishable_offer"],
+                zero=coverage["variants_at_zero"],
+                holes=coverage["retailer_holes"],
+                cells=coverage["hole_cells"],
+            ),
             file=sys.stderr,
         )
         print(

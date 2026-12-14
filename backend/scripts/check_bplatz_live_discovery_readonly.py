@@ -14,7 +14,7 @@ sys.path.insert(0, str(BACKEND))
 import requests  # noqa: E402
 from scrapers.bplatz.scraper import HEADERS, discover, parse_product_html, request_bplatz  # noqa: E402
 from scenthunter_next_engine.next_engine_service import NextEngineService  # noqa: E402
-from scenthunter_next_engine.offer_normalizer import normalize_offer  # noqa: E402
+from app.offers.normalization import normalize_offer  # noqa: E402
 
 
 QUERY = "Liquid Brun"
