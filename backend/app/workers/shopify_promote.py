@@ -115,6 +115,18 @@ def proposal_valid(prop, now=None, retailer=STORE_SLUG,
     return None
 
 
+def store_health_reason(store, retailer):
+    if store is None or store.status != "active":
+        return "store_not_active"
+    if retailer == "perfumemarket" and (
+        store.quarantined_at is not None
+        or store.consecutive_failures
+        or store.last_connector_error
+    ):
+        return "connector_health_not_clear"
+    return None
+
+
 def make_promote(session_factory, now=None, reasons=None,
                  retailer=STORE_SLUG, host=HOST,
                  source="orioudh_shopify_products"):
@@ -146,8 +158,9 @@ def make_promote(session_factory, now=None, reasons=None,
             store = session.execute(
                 select(Store).where(Store.slug == retailer)
             ).scalar_one_or_none()
-            if store is None or store.status != "active":
-                _count("store_not_active")
+            health_reason = store_health_reason(store, retailer)
+            if health_reason:
+                _count(health_reason)
                 return False
             canonical = resolve_canonical_variant(
                 session, store_id=store.id,

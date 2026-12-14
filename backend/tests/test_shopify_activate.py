@@ -8,6 +8,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # app.* repo root
@@ -16,7 +17,7 @@ from backend.app.connectors.shopify_orioudh_live import (  # noqa: E402
     classify_product_type, filter_payload)
 from backend.app.connectors.shopify_products import Proposal  # noqa: E402
 from backend.app.workers.shopify_promote import (  # noqa: E402
-    proposal_record, proposal_valid, shopify_enabled)
+    proposal_record, proposal_valid, shopify_enabled, store_health_reason)
 
 NOW = datetime(2026, 12, 13, 5, 0, tzinfo=timezone.utc)
 
@@ -62,6 +63,20 @@ class TestOilsFilter(unittest.TestCase):
 
 
 class TestPromoteGatePure(unittest.TestCase):
+    def test_perfumemarket_health_must_be_clear(self):
+        healthy = dict(status="active", quarantined_at=None,
+                       consecutive_failures=0, last_connector_error=None)
+        self.assertIsNone(store_health_reason(SimpleNamespace(**healthy), "perfumemarket"))
+        for change in ({"consecutive_failures": 2, "last_connector_error": "http_429"},
+                       {"quarantined_at": NOW}, {"last_connector_error": "http_429"}):
+            self.assertEqual(
+                store_health_reason(SimpleNamespace(**{**healthy, **change}), "perfumemarket"),
+                "connector_health_not_clear")
+        self.assertEqual(store_health_reason(SimpleNamespace(**{**healthy, "status": "quarantined"}),
+                                             "perfumemarket"), "store_not_active")
+        self.assertIsNone(store_health_reason(
+            SimpleNamespace(**{**healthy, "last_connector_error": "http_429"}), "orioudh"))
+
     def test_liquid_brun_proposal_valid(self):
         self.assertIsNone(proposal_valid(prop(), now=NOW))
         rec = proposal_record(prop())

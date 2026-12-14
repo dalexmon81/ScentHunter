@@ -1,6 +1,6 @@
 import sys
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -15,8 +15,27 @@ sys.path.insert(0, str(ROOT / "backend" / "scripts"))
 from app.models.base import Base
 from app.models.catalog import IngestionRaw, Store
 from catalog_matching_diagnosis import (
-    _read_only_engine, _run_read_only, aggregate_matching_report,
+    _read_only_engine, _run_read_only, aggregate_matching_report, shopify_monitor,
 )
+
+
+def test_shopify_monitor_reports_latest_safe_window_and_unknown_legacy_cooldown():
+    now = datetime(2026, 12, 14, 18, tzinfo=timezone.utc)
+    report = shopify_monitor(
+        {"status": "active", "consecutive_failures": 2,
+         "last_connector_error": "http_status=429",
+         "last_successful_sync_at": "2026-12-14T07:02:31+00:00"},
+        {"last_fetch_at": "2026-12-14T12:00:00Z",
+         "cooldown_until": "2026-12-14T20:00:00Z"},
+        {"skipped": "too_soon_1x_day"}, now=now,
+    )
+    assert report["http_429"] is True
+    assert report["consecutive_failures"] == 2
+    assert report["quarantined"] is False
+    assert report["shopify_next_fetch_not_before"] == "2026-12-15T08:00:00+00:00"
+    assert report["shopify_waiting"] is True
+    assert "legacy" in report["retry_note"]
+    assert shopify_monitor({}, {}, {}, now=now)["shopify_next_fetch_not_before"] is None
 
 
 def test_aggregate_matching_report_separates_retailer_and_reason():
@@ -115,6 +134,9 @@ def test_sqlite_report_reads_store_and_retailer_ledger_history(tmp_path, monkeyp
             "CREATE TABLE automation_ledger (id BIGINT PRIMARY KEY, "
             "kind VARCHAR(40) NOT NULL, detail JSON NOT NULL, "
             "created_at DATETIME NOT NULL)"
+        ))
+        connection.execute(text(
+            "CREATE TABLE automation_state (key VARCHAR(100) PRIMARY KEY, value JSON)"
         ))
     with Session(engine) as session, session.begin():
         a = Store(name="A", slug="a", status="active", country="IT")
@@ -225,6 +247,9 @@ def test_sqlite_report_with_empty_ledger(tmp_path, monkeypatch):
             "CREATE TABLE automation_ledger (id BIGINT PRIMARY KEY, "
             "kind VARCHAR(40) NOT NULL, detail JSON NOT NULL, "
             "created_at DATETIME NOT NULL)"
+        ))
+        connection.execute(text(
+            "CREATE TABLE automation_state (key VARCHAR(100) PRIMARY KEY, value JSON)"
         ))
     with Session(engine) as session, session.begin():
         session.add(Store(name="A", slug="a", status="inactive", country="FR"))

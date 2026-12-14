@@ -57,6 +57,7 @@ jobs:
           backend/tests/test_seed_catalog_store_safety.py
           backend/tests/test_catalog_arab_public_diagnosis.py
           backend/tests/test_catalog_matching_diagnosis.py
+          backend/tests/test_catalog_tier_a_offer_readiness.py
           backend/tests/test_catalog_tier_a_seed.py
           backend/tests/test_catalog_tier_a_public_seed.py
           backend/tests/test_perfumemarket_store_activation.py
