@@ -28,6 +28,15 @@ Gate identita' invariati: concentrazione e formato ml univoci,
 prezzo EUR >0, disponibilita' bool, variant id numerico.
 
 ## Baseline e verifica post-merge
+Aggiornamento 14 Dec 2026: diagnosi #5 ha individuato
+`quarantined_at=2026-12-14T10:25:39Z`, `http_status=429`, 5 errori
+consecutivi e ultimo successo 07:02 UTC. Il workflow Activate run #6
+con `clear_quarantine=true` è riuscito dopo il probe. Live: 6 store
+attivi, 310 offerte pubblicate, 68 Perfumemarket, 1.403 prodotti e
+548 varianti. Il seed dry-run run #2 non ha prodotto aggiunte né
+scritture; lo staging è distinto dalle proposte pubbliche complete della
+diagnosi (1.172 Orioudh e 1.134 Perfumemarket).
+
 Baseline riferita al 14 Dec 2026 circa 15:21 CET: 1.403 prodotti,
 548 varianti, 5 store attivi, 236 offerte (`deloox:23`,
 `easycosmetic:69`, `orioudh:71`, `parfumzentrum:40`, `sabina:33`);
@@ -46,16 +55,17 @@ proposte, ma non prova da solo il motivo storico della quarantena.
 Seed Tier A dry-run run #1 fallito senza scritture sul controllo
 read-only del ramo PostgreSQL.
 
-Da eseguire dopo i check verdi: merge, deploy entro 5 minuti; verificare
-connector health nella diagnosi, poi workflow manuale
-`Activate Shopify Perfumemarket` con `clear_quarantine=true`; se il
-nuovo probe pubblico fallisce, fermarsi. Proseguire con
-workflow manuale `Catalog Tier A seed` con `apply=false` e `cap=200`,
-revisione risultati, quindi `apply=true` e `cap=200`; infine workflow
+Sequenza prevista dopo questa PR, non ancora eseguita: dopo check verdi,
+merge e deploy entro 5 minuti; workflow manuale `Catalog Tier A seed`
+con `apply=false` e `cap=200`. Verificare raccolte pubbliche complete
+per entrambi i retailer e aggiunte >0; se non accade, fermarsi e
+indagare. Dopo revisione di aggiunte, review e rifiuti, eseguire
+`apply=true` e `cap=200`, che raccoglie nuovamente le fonti e rifiuta
+apply se incomplete; infine workflow
 `Catalog matching diagnosis (read-only)` e `/api/catalog/status`.
 Verificare `stores`, ledger per retailer, presenza di Perfumemarket in
-`offers_by_store` e numeri live. Questi passi non sono ancora stati
-eseguiti. Il ripristino esplicito registra operatore, motivo e health
+`offers_by_store` e numeri live. Gli esiti reali sono riportati sopra.
+Il ripristino esplicito registra operatore, motivo e health
 precedente nel ledger, solo dopo probe riuscito. La verifica finale usa
 `--verify` read-only.
 Il seed di deploy non modifica lo stato Perfumemarket: una riga attiva

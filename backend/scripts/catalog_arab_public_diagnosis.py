@@ -541,9 +541,8 @@ def correlate_pending_public_evidence(
     }
 
 
-def run_diagnosis(
-    *, now=None, sleep=time.sleep, staged_report: dict | None = None,
-) -> dict:
+def collect_public_proposals(*, now=None, sleep=time.sleep) -> tuple[dict, dict]:
+    """Collect public proposals and connector collection metadata per retailer."""
     now = now or datetime.now(timezone.utc)
     if not orioudh_check_valid(
         ORI_ROBOTS_CHECKED_AT, now=now
@@ -590,28 +589,37 @@ def run_diagnosis(
         retailer: _as_proposals(collection.proposals, retailer)
         for retailer, collection in collections.items()
     }
+    collection_metadata = {
+        retailer: {
+            "complete": collection.complete,
+            "pages_fetched": collection.pages_fetched,
+            "products_seen": collection.products_seen,
+            "proposals": len(collection.proposals),
+            "stop_reason": collection.stop_reason,
+            "rejected_by_reason": dict(
+                Counter(reason for _, reason in collection.rejected)
+            ),
+        }
+        for retailer, collection in collections.items()
+    }
+    return proposals, collection_metadata
+
+
+def run_diagnosis(
+    *, now=None, sleep=time.sleep, staged_report: dict | None = None,
+) -> dict:
+    now = now or datetime.now(timezone.utc)
+    proposals, collection_metadata = collect_public_proposals(now=now, sleep=sleep)
     report = {
         "generated_at": now.isoformat(),
         "read_only": True,
         "database_accessed": False,
-        "collection": {
-            retailer: {
-                "complete": collection.complete,
-                "pages_fetched": collection.pages_fetched,
-                "products_seen": collection.products_seen,
-                "proposals": len(collection.proposals),
-                "stop_reason": collection.stop_reason,
-                "rejected_by_reason": dict(
-                    Counter(reason for _, reason in collection.rejected)
-                ),
-            }
-            for retailer, collection in collections.items()
-        },
+        "collection": collection_metadata,
     }
     report["pending_product_evidence"] = correlate_pending_public_evidence(
         staged_report, proposals["perfumemarket"],
     )
-    if not all(collection.complete for collection in collections.values()):
+    if not all(collection["complete"] for collection in collection_metadata.values()):
         report["status"] = "incomplete_public_catalog"
         report["expansion"] = None
         return report

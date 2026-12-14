@@ -1,9 +1,9 @@
-"""Seed only evidenced Tier A staged identities; dry-run is read-only.
+"""Seed evidenced Tier A public Shopify identities; dry-run is read-only.
 
 The allowlist is deliberately limited to names explicitly mentioned in
 docs/scenthunter-catalog-arab.md and docs/scenthunter-orioudh-match.md.
 Those documents do not enumerate all thirteen brands in the sample.
-No SKU is treated as a GTIN, including Perfumemarket SKUs.
+Only a GTIN supplied by the evidenced Perfumemarket connector is used.
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from app.models import (
     ProductVariant, ProductVariantGtin, Store,
 )
 from app.models.catalog import BrandAlias, FragranceAlias
+from scripts.catalog_arab_public_diagnosis import collect_public_proposals
 
 ALLOWED_BRANDS = frozenset(map(normalize_brand, (
     "Fragrance World", "Paris Corner", "Maison Asrar", "Gulf Orchid",
@@ -245,15 +246,44 @@ def _catalog(session):
             ambiguous_brands, ambiguous_products, ambiguous_variants)
 
 
-def _plan(session, cap):
+def _plan(session, cap, public_data=None):
     before = _counts(session)
     (brands, products, existing, variant_keys, owners, uncertain_brands,
      uncertain_products, ambiguous_brands, ambiguous_products,
      ambiguous_variants) = _catalog(session)
-    staged = session.execute(
-        select(Store.slug, IngestionRaw.raw_payload).join(Store, Store.id == IngestionRaw.store_id)
-        .where(IngestionRaw.status == "pending").order_by(Store.slug, IngestionRaw.id)
-    ).all()
+    if public_data is None:
+        staged = session.execute(
+            select(Store.slug, IngestionRaw.raw_payload).join(Store, Store.id == IngestionRaw.store_id)
+            .where(IngestionRaw.status == "pending").order_by(Store.slug, IngestionRaw.id)
+        ).all()
+        source, collection, by_retailer, by_brand = "staged_pending", {}, {}, {}
+    else:
+        proposals, collection = public_data
+        staged, seen = [], {}
+        retailer_counts, brands_count = {}, Counter()
+        for retailer in ("orioudh", "perfumemarket"):
+            rows = proposals[retailer]
+            retailer_counts[retailer] = {"collected": len(rows), "unique": 0}
+            ordered = sorted(rows, key=lambda row: json.dumps(row, sort_keys=True, ensure_ascii=False))
+            for row in ordered:
+                if row.get("retailer") != retailer:
+                    raise RuntimeError("public proposal retailer mismatch")
+                url = row.get("url")
+                identity = (retailer, url)
+                if url and identity in seen:
+                    if seen[identity] != row:
+                        raise RuntimeError(f"conflicting public proposal URL: {url!r}")
+                    continue
+                if url:
+                    seen[identity] = row
+                retailer_counts[retailer]["unique"] += 1
+                brands_count[str(row.get("vendor") or "?")] += 1
+                staged.append((retailer, {
+                    **row, "brand": row.get("vendor"), "product_url": url,
+                }))
+        source, by_retailer, by_brand = (
+            "public_shopify", retailer_counts, dict(sorted(brands_count.items()))
+        )
     props, rejected = [], Counter()
     gtin_identities, identity_gtins = defaultdict(set), defaultdict(set)
     identity_records = defaultdict(list)
@@ -356,6 +386,10 @@ def _plan(session, cap):
         result["rejected"][reason] = result["rejected"].get(reason, 0) + count
     result["counts"]["proposals"] = len(staged)
     result["counts"]["cap"] = cap
+    result["source"] = source
+    result["collection"] = collection
+    result["proposals_by_retailer"] = by_retailer
+    result["proposals_by_brand"] = by_brand
     result["before"] = before
     result["after"] = dict(before)
     result["applied"] = False
@@ -422,8 +456,15 @@ def _apply(session, report, brands, products):
         {"kind": "catalog_tier_a_seed", "detail": report})
 
 
-def run(engine, *, cap=200, apply=False):
+def run(engine, *, cap=200, apply=False, public_data=None):
     cap = _cap(cap)
+    if public_data is None:
+        public_data = collect_public_proposals()
+    if apply:
+        _, collection = public_data
+        if any(collection.get(retailer, {}).get("complete") is not True
+               for retailer in ("orioudh", "perfumemarket")):
+            raise RuntimeError("cannot apply incomplete public Shopify collection")
     with engine.connect() as connection:
         dialect = connection.dialect.name
         if not apply:
@@ -440,7 +481,7 @@ def run(engine, *, cap=200, apply=False):
             else:
                 raise RuntimeError("unsupported database dialect")
             with Session(bind=connection) as session:
-                return _plan(session, cap)[0]
+                return _plan(session, cap, public_data)[0]
         if dialect == "postgresql":
             connection.exec_driver_sql(
                 "LOCK TABLE brands, fragrances, product_variants, product_variant_gtins, "
@@ -454,7 +495,7 @@ def run(engine, *, cap=200, apply=False):
             raise RuntimeError("unsupported database dialect")
         try:
             with Session(bind=connection) as session:
-                result, brands, products = _plan(session, cap)
+                result, brands, products = _plan(session, cap, public_data)
                 _apply(session, result, brands, products)
             connection.commit()
             return result
@@ -468,9 +509,11 @@ def main():
     parser.add_argument("--cap", type=_cap, default=200)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
+    public_data = collect_public_proposals()
     engine = make_engine() if args.apply else _read_only_engine()
     try:
-        print(json.dumps(run(engine, cap=args.cap, apply=args.apply), ensure_ascii=False))
+        print(json.dumps(run(engine, cap=args.cap, apply=args.apply,
+                             public_data=public_data), ensure_ascii=False))
     finally:
         engine.dispose()
     return 0
