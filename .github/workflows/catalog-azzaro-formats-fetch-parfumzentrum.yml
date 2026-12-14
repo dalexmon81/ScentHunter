@@ -108,7 +108,7 @@ jobs:
                   matches.append(url)
           if len(matches) != 1:
               print(f"Expected exactly one live URL for {label}; found {matches!r}; skipping this format", file=sys.stderr)
-              print(f"AZZARO_TARGET_PASS={label}", flush=True)
+              print(f"AZZARO_TARGET_SKIPPED={label}", flush=True)
               raise SystemExit(0)
           url = matches[0]
           print(f"TARGET {label} url={url}")
@@ -164,6 +164,7 @@ jobs:
           )
 
           passed=0
+          skipped=0
           for target in "${targets[@]}"; do
             IFS='|' read -r label slug legacy_id <<< "$target"
             echo "Starting one isolated remote fetch: $label"
@@ -200,15 +201,22 @@ jobs:
               exit 1
             fi
             printf '%s\n' "$remote_output"
-            grep -Fq "AZZARO_TARGET_PASS=$label" <<< "$remote_output" || {
-              echo "::error::Missing verified success marker for $label."
+            if grep -Fq "AZZARO_TARGET_PASS=$label" <<< "$remote_output"; then
+              passed=$((passed + 1))
+            elif grep -Fq "AZZARO_TARGET_SKIPPED=$label" <<< "$remote_output"; then
+              skipped=$((skipped + 1))
+              echo "::warning::No unique live product URL found for $label; it is not counted as fetched."
+            else
+              echo "::error::Missing verified success or explicit skip marker for $label."
               exit 1
-            }
-            passed=$((passed + 1))
+            fi
           done
 
-          test "$passed" -eq 3
-          echo "AZZARO_FORMATS_FETCH=PASS; verified_targets=$passed"
+          if [[ "$passed" -ne 3 || "$skipped" -ne 0 ]]; then
+            echo "::error::Azzaro fetch incomplete: verified=$passed skipped=$skipped expected=3 verified and 0 skipped."
+            exit 1
+          fi
+          echo "AZZARO_FORMATS_FETCH=PASS; verified_targets=$passed; skipped_targets=$skipped"
 
       - name: Confirm fetch boundary
         run: echo "Three Azzaro 50 ml formats fetched one at a time and individually verified; run read-only freshness diagnosis and live-search verification next."
