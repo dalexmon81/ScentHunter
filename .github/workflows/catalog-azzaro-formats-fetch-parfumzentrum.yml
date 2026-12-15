@@ -123,12 +123,12 @@ jobs:
                   continue
 
               name = str(item.get("name") or source.get("source_name") or "").casefold()
-              if "the most wanted" not in name or "intense" not in name:
+              if "the most wanted" not in name:
                   continue
               if label == "EDP Intense 50 ml":
-                  identity_match = "eau de parfum" in name and "eau de toilette" not in name
+                  identity_match = "eau de parfum" in name and "eau de toilette" not in name and "intense" in name
               elif label == "EDT Intense 50 ml":
-                  identity_match = "eau de toilette" in name and "eau de parfum" not in name
+                  identity_match = "eau de toilette" in name and "eau de parfum" not in name and "intense" in name
               elif label == "Parfum 50 ml":
                   identity_match = "parfum" in name and "eau de parfum" not in name and "eau de toilette" not in name
               else:
@@ -139,7 +139,7 @@ jobs:
               url = str(item.get("url") or source.get("url") or "").strip()
               if (
                   url.startswith("https://www.parfum-zentrum.de/")
-                  and re.search(r"_z\\d+/?$", url)
+                  and re.search(r"_z\d+/?$", url)
                   and url not in matches
               ):
                   matches.append(url)
