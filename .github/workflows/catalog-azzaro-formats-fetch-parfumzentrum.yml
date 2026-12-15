@@ -97,18 +97,54 @@ jobs:
               session.close()
 
           from scrapers.parfumzentrum.scraper import search_stream
-          report = search_stream(query)
-          if not isinstance(report, dict) or report.get("status") not in {"success", "partial"}:
-              raise SystemExit(f"Parfumzentrum search failed: {report!r}")
+          # Try the exact product query first. If the retailer's URL slug uses
+          # abbreviations (for example EDT instead of Eau de Toilette), retry
+          # with a broader family query and select only by parsed product data.
+          reports = []
+          for search_query in (query, "Azzaro The Most Wanted 50 ml"):
+              report = search_stream(search_query)
+              if not isinstance(report, dict) or report.get("status") not in {"success", "partial"}:
+                  raise SystemExit(f"Parfumzentrum search failed for {search_query!r}: {report!r}")
+              reports.extend(report.get("results") or [])
+
           matches = []
-          for item in report.get("results") or []:
+          for item in reports:
               if not isinstance(item, dict):
                   continue
-              url = str(item.get("url") or "").strip()
-              if url and "most-wanted" in url.lower() and slug in url.lower() and url not in matches:
+              source = item.get("source") if isinstance(item.get("source"), dict) else {}
+              attributes = item.get("attributes") if isinstance(item.get("attributes"), dict) else {}
+              size_data = attributes.get("size_ml") if isinstance(attributes.get("size_ml"), dict) else {}
+              size = item.get("size_ml", size_data.get("value"))
+              try:
+                  if float(size) != 50:
+                      continue
+              except (TypeError, ValueError):
+                  continue
+
+              name = str(item.get("name") or source.get("source_name") or "").casefold()
+              if "the most wanted" not in name or "intense" not in name:
+                  continue
+              if label == "EDP Intense 50 ml":
+                  identity_match = "eau de parfum" in name and "eau de toilette" not in name
+              elif label == "EDT Intense 50 ml":
+                  identity_match = "eau de toilette" in name and "eau de parfum" not in name
+              elif label == "Parfum 50 ml":
+                  identity_match = "parfum" in name and "eau de parfum" not in name and "eau de toilette" not in name
+              else:
+                  identity_match = False
+              if not identity_match:
+                  continue
+
+              url = str(item.get("url") or source.get("url") or "").strip()
+              if (
+                  url.startswith("https://www.parfum-zentrum.de/")
+                  and re.search(r"_z\\d+/?$", url)
+                  and url not in matches
+              ):
                   matches.append(url)
+
           if len(matches) != 1:
-              print(f"Expected exactly one live URL for {label}; found {matches!r}; skipping this format", file=sys.stderr)
+              print(f"Expected exactly one live, identity-matched URL for {label}; found {matches!r}; skipping this format", file=sys.stderr)
               print(f"AZZARO_TARGET_SKIPPED={label}", flush=True)
               raise SystemExit(0)
           url = matches[0]
