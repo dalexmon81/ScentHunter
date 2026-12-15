@@ -65,6 +65,7 @@ jobs:
 
           python_script="$(cat <<'PY'
           import os
+          import re
           import sys
           from sqlalchemy import select, text
           from app.db import make_session_factory
